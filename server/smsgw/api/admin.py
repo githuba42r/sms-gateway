@@ -1,0 +1,223 @@
+"""First-run setup, auth (session + API token) and account administration endpoints."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+from flask import Blueprint, abort, g, jsonify, request, session
+
+from ..config import Settings
+from ..db.repos import Account, Conflict, Repos
+from ..identity import AccountService, FirebaseIdentity, LocalIdentity
+from ..tokens import TokenService
+
+_SAFE = {"GET", "HEAD", "OPTIONS"}
+_SETUP_FORM = (
+    "<!doctype html><title>Setup</title><h1>Create the first admin</h1>"
+    "<form method=post action=/setup><input name=username placeholder=username required>"
+    "<input name=password type=password placeholder=password required>"
+    "<button>Create</button></form>"
+)
+
+
+@dataclass
+class Services:
+    repos: Repos
+    settings: Settings
+    master_key: bytes
+    accounts: AccountService
+    local: LocalIdentity
+    firebase: Optional[FirebaseIdentity]
+    tokens: TokenService
+    now: Callable[[], float]
+
+    @classmethod
+    def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
+              now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
+              firebase_verifier: Optional[Callable] = None) -> "Services":
+        fb = None
+        if firebase_project_id:
+            kw = {"verifier": firebase_verifier} if firebase_verifier else {}
+            fb = FirebaseIdentity(firebase_project_id, repos.accounts,
+                                  signup_enabled=settings.signup_enabled, **kw)
+        return cls(repos, settings, master_key, AccountService(repos.accounts, now),
+                   LocalIdentity(repos.accounts, now), fb, TokenService(repos.tokens, now), now)
+
+
+def derive_session_key(master_key: bytes) -> bytes:
+    return hmac.new(master_key, b"smsgw|flask-session", hashlib.sha256).digest()
+
+
+def _bearer() -> Optional[str]:
+    h = request.headers.get("Authorization", "")
+    return h[7:].strip() if h[:7].lower() == "bearer " else None
+
+
+def resolve_principal(services: Services) -> None:
+    """Sets g.account / g.api_token / g.auth_via ('token' | 'session' | None).
+
+    Reusable by other blueprints (Task 12) together with `enforce_csrf`.
+    """
+    g.account, g.api_token, g.auth_via = None, None, None
+    raw = _bearer()
+    if raw is not None:
+        tok = services.tokens.verify_token(raw)
+        acct = services.repos.accounts.get(tok.account_id) if tok else None
+        if tok and acct and acct.status == "active":
+            g.account, g.api_token, g.auth_via = acct, tok, "token"
+        return
+    aid = session.get("account_id")
+    if aid:
+        acct = services.repos.accounts.get(aid)
+        if acct and acct.status == "active":
+            g.account, g.auth_via = acct, "session"
+
+
+def enforce_csrf() -> None:
+    """Cookie-session state changes need X-CSRF-Token; bearer-token requests are exempt."""
+    if request.method in _SAFE or g.get("auth_via") != "session":
+        return
+    sent, want = request.headers.get("X-CSRF-Token", ""), session.get("csrf", "")
+    if not want or not hmac.compare_digest(sent, want):
+        abort(403, description="invalid CSRF token")
+
+
+def _body() -> dict[str, Any]:
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        return data
+    return request.form.to_dict()
+
+
+def _public(a: Account) -> dict:
+    return {"id": a.id, "username": a.username, "role": a.role, "status": a.status,
+            "created_ts": a.created_ts}
+
+
+def make_admin_blueprint(services: Services) -> Blueprint:
+    bp = Blueprint("admin", __name__)
+
+    @bp.record_once
+    def _configure(state):
+        app = state.app
+        app.secret_key = derive_session_key(services.master_key)
+        app.config.update(
+            SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+            SESSION_COOKIE_SECURE=services.settings.public_url.lower().startswith("https://"))
+
+    @bp.errorhandler(403)
+    @bp.errorhandler(404)
+    def _err(e):
+        return jsonify(error=getattr(e, "description", str(e))), e.code
+
+    @bp.before_request
+    def _auth():
+        resolve_principal(services)
+        enforce_csrf()
+
+    def _login(acct: Account):
+        session.clear()
+        session["account_id"] = acct.id
+        session["csrf"] = secrets.token_urlsafe(32)
+        session.permanent = False
+        return session["csrf"]
+
+    def _require_admin() -> Account:
+        if g.auth_via != "session":
+            abort_json(401, "authentication required")
+        if g.account.role != "admin":
+            abort_json(403, "admin only")
+        return g.account
+
+    def abort_json(code, msg):
+        from flask import make_response
+        abort(make_response(jsonify(error=msg), code))
+
+    # ---- first run ----
+    @bp.get("/setup")
+    def setup_form():
+        if services.repos.accounts.count() > 0:
+            abort(404)
+        return _SETUP_FORM
+
+    @bp.post("/setup")
+    def setup():
+        if services.repos.accounts.count() > 0:
+            abort(404)
+        b = _body()
+        try:
+            acct = services.accounts.create_first_admin(b.get("username"), b.get("password"))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        except Conflict:
+            abort(404)
+        if acct is None:
+            abort(404)
+        return jsonify(_public(acct)), 201
+
+    # ---- auth ----
+    @bp.post("/api/v1/auth/login")
+    def login():
+        b = _body()
+        if "id_token" in b:
+            acct = services.firebase.authenticate(b) if services.firebase else None
+        else:
+            acct = services.local.authenticate(b)
+        if acct is None:
+            return jsonify(error="invalid credentials"), 401
+        return jsonify(account=_public(acct), csrf_token=_login(acct))
+
+    @bp.post("/api/v1/auth/logout")
+    def logout():
+        session.clear()
+        return jsonify(ok=True)
+
+    @bp.get("/api/v1/auth/csrf")
+    def csrf():
+        if g.auth_via != "session":
+            return jsonify(error="authentication required"), 401
+        return jsonify(csrf_token=session["csrf"])
+
+    @bp.post("/api/v1/auth/signup")
+    def signup():
+        if not services.settings.signup_enabled:
+            return jsonify(error="signup disabled"), 403
+        b = _body()
+        try:
+            acct = services.accounts.signup(b.get("username"), b.get("password"))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        except Conflict:
+            return jsonify(error="username taken"), 409
+        return jsonify(_public(acct)), 201
+
+    # ---- admin ----
+    @bp.get("/api/v1/admin/accounts")
+    def list_accounts():
+        _require_admin()
+        status = request.args.get("status")
+        accts = (services.repos.accounts.list_pending() if status == "pending"
+                 else services.repos.accounts.list_all())
+        if status and status != "pending":
+            accts = [a for a in accts if a.status == status]
+        return jsonify(accounts=[_public(a) for a in accts])
+
+    @bp.post("/api/v1/admin/accounts/<account_id>/approve")
+    def approve(account_id):
+        _require_admin()
+        if not services.accounts.approve(account_id):
+            return jsonify(error="not found"), 404
+        return jsonify(ok=True)
+
+    @bp.post("/api/v1/admin/accounts/<account_id>/reject")
+    def reject(account_id):
+        _require_admin()
+        if not services.accounts.reject(account_id):
+            return jsonify(error="not found"), 404
+        return jsonify(ok=True)
+
+    return bp
