@@ -134,6 +134,14 @@ class SqlSettingsRepo(Base):
         except Conflict:  # lost an insert race; the row exists now
             self._exec(update(t).where(t.c.key == key).values(value=value))
 
+    def set_if_absent(self, key, value):
+        t = s.settings
+        try:
+            self._insert(insert(t).values(key=key, value=value), select(t.c.key).where(t.c.key == key))
+        except Conflict:
+            return False
+        return True
+
     def delete(self, key):
         self._exec(delete(s.settings).where(s.settings.c.key == key))
 

@@ -30,6 +30,38 @@ def test_first_signup_via_setup_is_admin(client, services):
     assert services.repos.accounts.count() == 1
 
 
+def test_signup_before_setup_rejected_then_setup_still_works(client, services):
+    r = client.post("/api/v1/auth/signup", json={"username": "early", "password": PW})
+    assert r.status_code == 409 and r.get_json()["error"] == "setup_required"
+    assert services.repos.accounts.count() == 0
+    assert setup_admin(client).status_code == 201
+
+
+def test_setup_username_conflict_is_409_and_retryable(client, services):
+    services.repos.accounts.create("root", status="pending", now=1)
+    assert setup_admin(client).status_code == 409
+    assert setup_admin(client, "other").status_code == 201
+
+
+def test_cannot_reject_self_as_last_admin(app):
+    c = app.test_client()
+    setup_admin(c)
+    h = {"X-CSRF-Token": login(c, "root")}
+    me = c.get("/api/v1/admin/accounts").get_json()["accounts"][0]["id"]
+    assert c.post(f"/api/v1/admin/accounts/{me}/reject", headers=h).status_code == 409
+
+
+def test_json_errors_and_signup_flag_off_makes_active(make_services, settings):
+    import dataclasses
+    c = build_app(make_services(dataclasses.replace(settings, signup_requires_approval=False))).test_client()
+    setup_admin(c)
+    assert c.get("/api/v1/auth/login").status_code == 405
+    assert c.get("/api/v1/auth/login").is_json
+    r = c.post("/api/v1/auth/signup", json={"username": "u", "password": PW})
+    assert r.get_json()["status"] == "active"
+    assert c.post("/api/v1/auth/login", json={"username": " u ", "password": PW}).status_code == 200
+
+
 def test_signup_disabled_returns_403(make_services, no_signup_settings):
     c = build_app(make_services(no_signup_settings)).test_client()
     r = c.post("/api/v1/auth/signup", json={"username": "x", "password": PW})
@@ -125,6 +157,10 @@ def test_login_firebase_when_configured(make_services, settings):
     fb_services = make_services(settings, firebase_project_id="p",
                                 firebase_verifier=lambda t, r, audience: {"aud": audience, "user_id": "u7"})
     c = build_app(fb_services).test_client()
+    r = c.post("/api/v1/auth/login", json={"id_token": "tok"})
+    assert r.status_code == 403 and r.get_json()["error"] == "pending_approval"
+    acct = fb_services.repos.accounts.by_external_id("u7")
+    fb_services.accounts.approve(acct.id)
     r = c.post("/api/v1/auth/login", json={"id_token": "tok"})
     assert r.status_code == 200
     assert fb_services.repos.accounts.by_external_id("u7") is not None

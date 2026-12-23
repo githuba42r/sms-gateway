@@ -30,7 +30,8 @@ def settings():
 @pytest.fixture
 def make_services(repos, clock):  # noqa: F811
     def _make(settings, **kw):
-        return Services.build(repos, settings, master_key=b"k" * 32, now=clock, **kw)
+        return Services.build(repos, settings, master_key=b"k" * 32, now=clock,
+                                pbkdf2_iterations=1000, **kw)
     return _make
 
 

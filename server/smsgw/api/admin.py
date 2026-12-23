@@ -8,11 +8,14 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from flask import Blueprint, abort, g, jsonify, request, session
+from datetime import timedelta
+
+from flask import Blueprint, abort, g, jsonify, make_response, request, session
 
 from ..config import Settings
 from ..db.repos import Account, Conflict, Repos
-from ..identity import AccountService, FirebaseIdentity, LocalIdentity
+from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LastAdmin,
+                        LocalIdentity, SetupRequired)
 from ..tokens import TokenService
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -38,14 +41,20 @@ class Services:
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
               now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
-              firebase_verifier: Optional[Callable] = None) -> "Services":
+              firebase_verifier: Optional[Callable] = None,
+              pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> "Services":
         fb = None
+        firebase_project_id = firebase_project_id or settings.firebase_project_id
         if firebase_project_id:
             kw = {"verifier": firebase_verifier} if firebase_verifier else {}
             fb = FirebaseIdentity(firebase_project_id, repos.accounts,
-                                  signup_enabled=settings.signup_enabled, **kw)
-        return cls(repos, settings, master_key, AccountService(repos.accounts, now),
-                   LocalIdentity(repos.accounts, now), fb, TokenService(repos.tokens, now), now)
+                                  signup_enabled=settings.signup_enabled,
+                                  requires_approval=settings.signup_requires_approval, **kw)
+        return cls(repos, settings, master_key,
+                   AccountService(repos.accounts, repos.settings, now,
+                                  requires_approval=settings.signup_requires_approval,
+                                  iterations=pbkdf2_iterations),
+                   LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now)
 
 
 def derive_session_key(master_key: bytes) -> bytes:
@@ -98,6 +107,14 @@ def _public(a: Account) -> dict:
             "created_ts": a.created_ts}
 
 
+def _json_error(e):
+    return jsonify(error=getattr(e, "description", str(e))), e.code
+
+
+def abort_json(code: int, msg: str, **extra):
+    abort(make_response(jsonify(error=msg, **extra), code))
+
+
 def make_admin_blueprint(services: Services) -> Blueprint:
     bp = Blueprint("admin", __name__)
 
@@ -106,13 +123,11 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         app = state.app
         app.secret_key = derive_session_key(services.master_key)
         app.config.update(
-            SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+            PERMANENT_SESSION_LIFETIME=timedelta(days=7), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
             SESSION_COOKIE_SECURE=services.settings.public_url.lower().startswith("https://"))
 
-    @bp.errorhandler(403)
-    @bp.errorhandler(404)
-    def _err(e):
-        return jsonify(error=getattr(e, "description", str(e))), e.code
+    for _code in (400, 401, 403, 404, 405, 413):
+        bp.app_errorhandler(_code)(_json_error)
 
     @bp.before_request
     def _auth():
@@ -123,7 +138,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         session.clear()
         session["account_id"] = acct.id
         session["csrf"] = secrets.token_urlsafe(32)
-        session.permanent = False
+        session.permanent = True
         return session["csrf"]
 
     def _require_admin() -> Account:
@@ -133,20 +148,16 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             abort_json(403, "admin only")
         return g.account
 
-    def abort_json(code, msg):
-        from flask import make_response
-        abort(make_response(jsonify(error=msg), code))
-
     # ---- first run ----
     @bp.get("/setup")
     def setup_form():
-        if services.repos.accounts.count() > 0:
+        if services.accounts.has_admin():
             abort(404)
         return _SETUP_FORM
 
     @bp.post("/setup")
     def setup():
-        if services.repos.accounts.count() > 0:
+        if services.accounts.has_admin():
             abort(404)
         b = _body()
         try:
@@ -154,7 +165,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         except ValueError as e:
             return jsonify(error=str(e)), 400
         except Conflict:
-            abort(404)
+            return jsonify(error="username taken"), 409
         if acct is None:
             abort(404)
         return jsonify(_public(acct)), 201
@@ -164,7 +175,11 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     def login():
         b = _body()
         if "id_token" in b:
-            acct = services.firebase.authenticate(b) if services.firebase else None
+            if services.firebase is None:
+                return jsonify(error="invalid credentials"), 401
+            acct, reason = services.firebase.check(b)
+            if reason == "pending_approval":
+                return jsonify(error="pending_approval"), 403
         else:
             acct = services.local.authenticate(b)
         if acct is None:
@@ -189,6 +204,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         b = _body()
         try:
             acct = services.accounts.signup(b.get("username"), b.get("password"))
+        except SetupRequired:
+            return jsonify(error="setup_required"), 409
         except ValueError as e:
             return jsonify(error=str(e)), 400
         except Conflict:
@@ -216,7 +233,11 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     @bp.post("/api/v1/admin/accounts/<account_id>/reject")
     def reject(account_id):
         _require_admin()
-        if not services.accounts.reject(account_id):
+        try:
+            found = services.accounts.reject(account_id)
+        except LastAdmin:
+            return jsonify(error="cannot reject the last active admin"), 409
+        if not found:
             return jsonify(error="not found"), 404
         return jsonify(ok=True)
 

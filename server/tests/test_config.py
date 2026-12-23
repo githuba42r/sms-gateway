@@ -21,6 +21,8 @@ def test_load_settings_defaults():
     assert s.fcm_service_account is None
     assert s.default_region == "AU"
     assert s.signup_enabled is False
+    assert s.signup_requires_approval is True
+    assert s.firebase_project_id is None
     assert s.allow_private_webhooks is False
     assert s.heartbeat_default_s == 3600
     assert s.lease_s == 120
@@ -46,3 +48,9 @@ def test_load_settings_overrides_and_bools():
 def test_missing_required():
     with pytest.raises(ValueError):
         load_settings({"PUBLIC_URL": "x"})
+
+
+def test_signup_approval_and_firebase_project_settings():
+    s = load_settings({**BASE, "SIGNUP_REQUIRES_APPROVAL": "false", "FIREBASE_PROJECT_ID": "proj-1"})
+    assert s.signup_requires_approval is False
+    assert s.firebase_project_id == "proj-1"

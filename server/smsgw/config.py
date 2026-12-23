@@ -42,6 +42,8 @@ class Settings:
     fcm_service_account: Path | None = None
     default_region: str = "AU"
     signup_enabled: bool = False
+    signup_requires_approval: bool = True
+    firebase_project_id: str | None = None
     allow_private_webhooks: bool = False
     heartbeat_default_s: int = 3600
     lease_s: int = 120
@@ -62,6 +64,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         fcm_service_account=Path(fcm) if fcm else None,
         default_region=env.get("DEFAULT_REGION") or "AU",
         signup_enabled=_bool(env, "SIGNUP_ENABLED", False),
+        signup_requires_approval=_bool(env, "SIGNUP_REQUIRES_APPROVAL", True),
+        firebase_project_id=env.get("FIREBASE_PROJECT_ID") or None,
         allow_private_webhooks=_bool(env, "ALLOW_PRIVATE_WEBHOOKS", False),
         heartbeat_default_s=_int(env, "HEARTBEAT_DEFAULT_S", 3600),
         lease_s=_int(env, "LEASE_S", 120),

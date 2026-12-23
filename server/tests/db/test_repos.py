@@ -321,3 +321,9 @@ def test_job_create_missing_account_raises(repos, device):
 
 def test_record_failed_login_unknown_account_noop(repos):
     assert repos.accounts.record_failed_login("ghost") == 0
+
+
+def test_settings_set_if_absent(repos):
+    assert repos.settings.set_if_absent("claim", "a") is True
+    assert repos.settings.set_if_absent("claim", "b") is False
+    assert repos.settings.get("claim") == "a"

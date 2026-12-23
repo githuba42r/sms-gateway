@@ -6,7 +6,7 @@ import secrets
 import time
 from typing import Callable, Optional
 
-from .db.repos import ApiToken, TokenRepo
+from .db.repos import ApiToken, DeviceRepo, TokenRepo
 from .db.sql_common import new_id
 
 PREFIX = "smsgw_"
@@ -18,8 +18,9 @@ def hash_token(raw: str) -> str:
 
 
 class TokenService:
-    def __init__(self, tokens: TokenRepo, now: Callable[[], float] = time.time):
+    def __init__(self, tokens: TokenRepo, devices: DeviceRepo, now: Callable[[], float] = time.time):
         self._tokens = tokens
+        self._devices = devices
         self._now = now
 
     def issue_token(self, account_id: str, scopes: set[str], device_id: Optional[str],
@@ -27,6 +28,10 @@ class TokenService:
         scopes = set(scopes)
         if not scopes or not scopes <= SCOPES:
             raise ValueError(f"scopes must be a non-empty subset of {sorted(SCOPES)}")
+        if device_id is not None:
+            dev = self._devices.get(device_id)
+            if dev is None or dev.account_id != account_id:
+                raise ValueError("device not found for this account")
         raw = PREFIX + secrets.token_urlsafe(32)
         self._tokens.create(ApiToken(id=new_id(), account_id=account_id,
                                      token_hash=hash_token(raw), scopes=tuple(sorted(scopes)),
