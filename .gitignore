@@ -1,0 +1,10 @@
+.superpowers/
+*service-account*.json
+*.keystore
+keystore.properties
+google-services.json
+data/
+.venv/
+local.properties
+build/
+__pycache__/
