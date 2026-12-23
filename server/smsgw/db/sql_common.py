@@ -50,9 +50,18 @@ class Base:
         with self.engine.begin() as c:
             return c.execute(stmt).rowcount
 
-    def _insert(self, stmt) -> None:
+    def _insert(self, stmt, dup=None) -> None:
+        """Insert; only a *unique* violation becomes Conflict.
+
+        ``dup`` is a SELECT that returns a row iff the insert collides with an existing row
+        (portable across backends). Any other IntegrityError (FK, NOT NULL) is re-raised as is.
+        """
         try:
             with self.engine.begin() as c:
                 c.execute(stmt)
         except IntegrityError as e:
-            raise Conflict(str(e.orig)) from e
+            if dup is not None:
+                with self.engine.connect() as c:
+                    if c.execute(dup).first() is not None:
+                        raise Conflict(str(e.orig)) from e
+            raise

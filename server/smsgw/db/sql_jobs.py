@@ -12,7 +12,10 @@ t = s.jobs
 
 class SqlJobRepo(Base):
     def create(self, job: Job) -> Job:
-        self._insert(insert(t).values(**to_values(job, t)))
+        clash = t.c.id == job.id
+        if job.idempotency_key is not None:
+            clash = clash | ((t.c.account_id == job.account_id) & (t.c.idempotency_key == job.idempotency_key))
+        self._insert(insert(t).values(**to_values(job, t)), select(t.c.id).where(clash))
         return job
 
     def get(self, job_id):

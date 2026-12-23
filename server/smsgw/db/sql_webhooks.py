@@ -1,6 +1,8 @@
 """Webhooks (+deliveries), API tokens and pairing tokens."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sqlalchemy import delete, insert, select, update
 
 from . import schema as s
@@ -8,16 +10,19 @@ from .repos import ApiToken, PairingToken, Webhook, WebhookDelivery
 from .sql_common import Base, to_values
 
 
+def _fix_hook(w: Webhook) -> Webhook:
+    return replace(w, events=list(w.events or []))
+
+
+def _fix_token(t):
+    return None if t is None else replace(t, scopes=list(t.scopes or []))
+
+
 class SqlWebhookRepo(Base):
     def _hook(self, stmt):
-        return [self._fix(w) for w in self._all(Webhook, stmt)]
+        return [_fix_hook(w) for w in self._all(Webhook, stmt)]
 
-    @staticmethod
-    def _fix(w: Webhook) -> Webhook:
-        from dataclasses import replace
-        return replace(w, events=list(w.events or []))
-
-    def create(self, webhook, now=None):
+    def create(self, webhook):
         self._insert(insert(s.webhooks).values(**to_values(webhook, s.webhooks)))
         return webhook
 
@@ -38,7 +43,7 @@ class SqlWebhookRepo(Base):
         return self._hook(select(s.webhooks).where(s.webhooks.c.account_id == account_id)
                           .order_by(s.webhooks.c.id))
 
-    def list_matching(self, account_id, device_id, event, sim_number=None):
+    def list_matching(self, account_id, device_id, event, sim_number_blind=None):
         w = s.webhooks
         out = []
         for h in self._hook(select(w).where(w.c.account_id == account_id, w.c.enabled.is_(True))
@@ -47,7 +52,7 @@ class SqlWebhookRepo(Base):
                 continue
             if h.device_id is not None and h.device_id != device_id:
                 continue
-            if h.sim_number is not None and h.sim_number != sim_number:
+            if h.sim_number_blind is not None and h.sim_number_blind != sim_number_blind:
                 continue
             out.append(h)
         return out
@@ -81,24 +86,19 @@ class SqlWebhookRepo(Base):
 
 
 class SqlTokenRepo(Base):
-    @staticmethod
-    def _fix(t):
-        from dataclasses import replace
-        return None if t is None else replace(t, scopes=list(t.scopes or []))
-
     def create(self, token):
         self._insert(insert(s.api_tokens).values(**to_values(token, s.api_tokens)))
         return token
 
     def by_hash(self, token_hash):
-        return self._fix(self._one(ApiToken, select(s.api_tokens)
+        return _fix_token(self._one(ApiToken, select(s.api_tokens)
                                    .where(s.api_tokens.c.token_hash == token_hash)))
 
     def get(self, token_id):
-        return self._fix(self._one(ApiToken, select(s.api_tokens).where(s.api_tokens.c.id == token_id)))
+        return _fix_token(self._one(ApiToken, select(s.api_tokens).where(s.api_tokens.c.id == token_id)))
 
     def list_for_account(self, account_id):
-        return [self._fix(t) for t in self._all(ApiToken, select(s.api_tokens)
+        return [_fix_token(t) for t in self._all(ApiToken, select(s.api_tokens)
                 .where(s.api_tokens.c.account_id == account_id)
                 .order_by(s.api_tokens.c.created_ts, s.api_tokens.c.id))]
 

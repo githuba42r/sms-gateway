@@ -120,7 +120,8 @@ webhooks = Table(
     Column("id", _ID, primary_key=True),
     Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False, index=True),
     Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE)),
-    Column("sim_number", String(64)),
+    Column("sim_number_blind", String(64), index=True),  # keyed HMAC blind index of the SIM number
+    Column("sim_number_enc", LargeBinary),  # display value, encrypted
     Column("events", JSON, nullable=False),
     Column("url", Text, nullable=False),
     Column("secret_enc", LargeBinary, nullable=False),

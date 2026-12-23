@@ -17,7 +17,8 @@ class SqlMessageRepo(Base):
             self._insert(insert(t).values(
                 id=new_id(), account_id=account_id, device_id=device_id, device_msg_id=device_msg_id,
                 direction=direction, address_enc=address_enc, address_blind=address_blind,
-                body_enc=body_enc, sim_subscription_id=sim_subscription_id, ts_ms=ts_ms))
+                body_enc=body_enc, sim_subscription_id=sim_subscription_id, ts_ms=ts_ms),
+                select(t.c.id).where(t.c.device_id == device_id, t.c.device_msg_id == device_msg_id))
             return True
         except Conflict:
             return False

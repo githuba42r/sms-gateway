@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy.exc import IntegrityError
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 
@@ -236,13 +237,13 @@ def test_max_device_ts_empty(repos, device):
 def test_webhook_crud_and_matching(repos, account, device):
     w1 = repos.webhooks.create(Webhook("w1", account.id, "http://x", b"s", ["message.received"]))
     repos.webhooks.create(Webhook("w2", account.id, "http://y", b"s", ["message.sent"], device_id=device.id))
-    repos.webhooks.create(Webhook("w3", account.id, "http://z", b"s", ["message.received"], sim_number="+1", enabled=False))
-    repos.webhooks.create(Webhook("w4", account.id, "http://q", b"s", ["message.received"], sim_number="+1"))
+    repos.webhooks.create(Webhook("w3", account.id, "http://z", b"s", ["message.received"], sim_number_blind="blind1", enabled=False))
+    repos.webhooks.create(Webhook("w4", account.id, "http://q", b"s", ["message.received"], sim_number_blind="blind1"))
     assert repos.webhooks.get("w1") == w1 and list(w1.events) == ["message.received"]
     assert [w.id for w in repos.webhooks.list_for_account(account.id)] == ["w1", "w2", "w3", "w4"]
     ids = lambda **kw: [w.id for w in repos.webhooks.list_matching(account.id, device.id, **kw)]
     assert ids(event="message.received") == ["w1"]
-    assert ids(event="message.received", sim_number="+1") == ["w1", "w4"]
+    assert ids(event="message.received", sim_number_blind="blind1") == ["w1", "w4"]
     assert ids(event="message.sent") == ["w2"]
     repos.webhooks.update(Webhook("w1", account.id, "http://new", b"s2", ["message.sent"], template="t", enabled=False))
     w = repos.webhooks.get("w1")
@@ -295,3 +296,28 @@ def test_settings(repos):
     assert repos.settings.all() == {"k": "v2", "j": "x"}
     repos.settings.delete("k")
     assert repos.settings.get("k") is None
+
+
+# integrity errors must not be mistaken for duplicates
+def test_message_insert_missing_device_raises(repos, account):
+    with pytest.raises(IntegrityError):
+        repos.messages.insert_if_new("ghost", "m1", account_id=account.id, direction="in",
+                                     address_enc=b"a", address_blind="b", body_enc=b"x", ts_ms=1)
+
+
+def test_job_create_missing_device_raises_not_conflict(repos, account):
+    j = Job(id="jx", account_id=account.id, device_id="ghost", to_enc=b"t", to_blind="b",
+            text_enc=b"x", idempotency_key="k", created_ts=1, updated_ts=1)
+    with pytest.raises(IntegrityError):
+        repos.jobs.create(j)
+
+
+def test_job_create_missing_account_raises(repos, device):
+    j = Job(id="jx", account_id="ghost", device_id=device.id, to_enc=b"t", to_blind="b",
+            text_enc=b"x", created_ts=1, updated_ts=1)
+    with pytest.raises(IntegrityError):
+        repos.jobs.create(j)
+
+
+def test_record_failed_login_unknown_account_noop(repos):
+    assert repos.accounts.record_failed_login("ghost") == 0

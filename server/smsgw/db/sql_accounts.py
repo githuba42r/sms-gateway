@@ -4,11 +4,10 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from sqlalchemy import delete, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
 from .repos import Account, Conflict, Device, Sim
-from .sql_common import Base, new_id, now_s, to_entity, to_values
+from .sql_common import Base, new_id, now_s, to_values
 
 
 class SqlAccountRepo(Base):
@@ -17,7 +16,11 @@ class SqlAccountRepo(Base):
         a = Account(id=new_id(), username=username, role=role, status=status,
                     external_id=external_id, password_hash=password_hash,
                     created_ts=now if now is not None else now_s())
-        self._insert(insert(s.accounts).values(**to_values(a, s.accounts)))
+        t = s.accounts
+        clash = t.c.username == username
+        if external_id is not None:
+            clash = clash | (t.c.external_id == external_id)
+        self._insert(insert(t).values(**to_values(a, t)), select(t.c.id).where(clash))
         return a
 
     def get(self, account_id):
@@ -54,16 +57,13 @@ class SqlAccountRepo(Base):
         t = s.accounts
         with self.engine.begin() as c:
             c.execute(update(t).where(t.c.id == account_id).values(failed_logins=t.c.failed_logins + 1))
-            return c.execute(select(t.c.failed_logins).where(t.c.id == account_id)).scalar_one()
+            return c.execute(select(t.c.failed_logins).where(t.c.id == account_id)).scalar_one_or_none() or 0
 
 
 class SqlDeviceRepo(Base):
     def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device:
         with self.engine.begin() as c:
-            try:
-                c.execute(insert(s.devices).values(**to_values(device, s.devices)))
-            except IntegrityError as e:
-                raise Conflict(str(e.orig)) from e
+            c.execute(insert(s.devices).values(**to_values(device, s.devices)))
             self._write_sims(c, device.id, sims)
         return device
 
@@ -130,7 +130,7 @@ class SqlSettingsRepo(Base):
         if self._exec(update(t).where(t.c.key == key).values(value=value)):
             return
         try:
-            self._insert(insert(t).values(key=key, value=value))
+            self._insert(insert(t).values(key=key, value=value), select(t.c.key).where(t.c.key == key))
         except Conflict:  # lost an insert race; the row exists now
             self._exec(update(t).where(t.c.key == key).values(value=value))
 

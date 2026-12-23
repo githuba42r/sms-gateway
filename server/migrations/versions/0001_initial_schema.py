@@ -146,7 +146,8 @@ def upgrade() -> None:
     sa.Column('id', sa.String(length=32), nullable=False),
     sa.Column('account_id', sa.String(length=32), nullable=False),
     sa.Column('device_id', sa.String(length=32), nullable=True),
-    sa.Column('sim_number', sa.String(length=64), nullable=True),
+    sa.Column('sim_number_blind', sa.String(length=64), nullable=True),
+    sa.Column('sim_number_enc', sa.LargeBinary(), nullable=True),
     sa.Column('events', sa.JSON(), nullable=False),
     sa.Column('url', sa.Text(), nullable=False),
     sa.Column('secret_enc', sa.LargeBinary(), nullable=False),
@@ -157,6 +158,7 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index(op.f('ix_webhooks_account_id'), 'webhooks', ['account_id'], unique=False)
+    op.create_index(op.f('ix_webhooks_sim_number_blind'), 'webhooks', ['sim_number_blind'], unique=False)
     op.create_table('webhook_deliveries',
     sa.Column('id', sa.String(length=32), nullable=False),
     sa.Column('webhook_id', sa.String(length=32), nullable=False),
@@ -181,6 +183,7 @@ def downgrade() -> None:
     op.drop_index('ix_deliveries_webhook', table_name='webhook_deliveries')
     op.drop_index('ix_deliveries_due', table_name='webhook_deliveries')
     op.drop_table('webhook_deliveries')
+    op.drop_index(op.f('ix_webhooks_sim_number_blind'), table_name='webhooks')
     op.drop_index(op.f('ix_webhooks_account_id'), table_name='webhooks')
     op.drop_table('webhooks')
     op.drop_table('sims')
