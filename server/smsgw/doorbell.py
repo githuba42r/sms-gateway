@@ -26,7 +26,11 @@ class DoorbellService:
             return FcmResult("not_configured")
         if not device.fcm_token or not device.push_key_enc:
             return FcmResult("invalid", "device_not_pushable")
-        push_key = self._crypto.decrypt(device.push_key_enc, device.id.encode())
+        try:
+            push_key = self._crypto.decrypt(device.push_key_enc, device.id.encode())
+        except Exception as e:  # noqa: BLE001
+            log.error("doorbell: device=%s push key unreadable: %s", device.id, e.__class__.__name__)
+            return FcmResult("invalid", "push_key_unreadable")
         payload = {"v": 1, "type": type, "server_url": self._settings.public_url,
                    "push_id": push_id,
                    "challenge_key": base64.b64encode(secrets.token_bytes(16)).decode()}
@@ -47,6 +51,9 @@ class DoorbellService:
                                           failure_reason="device_unregistered"):
                 failed += 1
         log.warning("doorbell: device=%s unregistered, failed %d queued jobs", device.id, failed)
-        self._events.on_event("device.unregistered",
-                              {"device_id": device.id, "account_id": device.account_id,
-                               "failed_jobs": failed})
+        try:
+            self._events.on_event("device.unregistered",
+                                  {"device_id": device.id, "account_id": device.account_id,
+                                   "failed_jobs": failed})
+        except Exception as e:  # noqa: BLE001
+            log.error("doorbell: event sink failed: %s", e.__class__.__name__)

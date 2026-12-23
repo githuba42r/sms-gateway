@@ -18,6 +18,11 @@ MASTER = b"m" * 32
 PUSH_KEY = b"p" * 32
 
 
+REAL_UNREG = {"error": {"code": 404, "status": "NOT_FOUND", "details": [
+    {"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+     "errorCode": "UNREGISTERED"}]}}
+
+
 class FakeTransport:
     def __init__(self, status=200, body=None, exc=None):
         self.status, self.body, self.exc, self.calls = status, body or {}, exc, []
@@ -51,10 +56,13 @@ def test_send_rejects_non_string_data():
 
 @pytest.mark.parametrize("status,body,expected", [
     (200, {}, "ok"),
-    (404, {"error": {"status": "NOT_FOUND"}}, "unregistered"),
+    (404, REAL_UNREG, "unregistered"),
     (400, {"error": {"status": "UNREGISTERED"}}, "unregistered"),
+    (404, {"error": {"status": "NOT_FOUND"}}, "invalid"),
+    (403, {"error": {"status": "PERMISSION_DENIED"}}, "retry"),
+    (403, {"error": {"status": "PERMISSION_DENIED", "details": [{"errorCode": "SENDER_ID_MISMATCH"}]}}, "invalid"),
+    (401, {}, "retry"),
     (400, {"error": {"status": "INVALID_ARGUMENT"}}, "invalid"),
-    (403, {"error": {"status": "PERMISSION_DENIED"}}, "invalid"),
     (429, {}, "retry"),
     (500, {}, "retry"),
     (503, {}, "retry"),
@@ -181,7 +189,7 @@ def test_unregistered_marks_device_and_fails_queued_jobs(repos, world):
     crypto, acct, dev = world
     mk_job(repos, acct)
     sink = Sink()
-    t = FakeTransport(404, {"error": {"status": "NOT_FOUND"}})
+    t = FakeTransport(404, REAL_UNREG)
     r = svc(repos, crypto, client(t), sink).ring(dev, "send", "p2")
     assert r.status == "unregistered"
     assert repos.devices.get("dev1").status == "unregistered"
@@ -213,3 +221,64 @@ def test_ring_without_fcm_token_is_invalid(repos, world):
     repos.devices.update_fcm_token("dev1", None)
     r = svc(repos, crypto, client(FakeTransport())).ring(repos.devices.get("dev1"), "send", "p5")
     assert r.status == "invalid"
+
+
+def test_plain_404_is_invalid_and_leaves_device_and_jobs(repos, world):
+    crypto, acct, dev = world
+    mk_job(repos, acct)
+    r = svc(repos, crypto, client(FakeTransport(404, {"error": {"status": "NOT_FOUND"}}))
+            ).ring(dev, "send", "p6")
+    assert (r.status, r.detail) == ("invalid", "not_found")
+    assert repos.devices.get("dev1").status == "active"
+    assert repos.jobs.get("j1").state == "queued"
+
+
+def test_403_other_leaves_device(repos, world):
+    crypto, acct, dev = world
+    r = svc(repos, crypto, client(FakeTransport(403, {"error": {"status": "PERMISSION_DENIED"}}))
+            ).ring(dev, "send", "p7")
+    assert (r.status, r.detail) == ("retry", "permission_denied")
+    assert repos.devices.get("dev1").status == "active"
+
+
+def test_401_retry_auth_invalidates_token():
+    class Src:
+        n = 0
+        def __call__(self):
+            return "tok"
+        def invalidate(self):
+            self.n += 1
+    src = Src()
+    r = FcmClient(SA, FakeTransport(401), token_source=src).send("t", {})
+    assert (r.status, r.detail) == ("retry", "auth") and src.n == 1
+
+
+def test_push_key_unreadable(repos, world):
+    crypto, acct, dev = world
+    import dataclasses
+    bad = dataclasses.replace(dev, push_key_enc=EnvelopeCrypto(b"z" * 32).encrypt(PUSH_KEY, b"dev1"))
+    r = svc(repos, crypto, client(FakeTransport())).ring(bad, "send", "p8")
+    assert (r.status, r.detail) == ("invalid", "push_key_unreadable")
+
+
+def test_event_sink_failure_is_swallowed(repos, world):
+    crypto, acct, dev = world
+    class Boom:
+        def on_event(self, e, p):
+            raise RuntimeError("x")
+    r = svc(repos, crypto, client(FakeTransport(404, REAL_UNREG)), Boom()).ring(dev, "send", "p9")
+    assert r.status == "unregistered"
+
+
+def test_sent_data_keys_exact_and_no_secrets_logged(repos, world, caplog):
+    import logging
+    crypto, acct, dev = world
+    t = FakeTransport(404, REAL_UNREG)
+    with caplog.at_level(logging.DEBUG):
+        svc(repos, crypto, client(t)).ring(dev, "send", "p10")
+    body = t.calls[0][2]["message"]
+    assert set(body["data"]) == {"p", "i"}
+    text = caplog.text
+    for secret in ("tok-123", PUSH_KEY.decode(), base64.b64encode(PUSH_KEY).decode(),
+                   body["data"]["p"], dev.fcm_token):
+        assert secret not in text

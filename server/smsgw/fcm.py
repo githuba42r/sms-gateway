@@ -43,6 +43,10 @@ def google_token_source(info: dict) -> TokenSource:
         if not creds.valid:
             creds.refresh(Request())
         return creds.token
+
+    def invalidate() -> None:
+        creds.token = None
+    source.invalidate = invalidate  # type: ignore[attr-defined]
     return source
 
 
@@ -69,16 +73,41 @@ class FcmClient:
         except Exception as e:  # noqa: BLE001
             log.warning("fcm: transport error: %s", type(e).__name__)
             return FcmResult("retry", "network")
-        return _map(status, resp)
+        result = _map(status, resp)
+        if status == 401:
+            inv = getattr(self._token, "invalidate", None)
+            if inv:
+                inv()
+        return result
+
+
+def _codes(resp: dict) -> "tuple[Optional[str], set]":
+    err = (resp or {}).get("error") or {}
+    if not isinstance(err, dict):
+        return None, set()
+    codes = set()
+    for d in err.get("details") or []:
+        if isinstance(d, dict) and d.get("errorCode"):
+            codes.add(str(d["errorCode"]))
+    return err.get("status"), codes
 
 
 def _map(status: int, resp: dict) -> FcmResult:
     if 200 <= status < 300:
         return FcmResult("ok")
-    err = (resp or {}).get("error") or {}
-    code = err.get("status") if isinstance(err, dict) else None
-    if status == 404 or code == "UNREGISTERED":
-        return FcmResult("unregistered", code)
+    code, details = _codes(resp)
+    if "UNREGISTERED" in details or code == "UNREGISTERED":
+        return FcmResult("unregistered", "UNREGISTERED")
+    if status == 401:
+        return FcmResult("retry", "auth")
+    if status == 403:
+        if "SENDER_ID_MISMATCH" in details:
+            return FcmResult("invalid", "sender_id_mismatch")
+        log.warning("fcm: 403 permission denied (server-wide, devices untouched)")
+        return FcmResult("retry", "permission_denied")
+    if status == 404:
+        log.warning("fcm: 404 without UNREGISTERED detail (check project/API config)")
+        return FcmResult("invalid", "not_found")
     if status == 429 or status >= 500:
         return FcmResult("retry", str(status))
     if code == "INVALID_ARGUMENT" or 400 <= status < 500:
