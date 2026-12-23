@@ -1,0 +1,33 @@
+"""Constant-size encrypted push 'doorbell': {"p": ciphertext b64, "i": iv b64}."""
+import base64
+import hashlib
+import hmac
+import json
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+PAD_SIZE = 512
+
+
+def _iv(push_key: bytes, push_id: str) -> bytes:
+    return hmac.new(push_key, push_id.encode(), hashlib.sha256).digest()[:12]
+
+
+def seal_doorbell(push_key: bytes, push_id: str, payload: dict) -> dict:
+    if len(push_key) != 32:
+        raise ValueError("push_key must be 32 bytes")
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    if 2 + len(body) > PAD_SIZE:
+        raise ValueError("doorbell payload exceeds padded size")
+    plain = len(body).to_bytes(2, "big") + body
+    plain += bytes(PAD_SIZE - len(plain))
+    iv = _iv(push_key, push_id)
+    ct = AESGCM(push_key).encrypt(iv, plain, None)
+    return {"p": base64.b64encode(ct).decode(), "i": base64.b64encode(iv).decode()}
+
+
+def open_doorbell(push_key: bytes, msg: dict) -> dict:
+    plain = AESGCM(push_key).decrypt(base64.b64decode(msg["i"]),
+                                     base64.b64decode(msg["p"]), None)
+    n = int.from_bytes(plain[:2], "big")
+    return json.loads(plain[2:2 + n])

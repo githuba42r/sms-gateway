@@ -1,0 +1,20 @@
+{
+  "doorbell": [
+    {
+      "expected": {
+        "i": "/Z+UdwUlUhJxOUji",
+        "p": "LkJ6xe+P/B1uYB3HB/judT9KRcz67fPgKRABqPm3q6zeXciwJSSAdvIjO5PdNVm2rtwwLiGfZ3PjacJlnN7T4atrDuOr3ww4pD5E4fhqOmt0ELfUw3bt+euE5GD+uAXzuKH6WIIs8LXRVenTWRrEFhUa3DEoNw+yVQQxoRlXK5bUMueAXEg8VFOGQx7l5b48sMhbPrO6LZ4kcrWh7OKJxum9CjcnO+KB1YWRIetROrI0x+i7QpcZAdIKexHaupYFt2sKX+7PdkRL6gEnYGesh/jNcuEo7AU4sMm09TLXJ6I12dJhQLE3Fl2vikt/GuDrJGvTeBkOaLrxY1sK4lbjeMk67aNp7vRtpU9dFsZm5HL9QZ66DQYWhRq/Bvy1kMAh7DfGqbwuEZaQ6k+O1A5kmfPfHcRLkPmORaZ5YULGDUk6mTaZoOOVpYSRW8TA+DDmhtGCVzwphmBTogWDEUkaBy9cQbhBPjzO+pgMjRd+linieUhBz+zxPN5WOyVpCYiptKgFTMUSKnx2p8CgP+68lasc/YZ1Y9g/Yyyg7bJ8wUQ+R6e28L7KdvV5Kcznjsix4I0qeyzulcv5yiKflqoGiQtGEw5UWTwnZSiMWahsirqXy93aVVBluuEEQsaAsSTjkEyKbHT1FQ/P+AUfu1tfpbyeQ3BzTX2xzrSnp1xjiJH2jlQNGZ64z9Y4QhbdzNul"
+      },
+      "notes": "iv=HMAC-SHA256(push_key,push_id)[:12]; plaintext=2-byte BE length||compact sorted-key JSON||zero pad to 512; AES-256-GCM, no AAD; p=b64(ct||tag)",
+      "payload": {
+        "challenge_key": "chal-abc123",
+        "push_id": "push-0001",
+        "server_url": "https://sms.example.com",
+        "type": "send",
+        "v": 1
+      },
+      "push_id": "push-0001",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ]
+}
