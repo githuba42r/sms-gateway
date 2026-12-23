@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, Mapping
+
+_PROVIDERS = ("local", "firebase")
+_TRUE = {"1", "true", "yes"}
+
+
+def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in _TRUE
+
+
+def _int(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError as e:
+        raise ValueError(f"{name} must be an integer") from e
+
+
+def _required(env: Mapping[str, str], name: str) -> str:
+    val = env.get(name)
+    if not val:
+        raise ValueError(f"{name} is required")
+    return val
+
+
+@dataclass(frozen=True)
+class Settings:
+    public_url: str
+    master_key_file: Path
+    server_key_file: Path
+    database_url: str = "sqlite:///data/smsgw.db"
+    identity_provider: Literal["local", "firebase"] = "local"
+    fcm_service_account: Path | None = None
+    default_region: str = "AU"
+    signup_enabled: bool = False
+    allow_private_webhooks: bool = False
+    heartbeat_default_s: int = 3600
+    lease_s: int = 120
+    job_ttl_s: int = 86400
+
+
+def load_settings(env: Mapping[str, str]) -> Settings:
+    provider = env.get("IDENTITY_PROVIDER") or "local"
+    if provider not in _PROVIDERS:
+        raise ValueError(f"IDENTITY_PROVIDER must be one of {_PROVIDERS}, got {provider!r}")
+    fcm = env.get("FCM_SERVICE_ACCOUNT")
+    return Settings(
+        public_url=_required(env, "PUBLIC_URL"),
+        master_key_file=Path(_required(env, "MASTER_KEY_FILE")),
+        server_key_file=Path(_required(env, "SERVER_KEY_FILE")),
+        database_url=env.get("DATABASE_URL") or "sqlite:///data/smsgw.db",
+        identity_provider=provider,  # type: ignore[arg-type]
+        fcm_service_account=Path(fcm) if fcm else None,
+        default_region=env.get("DEFAULT_REGION") or "AU",
+        signup_enabled=_bool(env, "SIGNUP_ENABLED", False),
+        allow_private_webhooks=_bool(env, "ALLOW_PRIVATE_WEBHOOKS", False),
+        heartbeat_default_s=_int(env, "HEARTBEAT_DEFAULT_S", 3600),
+        lease_s=_int(env, "LEASE_S", 120),
+        job_ttl_s=_int(env, "JOB_TTL_S", 86400),
+    )

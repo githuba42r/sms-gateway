@@ -1,0 +1,55 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres, mysql]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: smsgw
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: smsgw
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -ptest" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: ${{ matrix.db == 'sqlite' && 'sqlite://' || matrix.db == 'postgres' && 'postgresql+psycopg://postgres:test@localhost:5432/smsgw' || 'mysql+pymysql://root:test@localhost:3306/smsgw' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e 'server[dev]'
+      - run: pytest
+        working-directory: server
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Skipped until android/ exists.
+      - if: ${{ hashFiles('android/gradlew') != '' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - if: ${{ hashFiles('android/gradlew') != '' }}
+        run: ./gradlew testDebugUnitTest
+        working-directory: android
