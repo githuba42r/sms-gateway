@@ -1,0 +1,18 @@
+"""Assembles the SQL repositories (split per aggregate: sql_accounts/jobs/messages/webhooks)."""
+from __future__ import annotations
+
+from sqlalchemy import Engine
+
+from .repos import Repos
+from .sql_accounts import SqlAccountRepo, SqlDeviceRepo, SqlSettingsRepo
+from .sql_jobs import SqlJobRepo
+from .sql_messages import SqlMessageRepo
+from .sql_webhooks import SqlPairingRepo, SqlTokenRepo, SqlWebhookRepo
+
+
+def build_repos(engine: Engine) -> Repos:
+    return Repos(
+        accounts=SqlAccountRepo(engine), devices=SqlDeviceRepo(engine), jobs=SqlJobRepo(engine),
+        messages=SqlMessageRepo(engine), webhooks=SqlWebhookRepo(engine), tokens=SqlTokenRepo(engine),
+        pairing=SqlPairingRepo(engine), settings=SqlSettingsRepo(engine),
+    )

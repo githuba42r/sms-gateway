@@ -1,0 +1,261 @@
+"""Entities (frozen dataclasses) and repository Protocols (named operations only)."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional, Protocol, Sequence
+
+
+class Conflict(Exception):
+    """Unique-constraint violation (duplicate username, idempotency key, ...)."""
+
+
+@dataclass(frozen=True)
+class Account:
+    id: str
+    username: str
+    role: str = "user"
+    status: str = "pending"
+    external_id: Optional[str] = None
+    password_hash: Optional[str] = None
+    failed_logins: int = 0
+    locked_until: Optional[int] = None
+    default_device_id: Optional[str] = None
+    created_ts: int = 0
+
+
+@dataclass(frozen=True)
+class Sim:
+    device_id: str
+    subscription_id: int
+    number_enc: Optional[bytes] = None
+    label: Optional[str] = None
+    is_default: bool = False
+
+
+@dataclass(frozen=True)
+class Device:
+    id: str
+    account_id: str
+    name: str
+    fcm_token: Optional[str] = None
+    device_pubkey: Optional[str] = None
+    device_auth_hash: Optional[str] = None
+    push_key_enc: Optional[bytes] = None
+    status: str = "active"
+    last_heartbeat_ts: Optional[int] = None
+    heartbeat_interval_s: Optional[int] = None
+    battery: Optional[int] = None
+    network: Optional[str] = None
+    app_version: Optional[str] = None
+    unrestricted_battery: Optional[bool] = None
+    default_sim: Optional[int] = None
+    created_ts: int = 0
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    account_id: str
+    device_id: str
+    to_enc: bytes
+    to_blind: str
+    text_enc: bytes
+    state: str = "queued"
+    sim_subscription_id: Optional[int] = None
+    idempotency_key: Optional[str] = None
+    lease_expires_ts: Optional[int] = None
+    created_ts: int = 0
+    updated_ts: int = 0
+    doorbell_attempts: int = 0
+    next_doorbell_ts: Optional[int] = None
+    failure_reason: Optional[str] = None
+    segments_total: int = 0
+    segments_sent: int = 0
+    segments_delivered: int = 0
+    segments_failed: int = 0
+
+
+@dataclass(frozen=True)
+class Message:
+    id: str
+    account_id: str
+    device_id: str
+    device_msg_id: str
+    direction: str
+    address_enc: bytes
+    address_blind: str
+    body_enc: bytes
+    ts_ms: int
+    sim_subscription_id: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class Webhook:
+    id: str
+    account_id: str
+    url: str
+    secret_enc: bytes
+    events: Sequence[str] = field(default_factory=tuple)
+    device_id: Optional[str] = None
+    sim_number: Optional[str] = None
+    template: Optional[str] = None
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class WebhookDelivery:
+    id: str
+    webhook_id: str
+    event: str
+    payload_enc: bytes
+    status: str = "pending"  # pending | delivered | failed
+    attempt: int = 0
+    next_attempt_ts: Optional[int] = None
+    response_status: Optional[int] = None
+    response_prefix: Optional[str] = None
+    created_ts: int = 0
+
+
+@dataclass(frozen=True)
+class ApiToken:
+    id: str
+    account_id: str
+    token_hash: str
+    scopes: Sequence[str] = field(default_factory=tuple)
+    device_id: Optional[str] = None
+    label: Optional[str] = None
+    revoked: bool = False
+    created_ts: int = 0
+
+
+@dataclass(frozen=True)
+class PairingToken:
+    id: str
+    account_id: str
+    token_hash: str
+    code: str
+    expires_ts: int
+    used: bool = False
+
+
+class AccountRepo(Protocol):
+    def create(self, username: str, *, role: str = "user", status: str = "pending",
+               external_id: Optional[str] = None, password_hash: Optional[str] = None,
+               now: Optional[int] = None) -> Account: ...  # raises Conflict
+    def get(self, account_id: str) -> Optional[Account]: ...
+    def by_username(self, username: str) -> Optional[Account]: ...
+    def by_external_id(self, external_id: str) -> Optional[Account]: ...
+    def list_pending(self) -> list[Account]: ...
+    def list_all(self) -> list[Account]: ...
+    def count(self) -> int: ...
+    def set_status(self, account_id: str, status: str) -> None: ...
+    def set_role(self, account_id: str, role: str) -> None: ...
+    def set_password_hash(self, account_id: str, password_hash: str) -> None: ...
+    def set_default_device(self, account_id: str, device_id: Optional[str]) -> None: ...
+    def record_failed_login(self, account_id: str) -> int: ...  # returns new count
+    def set_locked_until(self, account_id: str, ts: Optional[int]) -> None: ...
+    def reset_failed_logins(self, account_id: str) -> None: ...
+
+
+class DeviceRepo(Protocol):
+    def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device: ...
+    def get(self, device_id: str) -> Optional[Device]: ...
+    def by_auth_hash(self, device_auth_hash: str) -> Optional[Device]: ...
+    def list_for_account(self, account_id: str) -> list[Device]: ...
+    def list_by_status(self, status: str) -> list[Device]: ...
+    def update_status(self, device_id: str, status: str) -> None: ...
+    def update_fcm_token(self, device_id: str, fcm_token: Optional[str]) -> None: ...
+    def update_heartbeat(self, device_id: str, ts: int, *, interval_s: Optional[int] = None,
+                         battery: Optional[int] = None, network: Optional[str] = None,
+                         app_version: Optional[str] = None,
+                         unrestricted_battery: Optional[bool] = None) -> None: ...
+    def replace_sims(self, device_id: str, sims: Sequence[Sim]) -> None: ...
+    def list_sims(self, device_id: str) -> list[Sim]: ...
+    def set_default_sim(self, device_id: str, subscription_id: int) -> None: ...
+    def delete(self, device_id: str) -> None: ...
+
+
+class JobRepo(Protocol):
+    def create(self, job: Job) -> Job: ...  # raises Conflict on (account, idempotency_key)
+    def get(self, job_id: str) -> Optional[Job]: ...
+    def by_idempotency_key(self, account_id: str, key: str) -> Optional[Job]: ...
+    def lease_next(self, device_id: str, now: int, lease_s: int) -> Optional[Job]: ...
+    def set_state(self, job_id: str, state: str, now: int, *, expect: Optional[str] = None,
+                  failure_reason: Optional[str] = None) -> bool: ...
+    def update_segments(self, job_id: str, now: int, *, total: Optional[int] = None,
+                        sent: Optional[int] = None, delivered: Optional[int] = None,
+                        failed: Optional[int] = None) -> None: ...
+    def record_doorbell(self, job_id: str, attempts: int, next_ts: Optional[int]) -> None: ...
+    def list_due_doorbells(self, now: int, limit: int = 100) -> list[Job]: ...
+    def list_expired_leases(self, now: int) -> list[Job]: ...
+    def list_stale_queued(self, now: int, ttl: int) -> list[Job]: ...
+    def list_queued_for_device(self, device_id: str) -> list[Job]: ...
+    def list_for_account(self, account_id: str, *, limit: int = 50,
+                         before_ts: Optional[int] = None) -> list[Job]: ...
+
+
+class MessageRepo(Protocol):
+    def insert_if_new(self, device_id: str, device_msg_id: str, *, account_id: str,
+                      direction: str, address_enc: bytes, address_blind: str,
+                      body_enc: bytes, ts_ms: int,
+                      sim_subscription_id: Optional[int] = None) -> bool: ...
+    def get(self, message_id: str) -> Optional[Message]: ...
+    def get_by_device_msg(self, device_id: str, device_msg_id: str) -> Optional[Message]: ...
+    def list_conversation(self, account_id: str, address_blind: str, *, limit: int = 50,
+                          before_ts_ms: Optional[int] = None) -> list[Message]: ...
+    def list_for_account(self, account_id: str, *, after_ts_ms: int = 0,
+                         limit: int = 100) -> list[Message]: ...
+    def search_recent(self, account_id: str, since_ts_ms: int, limit: int = 1000) -> list[Message]: ...
+    def max_device_ts(self, device_id: str) -> Optional[int]: ...
+
+
+class WebhookRepo(Protocol):
+    def create(self, webhook: Webhook, now: Optional[int] = None) -> Webhook: ...
+    def get(self, webhook_id: str) -> Optional[Webhook]: ...
+    def update(self, webhook: Webhook) -> None: ...
+    def delete(self, webhook_id: str) -> None: ...
+    def list_for_account(self, account_id: str) -> list[Webhook]: ...
+    def list_matching(self, account_id: str, device_id: Optional[str], event: str,
+                      sim_number: Optional[str] = None) -> list[Webhook]: ...
+    def add_delivery(self, delivery: WebhookDelivery) -> WebhookDelivery: ...
+    def get_delivery(self, delivery_id: str) -> Optional[WebhookDelivery]: ...
+    def update_delivery(self, delivery_id: str, *, status: str, attempt: int,
+                        next_attempt_ts: Optional[int], response_status: Optional[int] = None,
+                        response_prefix: Optional[str] = None) -> None: ...
+    def list_due_deliveries(self, now: int, limit: int = 100) -> list[WebhookDelivery]: ...
+    def list_deliveries(self, webhook_id: str, limit: int = 50) -> list[WebhookDelivery]: ...
+
+
+class TokenRepo(Protocol):
+    def create(self, token: ApiToken) -> ApiToken: ...
+    def by_hash(self, token_hash: str) -> Optional[ApiToken]: ...
+    def get(self, token_id: str) -> Optional[ApiToken]: ...
+    def list_for_account(self, account_id: str) -> list[ApiToken]: ...
+    def revoke(self, token_id: str) -> None: ...
+
+
+class PairingRepo(Protocol):
+    def create(self, token: PairingToken) -> PairingToken: ...
+    def by_hash(self, token_hash: str) -> Optional[PairingToken]: ...
+    def by_code(self, code: str) -> Optional[PairingToken]: ...
+    def consume(self, token_id: str, now: int) -> bool: ...  # atomic; False if used/expired
+    def purge_expired(self, now: int) -> int: ...
+
+
+class SettingsRepo(Protocol):
+    def get(self, key: str, default: Optional[str] = None) -> Optional[str]: ...
+    def set(self, key: str, value: str) -> None: ...
+    def delete(self, key: str) -> None: ...
+    def all(self) -> dict[str, str]: ...
+
+
+@dataclass(frozen=True)
+class Repos:
+    accounts: AccountRepo
+    devices: DeviceRepo
+    jobs: JobRepo
+    messages: MessageRepo
+    webhooks: WebhookRepo
+    tokens: TokenRepo
+    pairing: PairingRepo
+    settings: SettingsRepo

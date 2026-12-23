@@ -1,0 +1,142 @@
+"""Accounts, devices (+SIMs) and settings repositories."""
+from __future__ import annotations
+
+from typing import Optional, Sequence
+
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.exc import IntegrityError
+
+from . import schema as s
+from .repos import Account, Conflict, Device, Sim
+from .sql_common import Base, new_id, now_s, to_entity, to_values
+
+
+class SqlAccountRepo(Base):
+    def create(self, username, *, role="user", status="pending", external_id=None,
+               password_hash=None, now=None) -> Account:
+        a = Account(id=new_id(), username=username, role=role, status=status,
+                    external_id=external_id, password_hash=password_hash,
+                    created_ts=now if now is not None else now_s())
+        self._insert(insert(s.accounts).values(**to_values(a, s.accounts)))
+        return a
+
+    def get(self, account_id):
+        return self._one(Account, select(s.accounts).where(s.accounts.c.id == account_id))
+
+    def by_username(self, username):
+        return self._one(Account, select(s.accounts).where(s.accounts.c.username == username))
+
+    def by_external_id(self, external_id):
+        return self._one(Account, select(s.accounts).where(s.accounts.c.external_id == external_id))
+
+    def list_pending(self):
+        return self._all(Account, select(s.accounts).where(s.accounts.c.status == "pending")
+                         .order_by(s.accounts.c.created_ts, s.accounts.c.id))
+
+    def list_all(self):
+        return self._all(Account, select(s.accounts).order_by(s.accounts.c.created_ts, s.accounts.c.id))
+
+    def count(self) -> int:
+        with self.engine.connect() as c:
+            return c.execute(select(func.count()).select_from(s.accounts)).scalar_one()
+
+    def _set(self, account_id, **values):
+        self._exec(update(s.accounts).where(s.accounts.c.id == account_id).values(**values))
+
+    def set_status(self, account_id, status): self._set(account_id, status=status)
+    def set_role(self, account_id, role): self._set(account_id, role=role)
+    def set_password_hash(self, account_id, password_hash): self._set(account_id, password_hash=password_hash)
+    def set_default_device(self, account_id, device_id): self._set(account_id, default_device_id=device_id)
+    def set_locked_until(self, account_id, ts): self._set(account_id, locked_until=ts)
+    def reset_failed_logins(self, account_id): self._set(account_id, failed_logins=0)
+
+    def record_failed_login(self, account_id) -> int:
+        t = s.accounts
+        with self.engine.begin() as c:
+            c.execute(update(t).where(t.c.id == account_id).values(failed_logins=t.c.failed_logins + 1))
+            return c.execute(select(t.c.failed_logins).where(t.c.id == account_id)).scalar_one()
+
+
+class SqlDeviceRepo(Base):
+    def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device:
+        with self.engine.begin() as c:
+            try:
+                c.execute(insert(s.devices).values(**to_values(device, s.devices)))
+            except IntegrityError as e:
+                raise Conflict(str(e.orig)) from e
+            self._write_sims(c, device.id, sims)
+        return device
+
+    @staticmethod
+    def _write_sims(c, device_id, sims):
+        for sim in sims:
+            c.execute(insert(s.sims).values(id=new_id(), **to_values(sim, s.sims) | {"device_id": device_id}))
+
+    def get(self, device_id):
+        return self._one(Device, select(s.devices).where(s.devices.c.id == device_id))
+
+    def by_auth_hash(self, device_auth_hash):
+        return self._one(Device, select(s.devices).where(s.devices.c.device_auth_hash == device_auth_hash))
+
+    def list_for_account(self, account_id):
+        return self._all(Device, select(s.devices).where(s.devices.c.account_id == account_id)
+                         .order_by(s.devices.c.created_ts, s.devices.c.id))
+
+    def list_by_status(self, status):
+        return self._all(Device, select(s.devices).where(s.devices.c.status == status)
+                         .order_by(s.devices.c.created_ts, s.devices.c.id))
+
+    def _set(self, device_id, **values):
+        if values:
+            self._exec(update(s.devices).where(s.devices.c.id == device_id).values(**values))
+
+    def update_status(self, device_id, status): self._set(device_id, status=status)
+    def update_fcm_token(self, device_id, fcm_token): self._set(device_id, fcm_token=fcm_token)
+
+    def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
+                         app_version=None, unrestricted_battery=None):
+        vals = {"last_heartbeat_ts": ts, "heartbeat_interval_s": interval_s, "battery": battery,
+                "network": network, "app_version": app_version,
+                "unrestricted_battery": unrestricted_battery}
+        self._set(device_id, **{k: v for k, v in vals.items() if v is not None})
+
+    def replace_sims(self, device_id, sims):
+        with self.engine.begin() as c:
+            c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
+            self._write_sims(c, device_id, sims)
+
+    def list_sims(self, device_id):
+        return self._all(Sim, select(s.sims).where(s.sims.c.device_id == device_id)
+                         .order_by(s.sims.c.subscription_id))
+
+    def set_default_sim(self, device_id, subscription_id):
+        with self.engine.begin() as c:
+            c.execute(update(s.sims).where(s.sims.c.device_id == device_id)
+                      .values(is_default=(s.sims.c.subscription_id == subscription_id)))
+            c.execute(update(s.devices).where(s.devices.c.id == device_id).values(default_sim=subscription_id))
+
+    def delete(self, device_id):
+        self._exec(delete(s.devices).where(s.devices.c.id == device_id))
+
+
+class SqlSettingsRepo(Base):
+    def get(self, key, default=None):
+        with self.engine.connect() as c:
+            v = c.execute(select(s.settings.c.value).where(s.settings.c.key == key)).scalar_one_or_none()
+        return default if v is None else v
+
+    def set(self, key, value):
+        t = s.settings
+        if self._exec(update(t).where(t.c.key == key).values(value=value)):
+            return
+        try:
+            self._insert(insert(t).values(key=key, value=value))
+        except Conflict:  # lost an insert race; the row exists now
+            self._exec(update(t).where(t.c.key == key).values(value=value))
+
+    def delete(self, key):
+        self._exec(delete(s.settings).where(s.settings.c.key == key))
+
+    def all(self):
+        with self.engine.connect() as c:
+            return {r.key: r.value for r in c.execute(select(s.settings))}
