@@ -16,6 +16,9 @@ from ..config import Settings
 from ..db.repos import Account, Conflict, Repos
 from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LastAdmin,
                         LocalIdentity, SetupRequired)
+from ..crypto.envelope import EnvelopeCrypto
+from ..deviceauth import DeviceAuth
+from ..pairing import PairingService
 from ..tokens import TokenService
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -37,11 +40,14 @@ class Services:
     firebase: Optional[FirebaseIdentity]
     tokens: TokenService
     now: Callable[[], float]
+    crypto: EnvelopeCrypto = None  # type: ignore[assignment]
+    device_auth: DeviceAuth = None  # type: ignore[assignment]
+    pairing: Optional[PairingService] = None
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
               now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
-              firebase_verifier: Optional[Callable] = None,
+              firebase_verifier: Optional[Callable] = None, server_key=None,
               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> "Services":
         fb = None
         firebase_project_id = firebase_project_id or settings.firebase_project_id
@@ -50,11 +56,15 @@ class Services:
             fb = FirebaseIdentity(firebase_project_id, repos.accounts,
                                   signup_enabled=settings.signup_enabled,
                                   requires_approval=settings.signup_requires_approval, **kw)
+        crypto = EnvelopeCrypto(master_key)
+        pairing = (PairingService(repos, crypto, master_key, settings.public_url,
+                                  server_key.public_pem(), now) if server_key else None)
         return cls(repos, settings, master_key,
                    AccountService(repos.accounts, repos.settings, now,
                                   requires_approval=settings.signup_requires_approval,
                                   iterations=pbkdf2_iterations),
-                   LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now)
+                   LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,
+                   crypto, DeviceAuth(repos.devices), pairing)
 
 
 def derive_session_key(master_key: bytes) -> bytes:
