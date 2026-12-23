@@ -16,6 +16,8 @@ def _iv(push_key: bytes, push_id: str) -> bytes:
 def seal_doorbell(push_key: bytes, push_id: str, payload: dict) -> dict:
     if len(push_key) != 32:
         raise ValueError("push_key must be 32 bytes")
+    if payload.get("push_id") != push_id:
+        raise ValueError("payload push_id must equal push_id (IV is derived from it)")
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     if 2 + len(body) > PAD_SIZE:
         raise ValueError("doorbell payload exceeds padded size")
@@ -27,7 +29,13 @@ def seal_doorbell(push_key: bytes, push_id: str, payload: dict) -> dict:
 
 
 def open_doorbell(push_key: bytes, msg: dict) -> dict:
-    plain = AESGCM(push_key).decrypt(base64.b64decode(msg["i"]),
-                                     base64.b64decode(msg["p"]), None)
+    iv = base64.b64decode(msg["i"], validate=True)
+    if len(iv) != 12:
+        raise ValueError("IV must be 12 bytes")
+    plain = AESGCM(push_key).decrypt(iv, base64.b64decode(msg["p"], validate=True), None)
     n = int.from_bytes(plain[:2], "big")
+    if len(plain) != PAD_SIZE or n > PAD_SIZE - 2:
+        raise ValueError("bad doorbell length prefix")
+    if any(plain[2 + n:]):
+        raise ValueError("non-zero doorbell padding")
     return json.loads(plain[2:2 + n])

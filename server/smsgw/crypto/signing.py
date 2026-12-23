@@ -14,17 +14,29 @@ class ServerKey:
     @classmethod
     def load_or_create(cls, path) -> "ServerKey":
         p = Path(path)
-        if p.exists():
-            return cls(serialization.load_pem_private_key(p.read_bytes(), password=None))
+        if not p.exists():
+            key = cls._create(p)
+            if key is not None:
+                return cls(key)
+        key = serialization.load_pem_private_key(p.read_bytes(), password=None)
+        if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 3072:
+            raise ValueError("server key must be RSA >= 3072 bits")
+        return cls(key)
+
+    @staticmethod
+    def _create(p: Path):
         key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
         pem = key.private_bytes(serialization.Encoding.PEM,
                                 serialization.PrivateFormat.PKCS8,
                                 serialization.NoEncryption())
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return None
         with os.fdopen(fd, "wb") as f:
             f.write(pem)
-        return cls(key)
+        return key
 
     def sign(self, data: bytes) -> str:
         return base64.b64encode(

@@ -71,7 +71,35 @@ def test_doorbell_constant_size():
 
 def test_doorbell_retry_identical():
     assert seal_doorbell(PK, "p1", _payload()) == seal_doorbell(PK, "p1", _payload())
-    assert seal_doorbell(PK, "p1", _payload()) != seal_doorbell(PK, "p2", _payload())
+    p2 = dict(_payload(), push_id="p2")
+    assert seal_doorbell(PK, "p1", _payload()) != seal_doorbell(PK, "p2", p2)
+
+
+def test_doorbell_push_id_mismatch_rejected():
+    with pytest.raises(ValueError):
+        seal_doorbell(PK, "p2", _payload())
+
+
+def _raw(iv, plain, key=PK):
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    ct = AESGCM(key).encrypt(iv, plain, None)
+    return {"p": base64.b64encode(ct).decode(), "i": base64.b64encode(iv).decode()}
+
+
+def test_open_doorbell_rejections():
+    good = b"{}"
+    iv = bytes(12)
+    body = len(good).to_bytes(2, "big") + good
+    assert open_doorbell(PK, _raw(iv, body + bytes(512 - len(body)))) == {}
+    with pytest.raises(ValueError):  # bad base64
+        open_doorbell(PK, {"p": "!!!", "i": "AAAA"})
+    with pytest.raises(ValueError):  # iv length
+        open_doorbell(PK, _raw(bytes(16), body + bytes(512 - len(body))))
+    with pytest.raises(ValueError):  # length prefix too big
+        open_doorbell(PK, _raw(iv, (511).to_bytes(2, "big") + bytes(510)))
+    with pytest.raises(ValueError):  # non-zero padding
+        open_doorbell(PK, _raw(iv, body + b"x" + bytes(512 - len(body) - 1)))
 
 
 def test_doorbell_wrong_key_rejected():
@@ -102,3 +130,22 @@ def test_signature_verifies_with_public_key(tmp_path):
 
 def test_vectors_file_matches_current_output():
     assert json.loads(vectors.VECTORS_PATH.read_text()) == vectors.build()
+
+
+def test_server_key_rejects_weak_key(tmp_path):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    path = tmp_path / "weak.pem"
+    path.write_bytes(rsa.generate_private_key(65537, 2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    with pytest.raises(ValueError):
+        ServerKey.load_or_create(path)
+
+
+def test_server_key_create_race_loads_existing(tmp_path, monkeypatch):
+    path = tmp_path / "race.pem"
+    winner = ServerKey.load_or_create(tmp_path / "other.pem")
+    path.write_bytes((tmp_path / "other.pem").read_bytes())
+    real = os.path.exists
+    monkeypatch.setattr("pathlib.Path.exists", lambda self: False if self == path else real(self))
+    assert ServerKey.load_or_create(path).public_pem() == winner.public_pem()
