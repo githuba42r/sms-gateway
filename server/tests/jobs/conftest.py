@@ -140,9 +140,9 @@ def auth(raw):
 def dsign(dev, clock):
     key = dev[1]
 
-    def _sign(path, body=b"", ts=None, bearer="smsgwd_x"):
+    def _sign(path, body=b"", ts=None, bearer="smsgwd_x", method="POST"):
         ts = str(int(clock.t if ts is None else ts))
-        msg = f"POST|{path}|{hashlib.sha256(body).hexdigest()}|{ts}".encode()
+        msg = f"{method}|{path}|{hashlib.sha256(body).hexdigest()}|{ts}".encode()
         return {"Authorization": f"Bearer {bearer}", "X-Device-Timestamp": ts,
                 "X-Device-Signature": key.sign(msg), "Content-Type": "application/json"}
     return _sign

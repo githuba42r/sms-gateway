@@ -1,14 +1,18 @@
 """Client-facing send/status endpoints (API token with scope, or logged-in session)."""
 from __future__ import annotations
 
+from typing import Optional
+
 from flask import Blueprint, Response, g, jsonify, request
 
 from ..jobs import JobError, JobService
+from ..messages import SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..tokens import TokenService
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
-def make_client_blueprint(services: Services, jobs: JobService) -> Blueprint:
+def make_client_blueprint(services: Services, jobs: JobService,
+                          messages: MessageService | None = None) -> Blueprint:
     bp = Blueprint("v1_client", __name__)
 
     @bp.before_request
@@ -53,5 +57,73 @@ def make_client_blueprint(services: Services, jobs: JobService) -> Blueprint:
                        segments={"total": job.segments_total, "sent": job.segments_sent,
                                  "delivered": job.segments_delivered, "failed": job.segments_failed},
                        created_ts=job.created_ts, updated_ts=job.updated_ts)
+
+    if messages is None:
+        return bp
+
+    def _read_scope() -> Optional[str]:
+        """Returns the device id a read is restricted to (None = whole account); 403 if no read."""
+        if g.auth_via == "session":
+            return None
+        if "read" not in g.api_token.scopes:
+            abort_json(403, "token lacks read scope")
+        return g.api_token.device_id
+
+    def _pub(m):
+        return {"id": m.id, "device_id": m.device_id, "direction": m.direction,
+                "address": m.address, "body": m.body,
+                "sim_subscription_id": m.sim_subscription_id, "ts_ms": m.ts_ms}
+
+    @bp.get("/api/v1/messages")
+    def list_messages():
+        restrict = _read_scope()
+        device_id = request.args.get("device_id") or None
+        if device_id and restrict and device_id != restrict:
+            abort_json(403, "token_device_restricted")
+        try:
+            limit = int(request.args.get("limit", 50))
+        except ValueError:
+            abort_json(400, "limit must be an integer")
+        try:
+            msgs, nxt = messages.list_messages(
+                g.account.id, conversation=request.args.get("conversation") or None,
+                device_id=restrict or device_id, after=request.args.get("after") or None,
+                limit=limit)
+        except MessageError as e:
+            return jsonify(error=e.code, detail=e.detail), (400 if e.code == "bad_address" else e.status)
+        return jsonify(messages=[_pub(m) for m in msgs], next_cursor=nxt)
+
+    @bp.get("/api/v1/conversations")
+    def conversations():
+        restrict = _read_scope()
+        return jsonify(conversations=messages.conversations(g.account.id, restrict))
+
+    @bp.get("/api/v1/search")
+    def search():
+        restrict = _read_scope()
+        q = (request.args.get("q") or "").strip()
+        if not q:
+            abort_json(400, "q required")
+        res, truncated = messages.search(g.account.id, q, restrict)
+        return jsonify(results=[_pub(m) for m in res], window_days=SEARCH_WINDOW_DAYS,
+                       truncated=truncated)
+
+    @bp.post("/api/v1/devices/<device_id>/resync")
+    def resync(device_id):
+        if g.auth_via == "token" and "send" not in g.api_token.scopes:
+            abort_json(403, "token lacks send scope")
+        d = services.repos.devices.get(device_id)
+        if d is None or d.account_id != g.account.id or not _allowed(("send",), d.id):
+            return jsonify(error="not_found"), 404
+        if not messages.push_configured():
+            return jsonify(error="push_unavailable"), 503
+        res = messages.resync(d)
+        if res.status == "ok":
+            return jsonify(status="ringing"), 202
+        if res.status == "not_configured":
+            return jsonify(error="push_unavailable"), 503
+        if res.status in ("invalid", "unregistered"):
+            return jsonify(error="device_not_pushable", detail=res.detail or res.status), 409
+        return jsonify(error="push_failed"), 502
 
     return bp

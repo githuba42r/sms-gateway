@@ -5,12 +5,14 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from ..deviceauth import require_device
 from ..jobs import JobError, JobService
+from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
 from ..pairing import PairingError
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
-def make_device_blueprint(services: Services, jobs: JobService | None = None) -> Blueprint:
+def make_device_blueprint(services: Services, jobs: JobService | None = None,
+                          messages: MessageService | None = None) -> Blueprint:
     bp = Blueprint("v1_device", __name__)
 
     @bp.post("/api/v1/devices/pair")
@@ -58,5 +60,32 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None) ->
             except JobError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
             return jsonify(id=j.id, state=j.state)
+
+    if messages is not None:
+        mauth = require_device(services.device_auth, services.now)
+
+        @bp.post("/api/v1/device/messages")
+        @mauth
+        def ingest():
+            b = request.get_json(silent=True)
+            raw = b.get("messages") if isinstance(b, dict) else None
+            if not isinstance(raw, list) or not all(isinstance(m, dict) for m in raw):
+                return jsonify(error="bad_request", detail="{messages:[...]} required"), 400
+            if len(raw) > MAX_BATCH:
+                return jsonify(error="too_many_messages", detail=f"max {MAX_BATCH}"), 422
+            items = [InboundItem(m.get("device_msg_id"), m.get("direction"), m.get("address"),
+                                 m.get("body"), m.get("sim_subscription_id"), m.get("ts_ms"))
+                     for m in raw]
+            try:
+                res = messages.ingest(g.device, items)
+            except MessageError as e:
+                return jsonify(error=e.code, detail=e.detail), e.status
+            return jsonify(stored=res.stored, duplicates=res.duplicates,
+                           acked=[i.device_msg_id for i in items])
+
+        @bp.get("/api/v1/device/sync-cursor")
+        @mauth
+        def sync_cursor():
+            return jsonify(max_ts_ms=messages.sync_cursor(g.device))
 
     return bp
