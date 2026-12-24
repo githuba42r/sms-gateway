@@ -94,7 +94,7 @@ def test_api_json_is_no_store_with_security_headers(env):
 
 def test_static_assets_served_and_vendored_qr_with_license(env):
     _, c, _ = env
-    for f in ("app.js", "api.js", "threadmerge.js", "app.css", "sanitize.js", "vendor/qrcode.js", "vendor/qrcode-generator.LICENSE"):
+    for f in ("app.js", "api.js", "threadmerge.js", "threadmodel.js", "app.css", "sanitize.js", "vendor/qrcode.js", "vendor/qrcode-generator.LICENSE"):
         r = c.get("/static/" + f)
         assert r.status_code == 200, f
     assert b"Kazuhiko Arase" in c.get("/static/vendor/qrcode-generator.LICENSE").data

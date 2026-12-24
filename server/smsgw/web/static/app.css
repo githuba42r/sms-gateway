@@ -369,3 +369,11 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 /* The recipient help icon sits right of the "To" title. */
 .label-row { display: flex; align-items: center; gap: .25rem; }
 .label-row label { margin: 0; }
+
+/* Task 53: gateway-sent texts in a thread: status icon + words under the bubble */
+.msg .job-status { display: inline-flex; align-items: center; gap: .25rem; font-weight: 600; }
+.msg .job-status .icon { width: 1em; height: 1em; }
+.msg.job.queued .job-status, .msg.job.leased .job-status { color: var(--warn); }
+.msg.job.sent .job-status, .msg.job.delivered .job-status { color: var(--ok); }
+.msg.job.failed .job-status, .msg.job.expired .job-status, .msg.job.unknown .job-status { color: var(--danger); }
+.msg.job.expired, .msg.job.unknown { border-color: var(--danger); }
