@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.skipif(os.environ.get("SMSGW_PROXY_DOCKER") != "1" or not shutil.which("docker"),
-                                reason="set SMSGW_PROXY_DOCKER=1 (needs docker) to run the proxy snippet checks")
+                                reason="set SMSGW_PROXY_DOCKER=1 (needs docker, curl, openssl) to run the proxy snippet checks")
 
 ROOT = Path(__file__).resolve().parents[3]
-APP_PORT, NGINX_PORT, CADDY_PORT, LOCAL_PORT = 18089, 18090, 18091, 18092
+APP_PORT, NGINX_PORT, CADDY_PORT, LOCAL_PORT = 18189, 18190, 18191, 18192
 CFG = {"apiKey": "FIXTURE-WEB-KEY", "authDomain": "example-project-0000.firebaseapp.com", "appId": "1:000000000000:web:0",
        "projectId": "example-project-0000"}
 
@@ -83,8 +83,82 @@ def _check(port, ov_domain="example-project-0000.firebaseapp.com"):
     assert len(other) == 1 and "apis.google.com" not in other[0]
 
 
-def test_nginx_snippet_from_the_docs_replaces_the_header(live_app):
-    block = _snippet("nginx", "location = /login").replace("8080", str(APP_PORT)).replace("<authDomain>", CFG["authDomain"])
+def _log_ok(read_log):
+    log = read_log()
+    assert "/healthz" in log and "SECRETTOKEN" not in log, log
+
+
+def test_full_nginx_config_from_the_docs(live_app):
+    """The complete config printed in docs/self-hosting.md: nginx -t, ONE csp header on /login, tokens not logged."""
+    conf = (_snippet("nginx", "map $request_uri $smsgw_loggable").replace("listen 80;", "listen %d;" % (NGINX_PORT + 10))
+            .replace("listen [::]:80;", "listen [::]:%d;" % (NGINX_PORT + 10))
+            .replace("listen 443 ssl;", "listen %d ssl;" % NGINX_PORT).replace("listen [::]:443 ssl;", "listen [::]:%d ssl;" % NGINX_PORT)
+            .replace("127.0.0.1:8080", f"127.0.0.1:{APP_PORT}").replace("<authDomain>", CFG["authDomain"]))
+    with tempfile.TemporaryDirectory() as d:                      # throw-away self-signed certificate, never committed
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=sms.example.com",
+                        "-keyout", f"{d}/privkey.pem", "-out", f"{d}/fullchain.pem"], check=True, capture_output=True)
+        Path(d, "sms.conf").write_text(conf)
+        mounts = ["-v", f"{d}/sms.conf:/etc/nginx/conf.d/default.conf:ro",
+                  "-v", f"{d}:/etc/letsencrypt/live/sms.example.com:ro"]
+        t = subprocess.run(["docker", "run", "--rm", *mounts, "nginx:1.27-alpine", "nginx", "-t"], capture_output=True, text=True)
+        assert t.returncode == 0 and "test is successful" in t.stderr, t.stderr
+        _run("t28-it-nginx", *mounts, "nginx:1.27-alpine")
+        try:
+            import ssl
+            ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+
+            def hdrs(path):
+                try:
+                    r = urllib.request.urlopen(f"https://127.0.0.1:{NGINX_PORT}{path}", context=ctx, timeout=5)
+                except urllib.error.HTTPError as e:
+                    r = e
+                return r.headers.get_all("Content-Security-Policy") or []
+            login = hdrs("/login")
+            assert len(login) == 1 and "script-src 'self' https://apis.google.com;" in login[0] and CFG["authDomain"] in login[0]
+            other = hdrs("/signup")
+            assert len(other) == 1 and "apis.google.com" not in other[0]
+            for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
+                hdrs(p)
+            _log_ok(lambda: subprocess.run(["docker", "exec", "t28-it-nginx", "cat", "/var/log/nginx/sms.example.com.access.log"],
+                                           capture_output=True, text=True).stdout)
+        finally:
+            _stop("t28-it-nginx")
+
+
+def test_full_caddyfile_from_the_docs(live_app):
+    text = (_snippet("caddyfile", "log_skip @tokens").replace("127.0.0.1:8080", f"127.0.0.1:{APP_PORT}")
+            .replace("<authDomain>", CFG["authDomain"]).replace("\nsms.example.com {", f"\nsms.example.com:{CADDY_PORT + 10} {{"))
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "Caddyfile").write_text("{\n\tadmin off\n\tlocal_certs\n\thttp_port %d\n\thttps_port %d\n}\n" % (CADDY_PORT + 20, CADDY_PORT + 10) + text)
+        v = subprocess.run(["docker", "run", "--rm", "-v", f"{d}/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:2-alpine",
+                            "caddy", "validate", "--config", "/etc/caddy/Caddyfile"], capture_output=True, text=True)
+        assert v.returncode == 0 and "Valid configuration" in v.stdout + v.stderr, v.stderr[-800:]
+        _run("t28-it-caddy", "-v", f"{d}/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:2-alpine")
+        time.sleep(3)
+        try:
+            import ssl
+            ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+
+            def hdrs(path):                       # SNI matters for Caddy's local certificate: let curl resolve the name
+                out = subprocess.run(["curl", "-skI", "--resolve", f"sms.example.com:{CADDY_PORT + 10}:127.0.0.1",
+                                      f"https://sms.example.com:{CADDY_PORT + 10}{path}"], capture_output=True, text=True).stdout
+                return [l.split(":", 1)[1].strip() for l in out.splitlines() if l.lower().startswith("content-security-policy:")]
+            login = hdrs("/login")
+            assert len(login) == 1 and "script-src 'self' https://apis.google.com;" in login[0]
+            other = hdrs("/signup")
+            assert len(other) == 1 and "apis.google.com" not in other[0]
+            for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
+                hdrs(p)
+            _log_ok(lambda: subprocess.run(["docker", "logs", "t28-it-caddy"], capture_output=True, text=True).stderr
+                    + subprocess.run(["docker", "logs", "t28-it-caddy"], capture_output=True, text=True).stdout)
+        finally:
+            _stop("t28-it-caddy")
+
+
+def test_step5_excerpts_nginx_and_caddy_still_replace_the_header(live_app):
+    block = next(b for b in re.findall(r"```nginx\n(.*?)```", (ROOT / "docs" / "self-hosting.md").read_text(), re.S)
+                 if "location = /login" in b and "ssl_certificate" not in b)
+    block = block.replace("8080", str(APP_PORT)).replace("<authDomain>", CFG["authDomain"])
     conf = ("events {}\nhttp {\n server {\n  listen %d;\n%s\n  location / {\n   proxy_pass http://127.0.0.1:%d;\n"
             "   proxy_set_header Host $host;\n  }\n }\n}\n") % (NGINX_PORT, block, APP_PORT)
     with tempfile.TemporaryDirectory() as d:
@@ -94,10 +168,7 @@ def test_nginx_snippet_from_the_docs_replaces_the_header(live_app):
             _check(NGINX_PORT)
         finally:
             _stop("t26-it-nginx")
-
-
-def test_caddy_snippet_from_the_docs_replaces_the_header(live_app):
-    block = (_snippet("caddyfile", "handle /login").replace("8080", str(APP_PORT))
+    block = (_snippet("caddyfile", "example.org").replace("8080", str(APP_PORT))
              .replace("<authDomain>", CFG["authDomain"]).replace("example.org", f":{CADDY_PORT}"))
     with tempfile.TemporaryDirectory() as d:
         Path(d, "Caddyfile").write_text("{\n\tadmin off\n\tauto_https off\n}\n" + block)

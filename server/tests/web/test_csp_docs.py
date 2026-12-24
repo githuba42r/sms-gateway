@@ -140,8 +140,8 @@ def test_snippets_in_docs_carry_the_override_with_the_auth_domain_placeholder():
     from smsgw.web import csp_docs
     sh = _self_hosting()
     ov = csp_docs.override_policy()
-    nginx = next(b for b in re.findall(r"```nginx\n(.*?)```", sh, re.S) if "location = /login" in b)
-    caddy = next(b for b in re.findall(r"```caddyfile\n(.*?)```", sh, re.S) if "handle /login" in b)
+    nginx = next(b for b in re.findall(r"```nginx\n(.*?)```", sh, re.S) if "location = /login" in b and "ssl_certificate" not in b)      # the step-5 excerpt (the full config is tested in test_proxy_configs.py)
+    caddy = next(b for b in re.findall(r"```caddyfile\n(.*?)```", sh, re.S) if "handle /login" in b and "example.org" in b)
     assert f'add_header Content-Security-Policy "{ov}" always;' in nginx
     assert nginx.index("location = /login") < nginx.index("proxy_hide_header Content-Security-Policy;") < nginx.index("add_header")
     assert f'header_down Content-Security-Policy "{ov}"' in caddy

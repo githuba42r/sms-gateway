@@ -1,0 +1,54 @@
+# =====================================================================================================================
+# SMS Gateway behind Caddy: a complete, copy-ready Caddyfile for a hosted server (Caddy 2.8 or newer).
+# Caddy gets and renews the HTTPS certificate by itself and redirects port 80 to HTTPS; there is nothing to add for that.
+# Save as /etc/caddy/Caddyfile, then:   caddy validate --config /etc/caddy/Caddyfile && caddy reload --config /etc/caddy/Caddyfile
+#
+# WHAT TO CHANGE:
+#   [ ] sms.example.com            -> your own host name (it must resolve to this machine; ports 80 and 443 reachable)
+#   [ ] 127.0.0.1:8080             -> where the SMS Gateway listens (loopback only)
+#   [ ] the Firebase authDomain    -> appears in the login-page policy below (frame-src). The Settings -> Authentication
+#                                     page fills in the one you saved in step 4; otherwise replace the placeholder
+#                                     shown in angle brackets. Without Google sign-in delete the whole
+#                                     `handle /login { ... }` block.
+#   [ ] the app's environment      -> PUBLIC_URL=https://sms.example.com   and   TRUST_PROXY=true
+#                                     (Caddy overwrites X-Forwarded-For and X-Forwarded-Proto for the app, which is what
+#                                     TRUST_PROXY needs; the app must not be reachable except through Caddy.)
+# =====================================================================================================================
+
+# CHANGE the host name on the next line:
+sms.example.com {
+	# Do not write the one-time-token URLs (invitation, email verification, authenticator recovery) to the access log:
+	# a token in a log file is usable until it expires or is used.
+	@tokens path /invite/* /verify-email/* /totp/recover/*
+	log {
+		output stdout
+	}
+	log_skip @tokens
+
+	encode zstd gzip
+
+	# The largest thing the app accepts is a small JSON document, so 1 MB is generous.
+	request_body {
+		max_size 1MB
+	}
+
+	# Login page only: REPLACE the app's Content-Security-Policy with the same policy plus https://apis.google.com in
+	# script-src. Exactly ONE header must reach the browser (browsers enforce all of them together, so a second one can
+	# only narrow). A plain `header_down Content-Security-Policy "..."` replaces the app's header. Do NOT also add a
+	# deleting line (a header_down whose field name starts with a minus sign) next to it: Caddy runs deletions after
+	# settings, so the header would vanish entirely and the page would have no policy at all.
+	handle /login {
+		reverse_proxy 127.0.0.1:8080 {
+			header_down Content-Security-Policy "@@CSP_OVERRIDE@@"
+		}
+	}
+
+	# Everything else: plain proxying; the app's own strict policy stays in force.
+	# CHANGE the address if the app listens elsewhere (it must listen on 127.0.0.1 only).
+	handle {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	# Optional HSTS (browsers then refuse plain HTTP for this host for a year; enable only once HTTPS works for good):
+	#header Strict-Transport-Security "max-age=31536000"
+}

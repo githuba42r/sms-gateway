@@ -127,3 +127,21 @@ fieldset { border: 1px solid var(--line); border-radius: .4rem; margin: .5rem 0;
 button.danger-solid { background: var(--danger); color: var(--danger-fg); border: 1px solid var(--danger); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 .setup-legend { margin-bottom: 1rem; } .cards { margin-bottom: 1rem; }
+
+/* Task 28: reverse-proxy tabs on /admin/auth (the tab bar is added by admin_proxytabs.js; without it all panels show) */
+.proxytabs .tablist { display: flex; flex-wrap: wrap; gap: .25rem; margin: .75rem 0 0; border-bottom: 1px solid var(--line); }
+.proxytabs .tab { background: transparent; color: var(--muted); border: 1px solid transparent; border-bottom: 0;
+  border-radius: 6px 6px 0 0; padding: .45rem .9rem; cursor: pointer; margin-bottom: -1px; }
+.proxytabs .tab[aria-selected="true"] { color: var(--fg); font-weight: 600; background: var(--card); border-color: var(--line);
+  border-bottom: 2px solid var(--accent); }
+.proxytabs .tab:hover { color: var(--fg); }
+.proxytabs .tab:focus-visible, .proxytabs .proxy-panel:focus-visible, .proxytabs pre.snippet:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px; }
+.proxytabs .proxy-panel { padding-top: .25rem; }
+.proxytabs.enhanced .proxy-panel > h4:first-child { margin-top: .5rem; }
+.proxytabs pre.snippet { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+/* Task 28: Copy control above each example block */
+.copybar { margin: .5rem 0 0; }
+.copybar .copy-btn { font-weight: 600; }
+.copybar .copy-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.copymsg.ok { color: var(--ok); font-weight: 600; }
