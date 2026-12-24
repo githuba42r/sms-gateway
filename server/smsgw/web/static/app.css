@@ -365,3 +365,7 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .adv-contacts { margin-top: .5rem; border-top: 1px solid var(--line); padding-top: .5rem; }
 .help-pop { margin: .4rem 0; font-size: .9rem; }
 .help-pop p { margin: .3rem 0; } .help-pop ul { margin: .3rem 0; padding-left: 1.2rem; }
+
+/* The recipient help icon sits right of the "To" title. */
+.label-row { display: flex; align-items: center; gap: .25rem; }
+.label-row label { margin: 0; }

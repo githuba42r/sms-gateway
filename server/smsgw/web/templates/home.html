@@ -12,7 +12,10 @@
 {{ settings_status() }}
 <form id="compose" class="compose">
   <div class="field recipient" id="recipient">
-    <label for="to" id="to-label">To</label>
+    <div class="label-row">
+      <label for="to" id="to-label">To</label>
+      {{ icon_button("to-help-btn", "help", "Help: choosing recipients", kind="subtle", extra_attrs={"aria-expanded": "false", "aria-controls": "to-help-pop", "data-popover": "to-help-pop", "hidden": true}) }}
+    </div>
     <div class="recipient-row">
       <div class="chipbox" id="to-box">
         <ul class="chips" id="to-chips" aria-label="Recipients"></ul>
@@ -21,7 +24,6 @@
                autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="">
         <ul class="listbox" id="to-listbox" role="listbox" aria-label="Matching contacts" hidden></ul>
       </div>
-      {{ icon_button("to-help-btn", "help", "Help: choosing recipients", kind="subtle", extra_attrs={"aria-expanded": "false", "aria-controls": "to-help-pop", "data-popover": "to-help-pop", "hidden": true}) }}
     </div>
     {# Task 52: the instructions live here (one place), shown by static/popover.js. Without JavaScript the button stays hidden and the text is shown. #}
     <div class="pop help-pop" id="to-help-pop" role="dialog" aria-label="Choosing recipients">
