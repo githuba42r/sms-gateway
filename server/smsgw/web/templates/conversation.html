@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
+{% from "_send_guard.html" import send_guard %}
 {% block title %}Conversation - SMS Gateway{% endblock %}
 {% block page %}conversation{% endblock %}
 {% block bodydata %} data-number="{{ number }}"{% endblock %}
@@ -17,10 +18,12 @@
     <label>SIM <select name="sim" id="sim"></select></label>
   </div>
   <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  {{ send_guard() }}
   {{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}
 </form>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='composeguard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='threadmerge.js') }}"></script>
 <script src="{{ url_for('web.static', filename='conversation.js') }}"></script>{% endblock %}

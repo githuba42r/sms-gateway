@@ -1,0 +1,8 @@
+{# Task 49: shown (and the Send button disabled) while no phone can send. compose.js fills the text and shows it. #}
+{% from "_macros.html" import icon_link %}
+{% macro send_guard() -%}
+<div class="notice send-guard" id="send-guard" role="status" hidden>
+  <span id="send-guard-text"></span>
+  {{ icon_link("/devices", "phone", "Open Devices", kind="default", id="send-guard-link") }}
+</div>
+{%- endmacro %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
+{% from "_send_guard.html" import send_guard %}
 {% from "_contacts_forget.html" import forget_panel %}
 {% block title %}Messages - SMS Gateway{% endblock %}
 {% block page %}home{% endblock %}
@@ -36,6 +37,7 @@
     <label>SIM <select name="sim" id="sim"></select></label>
   </div>
   <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  {{ send_guard() }}
   {{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}
 </form>
 <ul id="sent" class="plain"></ul>
@@ -50,5 +52,6 @@
 <script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='contactspanel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='recipientfield.js') }}"></script>
+<script src="{{ url_for('web.static', filename='composeguard.js') }}"></script>
 <script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='home.js') }}"></script>{% endblock %}

@@ -24,17 +24,44 @@
     if (pick !== null && pick !== undefined) { sel.value = String(pick); }
   }
 
-  function loadDevices() {
+  var Guard = window.SGComposeGuard;
+
+  function selectedDeviceId() { var el = document.getElementById("device"); return el ? el.value : ""; }
+
+  // Disables Send (aria-disabled + the explanation, linked by aria-describedby) while the chosen phone cannot send.
+  function applyGuard() {
+    var g = Guard.evaluate(devices, selectedDeviceId());
+    var btn = document.getElementById("send-btn"), box = document.getElementById("send-guard");
+    document.getElementById("send-guard-text").textContent = g.text;
+    box.hidden = g.canSend;
+    if (g.canSend) { btn.removeAttribute("aria-disabled"); btn.removeAttribute("aria-describedby"); }
+    else { btn.setAttribute("aria-disabled", "true"); btn.setAttribute("aria-describedby", "send-guard-text"); }
+    return g;
+  }
+
+  function renderDevices(keep) {
+    var sel = SG.clear(document.getElementById("device"));
+    if (!devices.length) { sel.appendChild(SG.el("option", { value: "", text: "No devices paired" })); }
+    devices.forEach(function (d) {
+      sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) + " (" + d.status + ")" }));
+    });
+    var def = devices.filter(function (d) { return d.is_default; })[0] || devices[0];
+    var kept = keep && devices.filter(function (d) { return d.id === keep.device; })[0];
+    if (kept) { sel.value = kept.id; } else if (def) { sel.value = def.id; }
+    fillSims();
+    if (kept && keep.sim !== "" && Array.prototype.some.call(document.getElementById("sim").options, function (o) { return o.value === keep.sim; })) {
+      document.getElementById("sim").value = keep.sim;
+    }
+    applyGuard();
+  }
+
+  // keep=true (a refresh): the user's device and SIM choice survives the rebuild.
+  function loadDevices(keep) {
+    var before = keep ? { device: selectedDeviceId(), sim: document.getElementById("sim").value } : null;
     return SG.api("GET", "/api/v1/devices").then(function (res) {
+      if (!res.ok) { return; }                 // keep the last known state on a network blip
       devices = (res.data && res.data.devices) || [];
-      var sel = SG.clear(document.getElementById("device"));
-      if (!devices.length) { sel.appendChild(SG.el("option", { value: "", text: "No devices paired" })); }
-      devices.forEach(function (d) {
-        sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) + " (" + d.status + ")" }));
-      });
-      var def = devices.filter(function (d) { return d.is_default; })[0] || devices[0];
-      if (def) { sel.value = def.id; }
-      fillSims();
+      renderDevices(before);
     });
   }
 
@@ -42,10 +69,22 @@
   // device list loaded; opts.onJob(job, text): called per queued job.
   function mount(opts) {
     var form = document.getElementById("compose");
-    document.getElementById("device").addEventListener("change", fillSims);
+    document.getElementById("device").addEventListener("change", function () { fillSims(); applyGuard(); });
     loadDevices().then(function () { if (opts.onDevices) { opts.onDevices(devices); } });
+    // Live: every 30 s while visible, on focus, and (when Task 48's stream is present) on device events.
+    function refresh() { loadDevices(true).then(function () { if (opts.onDevices) { opts.onDevices(devices); } }); }
+    SG.poll(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    try {
+      var bus = SG.live || SG.events;           // Task 48's stream (SG.live); optional, the polls above keep working without it
+      if (bus && typeof bus.on === "function") {
+        var later = SG.live && SG.live.debounce ? SG.live.debounce(refresh, 250) : refresh;
+        ["device.updated", "device.removed", "device.paired", "device.offline", "device.unregistered"].forEach(function (n) { bus.on(n, later); });
+      }
+    } catch (e) { /* the stream is optional */ }
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
+      if (!applyGuard().canSend) { return; }
       // thread view: a fixed number. Home: the recipient field (chips; commits what is typed, or shows its own message).
       var to = opts.number || opts.recipients.recipients();
       if (!to) { return; }
@@ -59,6 +98,7 @@
             return opts.recipients.showError("A recipient number was not accepted by the server. Check each number, including the country code.");
           }
           if (opts.recipients && code === "too_many_recipients") { return opts.recipients.showError("Too many recipients: send to at most 20 at once."); }
+          if (Guard.refusalText(code)) { loadDevices(true); return SG.flash("Not sent: " + Guard.refusalText(code)); }
           return SG.flash("Send failed: " + SG.errorText(res));
         }
         SG.flash("", "ok");

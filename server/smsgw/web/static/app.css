@@ -338,3 +338,8 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
   .top .who-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { .mainnav[data-navmenu="ready"][data-open="true"] .nav-links { animation: none; } }
+
+/* Task 49: send guard. The Send button stays focusable (aria-disabled, not disabled) so its explanation can be read. */
+.send-guard { display: flex; gap: .5rem; align-items: center; justify-content: space-between; margin: .5rem 0; }
+.send-guard[hidden] { display: none; }
+.icon-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
