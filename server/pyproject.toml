@@ -23,7 +23,7 @@ dependencies = [
 dev = ["pytest"]
 
 [tool.setuptools.package-data]
-smsgw = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py", "web/templates/*.html", "web/static/*", "web/static/vendor/*"]
+smsgw = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py", "web/templates/*.html", "web/static/*", "web/static/vendor/*", "web/static/vendor/firebase/*"]
 
 [tool.setuptools.packages.find]
 include = ["smsgw*"]
