@@ -1,9 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- SEND_SMS is a restricted permission under Google Play's SMS policy: this app is distributed outside Play. -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- foreground-service fallback of the expedited SendWorker (API 34+ needs the typed permission) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:name=".SmsGatewayApp"
@@ -30,5 +39,14 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!-- Per-part sent/delivery callbacks from SmsManager; reachable only through our own explicit PendingIntents. -->
+        <receiver android:name=".sms.SmsResultReceiver" android:exported="false" />
+
+        <!-- WorkManager's foreground service (expedited work fallback): declare the type for API 34+. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 </manifest>

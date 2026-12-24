@@ -1,8 +1,13 @@
 package com.a42r.smsgateway.ui
 
 import android.util.Log
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.a42r.smsgateway.data.GatewayState
 import com.a42r.smsgateway.data.Pairing
 import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.fcm.FcmOptions
@@ -12,6 +17,7 @@ import com.a42r.smsgateway.pairing.PairingFailure
 import com.a42r.smsgateway.pairing.PairingPayload
 import com.a42r.smsgateway.pairing.PairingRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +35,11 @@ data class UiState(
     /** null = not checked yet */
     val tokenPresent: Boolean? = null,
     val devResult: String? = null,
+    val lastDoorbellMs: Long? = null,
+    val lastJobState: String? = null,
+    val lastJobMs: Long? = null,
+    val pairingInvalid: Boolean = false,
+    val smsPermission: Boolean = false,
 )
 
 @HiltViewModel
@@ -37,11 +48,22 @@ class PairViewModel @Inject constructor(
     private val store: PairingStore,
     private val firebase: FirebaseBootstrap,
     private val signer: com.a42r.smsgateway.device.DeviceSigner,
+    private val gw: GatewayState,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError))
+    private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init { refreshToken() }
+
+    private fun UiState.withStatus() = copy(
+        lastDoorbellMs = gw.lastDoorbellMs, lastJobState = gw.lastJobState, lastJobMs = gw.lastJobMs,
+        pairingInvalid = gw.pairingInvalid,
+        smsPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED,
+    )
+
+    /** Call from onResume and after a permission answer. */
+    fun refreshStatus() = _state.update { it.withStatus() }
 
     fun noticeNoSimPermission() = _state.update { it.copy(notice = "Phone permission denied: this device is registered with no SIM numbers. You can grant it later in system settings and re-pair.") }
     fun reportError(msg: String) = _state.update { it.copy(error = msg) }
@@ -52,7 +74,7 @@ class PairViewModel @Inject constructor(
             val result = try {
                 repo.pair(PairingPayload.parse(json), code)
             } catch (e: PairingFailure) { Result.failure(e) }
-            result.onSuccess { p -> _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null) }; refreshToken() }
+            result.onSuccess { p -> gw.pairingInvalid = false; _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null) }; refreshToken() }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = describe(e), pairing = repo.current()) } }
         }
     }
@@ -60,7 +82,8 @@ class PairViewModel @Inject constructor(
     fun unpair() {
         viewModelScope.launch {
             repo.unpair()
-            _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.") }
+            gw.clear()
+            _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() }
         }
     }
 

@@ -147,6 +147,10 @@ fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
     Row1("FCM project", p.fcm?.projectId ?: "(none)")
     Row1("FCM token", when (state.tokenPresent) { true -> "present"; false -> "missing"; null -> "checking…" })
     Row1("Last error", state.error ?: "none")
+    if (state.pairingInvalid) Text("The server no longer accepts this phone (401). Re-pair it.", color = MaterialTheme.colorScheme.error)
+    Row1("Last doorbell", formatTime(state.lastDoorbellMs))
+    Row1("Last job", (state.lastJobState ?: "none") + (state.lastJobMs?.let { " at " + formatTime(it) } ?: ""))
+    SmsPermissionRow(state, vm)
     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().testTag("unpair")) { Text("Unpair") }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
@@ -154,6 +158,24 @@ fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
         text = { Text("Removes the pairing, device key and push token from this phone. Also remove the device in the web UI.") },
         confirmButton = { TextButton(onClick = { confirm = false; vm.unpair() }) { Text("Unpair") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+    )
+}
+
+private fun formatTime(ms: Long?): String =
+    if (ms == null) "never" else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(ms))
+
+@Composable
+private fun SmsPermissionRow(state: UiState, vm: PairViewModel) {
+    var rationale by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshStatus() }
+    Row1("Sending SMS", if (state.smsPermission) "allowed" else "not allowed (jobs will fail with permission_denied)")
+    if (!state.smsPermission) OutlinedButton(onClick = { rationale = true }, modifier = Modifier.fillMaxWidth().testTag("allow_sms")) { Text("Allow sending SMS") }
+    if (rationale) AlertDialog(
+        onDismissRequest = { rationale = false },
+        title = { Text("Allow sending SMS") },
+        text = { Text("When your server asks, this phone sends the text message you (or your API token) queued, from this phone's SIM. Without this permission every send job is reported back as failed. Nothing is sent from this screen. If you denied it twice, enable it in system settings: App info, Permissions, SMS.") },
+        confirmButton = { TextButton(onClick = { rationale = false; launcher.launch(Manifest.permission.SEND_SMS) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = { rationale = false }) { Text("Not now") } },
     )
 }
 

@@ -20,6 +20,8 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val vm: PairViewModel by viewModels()
 
+    override fun onResume() { super.onResume(); vm.refreshStatus() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
