@@ -24,7 +24,7 @@ def firebase_sdk_available() -> bool:
     return all((d / f).is_file() for f in _FIREBASE_SDK)
 
 
-def make_web_blueprint(services: Services) -> Blueprint:
+def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
     bp = Blueprint("web", __name__, template_folder=str(WEB_DIR / "templates"),
                    static_folder=str(WEB_DIR / "static"), static_url_path="/static")
     repos = services.repos
@@ -41,6 +41,11 @@ def make_web_blueprint(services: Services) -> Blueprint:
             return resp
 
         state.app.jinja_env.autoescape = True
+
+        @state.app.context_processor
+        def _push_banner():
+            # evaluated lazily by the template and only for admins: push (FCM) not configured yet
+            return {"push_unconfigured": lambda: fcm is not None and fcm.get() is None}
 
     def _session_account():
         resolve_principal(services)
@@ -112,6 +117,18 @@ def make_web_blueprint(services: Services) -> Blueprint:
     @bp.get("/tokens")
     def tokens():
         return _page("tokens.html")
+
+    @bp.get("/account/security")
+    def account_security():
+        acct = _session_account()
+        if acct is None:
+            return redirect("/login")
+        return render_template("security.html", account=acct, is_admin=acct.role == "admin",
+                               applicable=services.twofactor.is_local(acct))
+
+    @bp.get("/admin/firebase-guide")
+    def admin_firebase_guide():
+        return _page("firebase_guide.html", admin=True)
 
     @bp.get("/admin/accounts")
     def admin_accounts():

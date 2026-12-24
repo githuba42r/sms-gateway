@@ -21,6 +21,8 @@ from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
 from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limit
 from ..tokens import TokenService
+from ..twofactor import TwoFactorService
+from .. import totp as _totp
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
 
@@ -39,6 +41,7 @@ class Services:
     device_auth: DeviceAuth = None  # type: ignore[assignment]
     pairing: Optional[PairingService] = None
     limiter: RateLimiter = None  # type: ignore[assignment]
+    twofactor: TwoFactorService = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -61,7 +64,9 @@ class Services:
                                   iterations=pbkdf2_iterations),
                    LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,
                    crypto, DeviceAuth(repos.devices), pairing,
-                   limiter or InProcessRateLimiter(clock=now))
+                   limiter or InProcessRateLimiter(clock=now),
+                   TwoFactorService(repos.accounts, crypto, master_key, now,
+                                    recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations)))
 
 
 def derive_session_key(master_key: bytes) -> bytes:
@@ -186,7 +191,26 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             acct = services.local.authenticate(b)
         if acct is None:
             return jsonify(error="invalid credentials"), 401
+        if acct.totp_enabled and "id_token" not in b:
+            # half-login: password was right, no session yet. TASK 21: email recovery hangs off this challenge.
+            return jsonify(totp_required=True, challenge=services.twofactor.issue_challenge(acct))
         return jsonify(account=_public(acct), csrf_token=_login(acct))
+
+    @bp.post("/api/v1/auth/login/totp")
+    def login_totp():
+        rate_limit(services, f"login:ip:{client_key()}", 20, 60)    # same budget as the password step
+        b = _body()
+        acct, reason = services.twofactor.resolve_challenge(b.get("challenge"))
+        if acct is None:
+            return jsonify(error=reason), 401
+        res = services.twofactor.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"))
+        if not res.ok:
+            return jsonify(error="invalid credentials"), 401
+        services.repos.accounts.reset_failed_logins(acct.id)
+        out = dict(account=_public(acct), csrf_token=_login(acct))
+        if res.via == "recovery":
+            out["recovery_codes_remaining"] = res.remaining
+        return jsonify(out)
 
     @bp.post("/api/v1/auth/logout")
     def logout():

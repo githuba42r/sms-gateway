@@ -18,9 +18,10 @@
     <a href="/tokens">API tokens</a>
     {% if is_admin %}<a href="/admin/accounts">Accounts</a><a href="/admin/fcm">Push (FCM)</a>{% endif %}
   </nav>
-  <span class="who">{{ account.username }} <button id="logout" type="button" class="link">Sign out</button></span>
+  <span class="who">{{ account.username }} <a href="/account/security">Security</a> <button id="logout" type="button" class="link">Sign out</button></span>
   {% endif %}
 </header>
+{% if account and is_admin and push_unconfigured() %}{% include "_push_banner.html" %}{% endif %}
 <main>
 <div id="flash" role="status" aria-live="polite"></div>
 {% block content %}{% endblock %}

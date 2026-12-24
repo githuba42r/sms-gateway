@@ -10,6 +10,7 @@
 </section>
 <section class="card">
 <h2>Setup</h2>
+<p><a href="/admin/firebase-guide">Step-by-step Firebase setup guide</a> (links, permissions, what works without Firebase).</p>
 <ol>
   <li>Create a Firebase project at the Firebase console.</li>
   <li>Register an Android app with package name <code>com.a42r.smsgateway</code>.</li>
@@ -33,6 +34,11 @@
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
   <button type="submit">Save client options</button>
 </form>
+</section>
+<section class="card">
+<h2>Remove Firebase configuration</h2>
+<p>Deletes the stored service account and client options. The server keeps running, but sending messages returns <code>503 push_unavailable</code> and phones cannot be woken until Firebase is configured again.</p>
+<button id="fcm-remove" type="button" class="danger">Remove Firebase configuration</button>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='admin_fcm.js') }}"></script>{% endblock %}

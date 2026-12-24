@@ -42,5 +42,17 @@
     OPTS.forEach(function (k) { o[k] = ev.target[k].value.trim(); });
     put({ client_options: o }, "Client options saved. New pairing QR codes include them.");
   });
+  document.getElementById("fcm-remove").addEventListener("click", function () {
+    if (!window.confirm("Remove the stored Firebase service account and client options? Sending will stop working until you configure Firebase again.")) { return; }
+    SG.api("DELETE", "/api/v1/admin/fcm").then(function (res) {
+      if (!res.ok) { return SG.flash(SG.errorText(res)); }
+      render(res.data);
+      var f = document.getElementById("opts-form");
+      OPTS.forEach(function (k) { f[k].value = ""; });
+      SG.flash(res.data.configured
+        ? "Stored configuration removed. Push is still configured from the FCM_SERVICE_ACCOUNT file; unset it and restart to disable push."
+        : "Firebase configuration removed. Sending now returns 503 push_unavailable.", "ok");
+    });
+  });
   load();
 })();

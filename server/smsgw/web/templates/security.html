@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Security - SMS Gateway{% endblock %}
+{% block page %}security{% endblock %}
+{% block content %}
+<h1>Account security</h1>
+{% if not applicable %}
+<section class="card">
+<p>Two-factor setup is not available for accounts that sign in with Google: Google handles two-step verification for them.</p>
+</section>
+{% else %}
+<section class="card">
+<h2>Two-factor authentication (authenticator app)</h2>
+<p>Status: <strong id="sec-state">...</strong> <span class="muted" id="sec-remaining"></span></p>
+<div id="enrol-start" hidden>
+  <p>Use any authenticator app (Google Authenticator, Aegis, 1Password, ...). Sign-in will then need your password and a 6-digit code.</p>
+  <button id="enrol-begin" type="button">Set up an authenticator</button>
+</div>
+<div id="enrol-box" hidden>
+  <p>Scan this code with the authenticator app, or type the secret by hand.</p>
+  <div id="qr" class="qr" role="img" aria-label="Authenticator QR code"></div>
+  <p>Secret: <code id="totp-secret" class="code"></code></p>
+  <form id="confirm-form" autocomplete="off">
+    <label>Enter the current 6-digit code to finish <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button type="submit">Activate</button>
+  </form>
+  <p class="muted">Nothing is active until you confirm a code.</p>
+</div>
+<div id="codes-box" class="notice" hidden>
+  <h3>Recovery codes</h3>
+  <p>Save these now. Each works once if you lose your authenticator. They are shown only this time.</p>
+  <pre id="codes" class="codes"></pre>
+  <div class="actions"><button id="codes-copy" type="button" class="secondary">Copy</button>
+  <button id="codes-done" type="button">I have saved them</button></div>
+</div>
+</section>
+<section class="card" id="manage" hidden>
+<h2>Manage</h2>
+<p>Changing two-factor settings needs your password and a current code (or a recovery code).</p>
+<form id="manage-form" autocomplete="off">
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label>Code <input name="code" autocomplete="off" required></label>
+  <div class="actions">
+    <button type="submit" data-action="regen" class="secondary">Generate new recovery codes</button>
+    <button type="submit" data-action="disable" class="danger">Turn off two-factor</button>
+  </div>
+</form>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}{% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
+<script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
+<script src="{{ url_for('web.static', filename='security.js') }}"></script>{% endif %}{% endblock %}

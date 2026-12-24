@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Firebase setup guide - SMS Gateway{% endblock %}
+{% block page %}firebase-guide{% endblock %}
+{% block content %}
+<h1>Firebase setup guide</h1>
+
+<section class="card">
+<h2>The server works without Firebase</h2>
+<p>You can run and use the web app, accounts, API tokens, webhooks and the whole API without Firebase. What does <em>not</em> work: <strong>sending messages returns <code>503 push_unavailable</code> and phones cannot be woken</strong>, because Firebase Cloud Messaging (FCM) is the only way the server can nudge a phone to fetch its send jobs. Pairing new devices is also limited until the client options below are stored. Configure Firebase when you want to send.</p>
+<p class="muted">The links and role names below come from the author's knowledge of Google's consoles at the time of writing and may have moved; the settings form on <a href="/admin/fcm">Push (FCM)</a> validates the result either way.</p>
+</section>
+
+<section class="card">
+<h2>Steps</h2>
+<ol class="steps">
+  <li><strong>Create a project.</strong> Open <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">https://console.firebase.google.com/</a> and choose <em>Add project</em>. Analytics is not needed.</li>
+  <li><strong>Enable the Firebase Cloud Messaging API (V1).</strong> Open <a href="https://console.cloud.google.com/apis/library/fcm.googleapis.com" target="_blank" rel="noopener noreferrer">https://console.cloud.google.com/apis/library/fcm.googleapis.com</a>, select your project and press <em>Enable</em> if it is not already on.</li>
+  <li><strong>Register an Android app.</strong> In the Firebase console go to <em>Project settings &rarr; General &rarr; Your apps</em>, add an <strong>Android</strong> app with package name <code>com.a42r.smsgateway</code>. Then copy these four values into the client options form on <a href="/admin/fcm">/admin/fcm</a>:
+    <ul>
+      <li>Project ID (<code>projectId</code>)</li>
+      <li>App ID (<code>applicationId</code>, looks like <code>1:1234567890:android:abc123</code>)</li>
+      <li>Web API key (<code>apiKey</code>)</li>
+      <li>Project number (<code>gcmSenderId</code>)</li>
+    </ul></li>
+  <li><strong>Create the service account key.</strong> <em>Project settings &rarr; Service accounts &rarr; Generate new private key</em>
+    (<a href="https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk" target="_blank" rel="noopener noreferrer">https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk</a>). Download the JSON file and keep it secret.</li>
+  <li><strong>Permissions.</strong> The service account needs permission to send FCM messages. The default <code>firebase-adminsdk</code> account already has it. If you use a dedicated account, grant it the IAM role <strong>Firebase Cloud Messaging API Admin</strong> (<code>roles/firebasecloudmessaging.admin</code>) at <a href="https://console.cloud.google.com/iam-admin/iam" target="_blank" rel="noopener noreferrer">https://console.cloud.google.com/iam-admin/iam</a>. Never Owner or Editor: those are far broader than needed.</li>
+  <li><strong>Give the key to the server.</strong> Paste or upload the JSON on <a href="/admin/fcm">/admin/fcm</a>. The server validates it by minting a token, stores it encrypted, and never shows the private key again.</li>
+  <li><strong>API key restrictions.</strong> Keep the API key unrestricted, or if you restrict it to Android apps, add the SHA-1 fingerprint of the signing key of the release build you install on the phones.</li>
+  <li><strong>Test.</strong> Pair a phone (<a href="/devices/pair">Devices &rarr; Pair</a>), then use <em>Probe</em> on the Devices page. A reachable phone reports back within seconds.</li>
+</ol>
+</section>
+
+<section class="card">
+<h2>Status and removal</h2>
+<p>Status: push is <strong id="guide-state">...</strong>.</p>
+<p>To return the server to the no-push state (the stored service account and client options are deleted; sends return <code>503 push_unavailable</code> again), use <em>Remove Firebase configuration</em> on <a href="/admin/fcm">/admin/fcm</a>.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='firebase_guide.js') }}"></script>{% endblock %}

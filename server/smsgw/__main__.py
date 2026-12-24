@@ -1,4 +1,4 @@
-"""``python -m smsgw``: serve with waitress, scheduler enabled."""
+"""``python -m smsgw``: serve with waitress, scheduler enabled. ``python -m smsgw admin ...``: operator CLI."""
 from __future__ import annotations
 
 import logging
@@ -10,7 +10,11 @@ from .app import create_app
 from .config import load_settings
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv:
+        from .cli import run          # `admin ...`; anything else is a usage error (exit 2)
+        return run(argv)
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = load_settings(os.environ)

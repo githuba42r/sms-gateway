@@ -38,6 +38,11 @@ accounts = Table(
     Column("locked_until", BigInteger),
     Column("default_device_id", _ID),  # soft reference (avoids FK cycle)
     Column("created_ts", BigInteger, nullable=False),
+    # TOTP two-factor (Task 20). Secret is EnvelopeCrypto-encrypted (aad = account id + b":totp").
+    Column("totp_secret_enc", LargeBinary),                      # set at begin; active only if totp_enabled
+    Column("totp_enabled", Boolean, nullable=False, server_default=false()),
+    Column("totp_last_step", BigInteger),                        # last accepted 30 s step (no replay)
+    Column("recovery_hashes", Text),                             # JSON list of salted hashes, single-use
 )
 
 devices = Table(

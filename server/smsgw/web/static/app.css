@@ -54,3 +54,7 @@ th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(-
 .hook { padding: .6rem 0; border-bottom: 1px solid var(--line); } .checks label { display: inline-block; margin-right: 1rem; }
 @media (max-width: 36rem) { main { padding: .6rem; } .msg { max-width: 95%; } }
 .msg.failed { border-color: var(--danger); } .msg.failed .meta { color: var(--danger); }
+.banner { display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding: .5rem 1rem;
+          background: var(--card); border-bottom: 2px solid var(--warn); color: var(--fg); font-size: .9rem; }
+.banner[hidden] { display: none; }
+.codes { font: 1rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; columns: 2; margin: .5rem 0; white-space: pre; }

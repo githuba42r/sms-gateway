@@ -78,7 +78,9 @@ class LocalIdentity:
             if self._accounts.record_failed_login(acct.id) >= MAX_FAILURES:
                 self._accounts.set_locked_until(acct.id, now + LOCKOUT_S)
             return None
-        if acct.failed_logins or acct.locked_until is not None:
+        if (acct.failed_logins or acct.locked_until is not None) and not acct.totp_enabled:
+            # with TOTP the counter is only reset after the second step succeeds (else a password holder
+            # could guess codes forever by re-entering the password between attempts)
             self._accounts.reset_failed_logins(acct.id)
         return acct if acct.status == "active" else None
 
@@ -152,14 +154,20 @@ class AccountService:
         self._iterations = iterations
 
     @staticmethod
+    def check_password(password: str) -> str:
+        """The local password policy (signup, setup, CLI reset). Returns the password or raises ValueError."""
+        if not isinstance(password, str) or not (MIN_PASSWORD_LEN <= len(password) <= MAX_PASSWORD_LEN):
+            raise ValueError(f"password must be {MIN_PASSWORD_LEN}-{MAX_PASSWORD_LEN} characters")
+        return password
+
+    @staticmethod
     def _validate(username: str, password: str) -> str:
         if not isinstance(username, str) or not username.strip():
             raise ValueError("username required")
         username = username.strip()
         if username.lower().startswith(FIREBASE_PREFIX):
             raise ValueError(f"username may not start with {FIREBASE_PREFIX!r}")
-        if not isinstance(password, str) or not (MIN_PASSWORD_LEN <= len(password) <= MAX_PASSWORD_LEN):
-            raise ValueError(f"password must be {MIN_PASSWORD_LEN}-{MAX_PASSWORD_LEN} characters")
+        AccountService.check_password(password)
         return username
 
     def has_admin(self) -> bool:

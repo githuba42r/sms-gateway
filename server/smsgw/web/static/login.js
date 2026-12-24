@@ -1,18 +1,61 @@
 (function () {
   "use strict";
   var SG = window.SG;
+  function byId(id) { return document.getElementById(id); }
   function done() { window.location.href = "/"; }
-  function fail(res) {
-    SG.flash(res.data && res.data.error === "pending_approval"
-      ? "Your account is waiting for administrator approval." : "Sign in failed: " + SG.errorText(res));
-  }
-  document.getElementById("login-form").addEventListener("submit", function (ev) {
+
+  var flow = window.SGLoginFlow.create({
+    api: SG.api, errorText: SG.errorText,
+    ui: {
+      done: done,
+      flash: function (m) { SG.flash(m); },
+      showSecondStep: function () {
+        SG.flash("");
+        byId("login-form").hidden = true;
+        byId("totp-form").hidden = false;
+        byId("totp-form").code.focus();
+      },
+      showFirstStep: function (m) {
+        byId("totp-form").hidden = true;
+        byId("totp-form").reset();
+        byId("login-form").hidden = false;
+        byId("login-form").password.value = "";
+        SG.flash(m);
+      },
+      showRecoveryNotice: function (n) {
+        byId("totp-form").hidden = true;
+        byId("recovery-left").textContent = String(n);
+        byId("recovery-notice").hidden = false;
+      }
+    }
+  });
+
+  byId("login-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target;
-    SG.api("POST", "/api/v1/auth/login", { username: f.username.value, password: f.password.value })
-      .then(function (res) { return res.ok ? done() : fail(res); });
+    flow.submitPassword(f.username.value, f.password.value);
   });
-  var cfgRaw = document.body.dataset.firebaseConfig, btn = document.getElementById("google-signin");
+  byId("totp-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target;
+    flow.submitCode(f.code.value, f.recovery.checked);
+  });
+  byId("totp-form").recovery.addEventListener("change", function (ev) {
+    var f = byId("totp-form");
+    f.code.setAttribute("inputmode", ev.target.checked ? "text" : "numeric");
+    f.code.setAttribute("autocomplete", ev.target.checked ? "off" : "one-time-code");
+    f.code.value = "";
+  });
+  byId("totp-cancel").addEventListener("click", function () {
+    flow.cancel();
+    byId("totp-form").hidden = true;
+    byId("totp-form").reset();
+    byId("login-form").hidden = false;
+    byId("login-form").password.value = "";
+  });
+  byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
+
+  var cfgRaw = document.body.dataset.firebaseConfig, btn = byId("google-signin");
   if (cfgRaw && btn && window.firebase) {
     btn.addEventListener("click", function () {
       try {
@@ -21,7 +64,11 @@
         auth.signInWithPopup(new window.firebase.auth.GoogleAuthProvider())
           .then(function (cred) { return cred.user.getIdToken(); })
           .then(function (idToken) { return SG.api("POST", "/api/v1/auth/login", { id_token: idToken }); })
-          .then(function (res) { return res.ok ? done() : fail(res); })
+          .then(function (res) {
+            if (res.ok) { return done(); }
+            SG.flash(res.data && res.data.error === "pending_approval"
+              ? "Your account is waiting for administrator approval." : "Sign in failed: " + SG.errorText(res));
+          })
           .catch(function () { SG.flash("Google sign-in failed."); });
       } catch (e) { SG.flash("Google sign-in is misconfigured."); }
     });

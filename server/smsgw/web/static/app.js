@@ -87,6 +87,18 @@
     } else { flash("Clipboard unavailable: select and copy manually."); }
   }
 
+  // Push-not-configured banner: dismissible for this browser session only.
+  (function banner() {
+    var b = document.getElementById("push-banner"), x = document.getElementById("push-banner-dismiss");
+    if (!b || !x) { return; }
+    var KEY = "smsgw.pushBannerDismissed";
+    try { if (window.sessionStorage.getItem(KEY) === "1") { b.hidden = true; } } catch (e) { /* storage blocked */ }
+    x.addEventListener("click", function () {
+      b.hidden = true;
+      try { window.sessionStorage.setItem(KEY, "1"); } catch (e) { /* storage blocked */ }
+    });
+  })();
+
   var logout = document.getElementById("logout");
   if (logout) {
     logout.addEventListener("click", function () {

@@ -11,6 +11,16 @@
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <button type="submit">Sign in</button>
 </form>
+<form id="totp-form" autocomplete="off" hidden>
+  <p>Two-factor authentication: enter the 6-digit code from your authenticator app.</p>
+  <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+  <label class="inline"><input type="checkbox" name="recovery"> Use a recovery code instead</label>
+  <div class="actions"><button type="submit">Verify</button> <button type="button" id="totp-cancel" class="secondary">Back</button></div>
+</form>
+<div id="recovery-notice" hidden>
+  <p class="notice">Recovery code accepted. You have <strong id="recovery-left">0</strong> recovery codes left. Generate new ones under Security after signing in.</p>
+  <button type="button" id="recovery-continue">Continue</button>
+</div>
 {% if firebase_config %}
 <p class="sep">or</p>
 <button id="google-signin" type="button" class="secondary">Sign in with Google</button>
@@ -23,5 +33,6 @@
 <script src="{{ url_for('web.static', filename='vendor/firebase/firebase-app-compat.js') }}"></script>
 <script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth-compat.js') }}"></script>
 {% endif %}
+<script src="{{ url_for('web.static', filename='loginflow.js') }}"></script>
 <script src="{{ url_for('web.static', filename='login.js') }}"></script>
 {% endblock %}

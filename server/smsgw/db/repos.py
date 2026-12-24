@@ -21,6 +21,10 @@ class Account:
     locked_until: Optional[int] = None
     default_device_id: Optional[str] = None
     created_ts: int = 0
+    totp_secret_enc: Optional[bytes] = None
+    totp_enabled: bool = False
+    totp_last_step: Optional[int] = None
+    recovery_hashes: Optional[str] = None   # JSON list of salted hashes
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,12 @@ class AccountRepo(Protocol):
     def record_failed_login(self, account_id: str) -> int: ...  # returns new count
     def set_locked_until(self, account_id: str, ts: Optional[int]) -> None: ...
     def reset_failed_logins(self, account_id: str) -> None: ...
+    # TOTP state. begin stores a pending (inactive) secret; enable activates it.
+    def begin_totp(self, account_id: str, secret_enc: bytes) -> None: ...
+    def enable_totp(self, account_id: str, *, last_step: Optional[int], recovery_hashes: str) -> None: ...
+    def disable_totp(self, account_id: str) -> None: ...  # clears secret, step and recovery hashes
+    def advance_totp_step(self, account_id: str, step: int) -> bool: ...  # atomic; False if step <= stored
+    def replace_recovery_hashes(self, account_id: str, expected: Optional[str], new: str) -> bool: ...  # CAS
 
 
 class DeviceRepo(Protocol):

@@ -8,11 +8,13 @@ from e2e_helpers import DeviceClient
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "frame-ancestors 'none'")
 AUTH_PAGES = ["/", "/conversation/" + quote("+61412345678"), "/devices", "/devices/pair",
-              "/webhooks", "/tokens"]
-ADMIN_PAGES = ["/admin/accounts", "/admin/fcm"]
+              "/webhooks", "/tokens", "/account/security"]
+ADMIN_PAGES = ["/admin/accounts", "/admin/fcm", "/admin/firebase-guide"]
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.I)
 INLINE_STYLE = re.compile(r"<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:", re.I)
-EXTERNAL = re.compile(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", re.I)
+# external *resources* (scripts, styles, images, frames, form targets); plain <a> links out are allowed
+# (the Firebase guide links to Google's consoles)
+EXTERNAL = re.compile(r"""<(?:script|link|img|iframe|source|video|audio|form|embed|object)\b[^>]*\b(?:src|href|action|data)\s*=\s*["']?(?:https?:)?//""", re.I)
 
 
 def _assert_clean(r):

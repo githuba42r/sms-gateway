@@ -53,6 +53,28 @@ class SqlAccountRepo(Base):
     def set_locked_until(self, account_id, ts): self._set(account_id, locked_until=ts)
     def reset_failed_logins(self, account_id): self._set(account_id, failed_logins=0)
 
+    def begin_totp(self, account_id, secret_enc):
+        self._set(account_id, totp_secret_enc=secret_enc, totp_enabled=False,
+                  totp_last_step=None, recovery_hashes=None)
+
+    def enable_totp(self, account_id, *, last_step, recovery_hashes):
+        self._set(account_id, totp_enabled=True, totp_last_step=last_step, recovery_hashes=recovery_hashes)
+
+    def disable_totp(self, account_id):
+        self._set(account_id, totp_enabled=False, totp_secret_enc=None, totp_last_step=None,
+                  recovery_hashes=None)
+
+    def advance_totp_step(self, account_id, step) -> bool:
+        t = s.accounts
+        return self._exec(update(t).where(
+            t.c.id == account_id, or_(t.c.totp_last_step.is_(None), t.c.totp_last_step < step)
+        ).values(totp_last_step=step)) == 1
+
+    def replace_recovery_hashes(self, account_id, expected, new) -> bool:
+        t = s.accounts
+        cond = t.c.recovery_hashes.is_(None) if expected is None else t.c.recovery_hashes == expected
+        return self._exec(update(t).where(t.c.id == account_id, cond).values(recovery_hashes=new)) == 1
+
     def record_failed_login(self, account_id) -> int:
         t = s.accounts
         with self.engine.begin() as c:

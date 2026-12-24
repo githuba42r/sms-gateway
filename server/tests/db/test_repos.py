@@ -327,3 +327,25 @@ def test_settings_set_if_absent(repos):
     assert repos.settings.set_if_absent("claim", "a") is True
     assert repos.settings.set_if_absent("claim", "b") is False
     assert repos.settings.get("claim") == "a"
+
+
+# totp state on accounts
+def test_account_totp_state_roundtrip_and_atomic_step(repos):
+    a = repos.accounts.create("tt", status="active", now=1)
+    assert a.totp_enabled is False and a.totp_secret_enc is None and a.totp_last_step is None
+    repos.accounts.begin_totp(a.id, b"\x00enc\xff")
+    got = repos.accounts.get(a.id)
+    assert got.totp_secret_enc == b"\x00enc\xff" and got.totp_enabled is False
+    repos.accounts.enable_totp(a.id, last_step=10, recovery_hashes='["a","b"]')
+    got = repos.accounts.get(a.id)
+    assert got.totp_enabled is True and got.totp_last_step == 10 and got.recovery_hashes == '["a","b"]'
+    assert repos.accounts.advance_totp_step(a.id, 11) is True
+    assert repos.accounts.advance_totp_step(a.id, 11) is False       # replay
+    assert repos.accounts.advance_totp_step(a.id, 5) is False        # older
+    assert repos.accounts.get(a.id).totp_last_step == 11
+    assert repos.accounts.replace_recovery_hashes(a.id, '["a","b"]', '["b"]') is True
+    assert repos.accounts.replace_recovery_hashes(a.id, '["a","b"]', '[]') is False   # stale expected
+    assert repos.accounts.get(a.id).recovery_hashes == '["b"]'
+    repos.accounts.disable_totp(a.id)
+    got = repos.accounts.get(a.id)
+    assert (got.totp_enabled, got.totp_secret_enc, got.totp_last_step, got.recovery_hashes) == (False, None, None, None)

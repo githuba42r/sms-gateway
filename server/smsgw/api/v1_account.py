@@ -140,4 +140,13 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
         return jsonify(_status())
 
+    @bp.delete("/api/v1/admin/fcm")
+    def delete_fcm():
+        """Remove the stored service account and client options: back to the no-push state."""
+        _admin()
+        repos.settings.delete(SETTING_KEY)
+        repos.settings.delete(CLIENT_OPTIONS_KEY)
+        fcm.invalidate()
+        return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file
+
     return bp
