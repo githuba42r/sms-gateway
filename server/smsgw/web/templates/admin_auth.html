@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Authentication</h1>
 {% include "_settings_tabs.html" %}
-{% if not sdk_vendored %}<p class="banner" role="note">Firebase JS SDK not vendored &mdash; run <code>server/tools/vendor_firebase.sh</code>. Until then the login page cannot offer Google sign-in, even when it is configured here.</p>{% endif %}
+{% if not sdk_vendored %}<p class="banner" id="sdk-missing" role="note">Firebase JS SDK not vendored &mdash; run <code>server/tools/vendor_firebase.sh</code>. Until then the login page cannot offer Google sign-in, even when it is configured here.</p>{% endif %}
 
 <section class="card">
 <h2>Login security setup</h2>
@@ -169,6 +169,7 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 <h3>What you see when the policy blocks Google</h3>
 <ul>
   <li><strong>Symptom:</strong> with Google sign-in switched on and the policy still strict, the browser console (F12) shows <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> because it violates the Content Security Policy, on <strong>every</strong> load of <code>/login</code>. Pressing <em>Sign in with Google</em> then does nothing or shows &ldquo;Google sign-in failed&rdquo;. <strong>Local login still works</strong> throughout.</li>
+  <li><strong>Google is contacted on every visit to <code>/login</code>.</strong> With Google sign-in switched on, the login page initialises the Firebase SDK as soon as it loads (so the popup can open from your click): the browser contacts Google (the <code>authDomain</code> helper frame and the sign-in script) on page load, before anyone presses the button. Under the strict policy that attempt is blocked and logs one CSP error in the console per load; local login still works. If you do not want any contact with Google from the login page, leave Google sign-in off (Alternative 1).</li>
   <li>Two policy headers in one response, a proxy rule that does not match <code>/login</code>, and <code>auth/unauthorized-domain</code> are in the <a href="/admin/firebase-guide#login-security">troubleshooting table</a>.</li>
 </ul>
 <p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you have picked one alternative. For alternatives 2 and 3 the check above shows exactly one policy header on <code>/login</code> containing <code>https://apis.google.com</code> in <code>script-src</code>, and <em>Sign in with Google</em> opens the Google popup.</p>

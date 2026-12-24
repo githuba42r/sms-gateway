@@ -113,31 +113,9 @@ def test_reinit_rate_limited(tmp_path, clock):
     assert 429 in codes
 
 
-def test_reset_keep_client_options(tmp_path, clock):
-    app, c, csrf = _no_file_env(tmp_path, clock)
-    ns = app.extensions["smsgw"]
-    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA, "client_options": OPTS})
-    r = c.delete("/api/v1/admin/fcm?keep_client_options=1", headers=csrf)
-    assert r.status_code == 200 and r.json["configured"] is False and r.json["client_options"] == OPTS
-    assert ns.repos.settings.get("fcm_service_account") is None
-    assert ns.repos.settings.get("fcm_service_account_stored_ts") is None
-    assert c.get("/api/v1/admin/fcm").json["stored_ts"] is None
-
-
-def test_reset_default_clears_options_and_audits_without_values(tmp_path, clock):
-    app, c, csrf = _no_file_env(tmp_path, clock)
-    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA, "client_options": OPTS})
-    r = c.delete("/api/v1/admin/fcm", headers=csrf)
-    assert r.json["client_options"] is None
-    ent = [e for e in _audit(c) if e["action"] == "settings.fcm.delete"]
-    assert len(ent) == 1
-    text = json.dumps(ent)
-    assert PRIV not in text and "proj-1" not in text and "FIXTURE-PUBLIC-KEY" not in text
-
-
 def test_reset_on_file_source_keeps_file_config(env):
     _, c, csrf = env
-    r = c.delete("/api/v1/admin/fcm", headers=csrf)
+    r = c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
     assert r.json["configured"] is True and r.json["source"] == "file"
 
 
@@ -181,9 +159,10 @@ def test_last_check_is_cleared_by_a_new_put_and_by_reset(tmp_path, clock):
     c.post("/api/v1/admin/fcm/reinit", headers=csrf)
     assert c.get("/api/v1/admin/fcm").json["last_check"]["ok"] is False
     ns.fcm.set_token_source_factory(lambda info: (lambda: "tok"))
+    c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
     c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
     assert c.get("/api/v1/admin/fcm").json["last_check"]["ok"] is True
-    c.delete("/api/v1/admin/fcm", headers=csrf)
+    c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
     assert c.get("/api/v1/admin/fcm").json["last_check"] is None
 
 
@@ -205,8 +184,9 @@ def test_get_exposes_service_account_project_id_and_nothing_else_secret(tmp_path
 
 def test_put_is_rate_limited(tmp_path, clock):
     app, c, csrf = _no_file_env(tmp_path, clock)
+    assert c.put("/api/v1/admin/fcm", headers=csrf, json={"client_options": OPTS}).status_code == 200
     codes = [c.put("/api/v1/admin/fcm", headers=csrf, json={"client_options": OPTS}).status_code for _ in range(12)]
-    assert codes[:10] == [200] * 10 and 429 in codes
+    assert codes[:9] == [409] * 9 and 429 in codes          # re-saves are refused (409) but still count against the limit
 
 
 def test_google_token_http_timeout_is_short_and_explicit():

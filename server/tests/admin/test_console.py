@@ -221,13 +221,13 @@ def test_audit_log_written_for_each_admin_mutation_without_secrets(env):
     a.put("/api/v1/admin/fcm", headers=h, json={"service_account": sa})
     a.put("/api/v1/admin/email", headers=h, json={"host": "smtp.example.com", "port": 587, "from": "x@example.com",
                                                     "password": "SMTP-PASSWORD-123", "security": "starttls"})
-    a.delete("/api/v1/admin/fcm", headers=h)
+    a.delete("/api/v1/admin/fcm", headers=h, json={"confirm": "reset"})
     env.ns.repos.accounts.create("bob", status="active", now=1)
     a.delete(f"/api/v1/admin/users/{alice.id}", headers=h, json={"confirm": "alice"})
     rows = a.get("/api/v1/admin/audit").json["entries"]
     actions = [r["action"] for r in rows]
     for want in ("device.block", "device.unblock", "user.block", "user.unblock", "user.delete",
-                 "settings.auth.update", "settings.fcm.update", "settings.fcm.delete", "settings.email.update"):
+                 "settings.auth.update", "settings.fcm.update", "settings.fcm.reset", "settings.email.update"):
         assert want in actions, (want, actions)
     assert all(r["actor_id"] == boss.id for r in rows)
     text = json.dumps(rows)

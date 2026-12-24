@@ -17,8 +17,8 @@ from ..audit import AuditLog
 from ..authconfig import AuthConfig
 from ..config import Settings
 from ..db.repos import Account, Conflict, Repos
-from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, InvalidState, LastAdmin,
-                        LocalIdentity, SetupRequired)
+from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LocalIdentity,
+                        SetupRequired)
 from ..invites import AccountLifecycle
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth

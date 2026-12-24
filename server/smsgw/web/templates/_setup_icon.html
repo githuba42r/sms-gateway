@@ -1,0 +1,3 @@
+{# The shared setup-status indicator: an empty icon that static/setup_indicators.js fills (tick, cross or diamond, with an
+   accessible name) from GET /api/v1/admin/setup-status. Put it inside any element carrying data-setup-id="<item id>". #}
+{% macro setup_icon() %}<span class="setup-icon"></span>{% endmacro %}

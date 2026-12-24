@@ -7,14 +7,13 @@ from typing import Any
 
 from flask import Blueprint, g, jsonify, request
 
-from ..fcm import SETTING_KEY, FcmProvider, ServiceAccountError, validate_service_account
+from ..fcm import (CLIENT_OPTION_FIELDS, CLIENT_OPTIONS_KEY, SETTING_KEY, FcmProvider, ServiceAccountError,
+                   client_options_complete, validate_service_account)
 from ..ratelimit import rate_limit
 from .admin import Services, abort_json, enforce_csrf, forbid_admin, require_admin_session, resolve_principal
 
-CLIENT_OPTIONS_KEY = "fcm_client_options"
 STORED_TS_KEY = "fcm_service_account_stored_ts"
 VALIDATE_TIMEOUT_S = 15.0       # bound on contacting Google when validating/re-initialising a key
-CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
 _MAX_OPTION_LEN = 512
 _MAX_SA_BYTES = 32 * 1024
 
@@ -122,6 +121,15 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         sa, opts = b.get("service_account"), b.get("client_options")
         if sa is None and opts is None:
             return jsonify(error="nothing_to_update", detail="send service_account and/or client_options"), 422
+        # 'view + Reset': a stored value is never replaced in place (checked first: cheap, and Google is not contacted)
+        taken = [n for n, v, held in (("service_account", sa, bool(repos.settings.get(SETTING_KEY))),
+                                      ("client_options", opts, client_options_complete(repos.settings.get(CLIENT_OPTIONS_KEY))))
+                 if v is not None and held]
+        if taken:
+            return jsonify(error="already_configured", detail=(
+                " and ".join(n.replace("_", " ") for n in taken) + (" is" if len(taken) == 1 else " are") +
+                " already saved. Reset it first (Reset, then add the new file): saved values are never replaced in place."
+            )), 409
         info_json = None
         if sa is not None:
             if isinstance(sa, str):
@@ -158,7 +166,8 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         # everything validated: now store
         if info_json is not None:
             blob = services.crypto.encrypt(info_json, SETTING_KEY.encode())
-            repos.settings.set(SETTING_KEY, base64.b64encode(blob).decode())
+            if not repos.settings.set_if_absent(SETTING_KEY, base64.b64encode(blob).decode()):   # atomic: lost a race
+                return jsonify(error="already_configured", detail="a service account was saved meanwhile. Reset it first."), 409
             repos.settings.set(STORED_TS_KEY, str(int(services.now())))
             fcm.invalidate()
             fcm.record_check(True, int(services.now()))      # the key was just validated with Google
@@ -183,19 +192,38 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         services.audit.record(g.account.id, "settings.fcm.reinit", "settings", "fcm", "result=ok")
         return jsonify(ok=True, project_id=client.project_id, checked_ts=int(services.now()))
 
+    def _confirmed() -> bool:
+        """A Reset must say so: body {"confirm": "reset"} or query confirm=reset (anything else is refused)."""
+        b = request.get_json(silent=True)
+        v = b.get("confirm") if isinstance(b, dict) else None
+        return (v if v is not None else request.args.get("confirm")) == "reset"
+
+    def _need_confirmation():
+        return jsonify(error="confirmation_required",
+                       detail='send {"confirm": "reset"} (or ?confirm=reset) to confirm the reset'), 422
+
     @bp.delete("/api/v1/admin/fcm")
     def delete_fcm():
-        """Remove the stored service account (and, unless ?keep_client_options=1, the client options)."""
+        """Reset the stored service account (client options are untouched; see DELETE .../client-options)."""
         _admin()
-        keep = request.args.get("keep_client_options") in ("1", "true")
+        if not _confirmed():
+            return _need_confirmation()
         repos.settings.delete(SETTING_KEY)
         repos.settings.delete(STORED_TS_KEY)
-        if not keep:
-            repos.settings.delete(CLIENT_OPTIONS_KEY)
         fcm.invalidate()
         fcm.last_check = None
-        services.audit.record(g.account.id, "settings.fcm.delete", "settings", "fcm",
-                              "fields=service_account" + ("" if keep else ",client_options"))
+        services.audit.record(g.account.id, "settings.fcm.reset", "settings", "fcm", "fields=service_account")
         return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file
+
+    @bp.delete("/api/v1/admin/fcm/client-options")
+    def delete_fcm_client_options():
+        """Reset the saved client options (the four public values from google-services.json)."""
+        _admin()
+        if not _confirmed():
+            return _need_confirmation()
+        repos.settings.delete(CLIENT_OPTIONS_KEY)
+        services.audit.record(g.account.id, "settings.fcm.client_options.reset", "settings", "fcm",
+                              "fields=client_options")
+        return jsonify(_status())
 
     return bp

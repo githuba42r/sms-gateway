@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set nav = 'settings' %}
+{% from "_reset_panel.html" import reset_panel with context %}
 {% block title %}Push (FCM) - SMS Gateway{% endblock %}
 {% block page %}admin-fcm{% endblock %}
 {% block content %}
@@ -20,6 +21,7 @@
 <section class="card step" id="step-1">
 <h2>Step 1 &mdash; Client options (public) from <code>google-services.json</code></h2>
 <p><strong>What it is for:</strong> four public identifiers that the server hands to each phone when it pairs, so the phone app talks to your Firebase project.</p>
+<div id="opts-edit">
 <ol>
   <li>Open the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> and select your project (create one with <em>Add project</em> if you have none; Analytics is not needed).</li>
   <li>Click the <strong>gear icon</strong> (top left, next to <em>Project Overview</em>) &rarr; <strong>Project settings</strong> &rarr; the <strong>General</strong> tab.</li>
@@ -43,6 +45,18 @@
   <button type="submit" id="opts-submit">Save client options</button>
   <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 </form>
+</div>
+<div id="opts-view" hidden>
+  <h3>Saved client options</h3>
+  <dl class="facts" id="opts-dl">
+    <dt>projectId</dt><dd id="ov-projectId"></dd>
+    <dt>applicationId</dt><dd id="ov-applicationId"></dd>
+    <dt>gcmSenderId</dt><dd id="ov-gcmSenderId"></dd>
+    <dt>apiKey</dt><dd id="ov-apiKey"></dd>
+  </dl>
+  <p class="muted">These four values are public identifiers (they are also inside every phone app), so they are shown in full. They are read-only so they cannot be changed by accident. To change one: press <em>Reset client options</em>, confirm, then add <code>google-services.json</code> again.</p>
+  {{ reset_panel("opts", "Reset client options\u2026") }}
+</div>
 <p class="done-when" id="step1-done" role="status" aria-live="polite">You're done when: &ldquo;Client options saved &mdash; project &lt;projectId&gt;&rdquo; shows here.</p>
 <p class="inline-status error" id="project-warning" role="status" aria-live="polite" hidden></p>
 </section>
@@ -52,6 +66,7 @@
 <p><strong>What it is for:</strong> a private key that lets this server ask Google to deliver push messages. It is stored encrypted and never shown again. It is a <em>different</em> file from step 1.</p>
 <p class="muted" id="step2-links-note">Complete step 1 first and the links below jump straight into your project; until then they open Google's generic pages and you pick the project there.</p>
 
+<div id="sa-howto">
 <h3>Route A &mdash; Firebase console (try this first)</h3>
 <ol>
   <li>Open <a id="lnk-firebase" href="https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk" target="_blank" rel="noopener noreferrer">Firebase console &rarr; Project settings &rarr; Service accounts</a> (or: gear icon &rarr; Project settings &rarr; the <strong>Service accounts</strong> tab).</li>
@@ -68,6 +83,7 @@
 <div class="note-box">
 <strong>If neither route works:</strong> the organisation policy <code>iam.disableServiceAccountKeyCreation</code> blocks key creation (an organisation admin must lift it for this project), or your Google account lacks permission (it needs the Owner role or <em>Service Account Key Admin</em> on the project).
 </div>
+</div>
 
 <h3>Give the key to the server</h3>
 <form id="sa-form">
@@ -81,12 +97,13 @@
     <div class="row">
       <button type="button" id="sa-reinit">Re-initialise</button>
     </div>
-    <p class="muted">To remove the stored key, or start over, use <a href="#reset-card">Reset Firebase configuration</a> at the bottom of this page.</p>
+    <p class="muted">The key is stored encrypted and is never shown again. It is read-only so it cannot be changed by accident: to use a different key press <em>Reset service-account key</em>, confirm, then add the new file.</p>
+    {{ reset_panel("sa", "Reset service-account key\u2026") }}
   </div>
   <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
   <button type="button" id="sa-use-gs" hidden>Use it for Client options</button>
 </form>
-<p class="done-when" id="step2-done" role="status" aria-live="polite">You're done when: &ldquo;Validated &mdash; Google accepted the key &mdash; project &lt;id&gt;&rdquo; shows here and this box turns into a read-only summary with <em>Re-initialise</em> and <em>Reset</em>.</p>
+<p class="done-when" id="step2-done" role="status" aria-live="polite">You're done when: &ldquo;Validated &mdash; Google accepted the key &mdash; project &lt;id&gt;&rdquo; shows here and this box turns into a read-only summary with <em>Re-initialise</em> and <em>Reset service-account key</em> (no paste box or upload stays).</p>
 <p class="muted"><strong>The whole setup is done</strong> when Status above says <strong>Configured: yes</strong> and <em>Re-initialise</em> ends with a &#10003;. Pairing a phone to try a real send comes later, with the Android app.</p>
 </section>
 
@@ -101,25 +118,6 @@
 <details id="adv-api-enabled"><summary>Is the Firebase Cloud Messaging API (V1) already enabled?</summary>
 <p>New Firebase projects usually have it on. To check, open <a id="lnk-fcmapi" href="https://console.cloud.google.com/apis/library/fcm.googleapis.com" target="_blank" rel="noopener noreferrer">the Firebase Cloud Messaging API page</a> (select your project at the top if asked). If it says <strong>API enabled</strong> there is nothing to do. If it shows <strong>Enable</strong>, press it.</p>
 </details>
-</section>
-
-<section class="card" id="reset-card" hidden>
-<h2>Reset Firebase configuration</h2>
-<p>Deletes the stored service account and, if you choose, the client options too. The server keeps running, but sending messages returns <code>503 push_unavailable</code> and phones cannot be woken until Firebase is configured again.</p>
-<p class="muted" id="reset-note" hidden></p>
-<button type="button" id="reset-open" class="danger">Reset&hellip;</button>
-<div id="reset-panel" hidden>
-  <fieldset>
-    <legend>What should Reset remove?</legend>
-    <label class="inline"><input type="radio" name="reset-choice" value="keep" checked> Keep client options (remove only the stored service-account key)</label>
-    <label class="inline"><input type="radio" name="reset-choice" value="clear"> Also clear client options (projectId, applicationId, apiKey, gcmSenderId)</label>
-  </fieldset>
-  <div class="row">
-    <button type="button" id="reset-confirm" class="danger">Reset</button>
-    <button type="button" id="reset-cancel">Cancel</button>
-  </div>
-</div>
-<p class="inline-status" id="reset-status" role="status" aria-live="polite"><span class="spinner" id="reset-spin" hidden></span><span id="reset-status-text"></span></p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>

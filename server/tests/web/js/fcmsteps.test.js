@@ -127,3 +127,11 @@ test("deep links fall back to whichever project id is valid", () => {
   v = S.stepsView({ ...SAOK, project_id: "other-proj-9" }, {});
   assert.strictEqual(v.projectId, "p-12345");        // both valid and different: the client options project (what phones use)
 });
+
+test("Task 27: step 1 is done only when all four client options are saved", () => {
+  const S = require(path.join(__dirname, "../../../smsgw/web/static/fcmsteps.js"));
+  const full = { projectId: "example-project-0000", applicationId: "1:0:android:0", apiKey: "FIXTURE-DUMMY-API-KEY", gcmSenderId: "000000000000" };
+  assert.strictEqual(S.stepsView({ configured: false, client_options: full }).step1.done, true);
+  assert.strictEqual(S.stepsView({ configured: false, client_options: { projectId: "example-project-0000" } }).step1.done, false);
+  assert.strictEqual(S.stepsView({ configured: false, client_options: Object.assign({}, full, { apiKey: "" }) }).step1.done, false);
+});

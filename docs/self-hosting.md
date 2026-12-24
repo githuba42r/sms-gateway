@@ -156,7 +156,9 @@ file field names are stable and the forms validate what you give them.
    app*, Android, package name `com.a42r.smsgateway`, and skip the remaining wizard screens. On `/admin/fcm` choose the file
    under *Load from google-services.json* (it is read in your browser; only the four values are used), review the fields and
    press *Save client options*. Done when the page says "Client options saved, project <id>". The values are handed to each
-   phone at pairing, so the phone app talks to your project, not anyone else's.
+   phone at pairing, so the phone app talks to your project, not anyone else's. Once all four are saved the loader and the
+   inputs disappear and the values are shown read-only (they are public identifiers, shown in full) with a
+   *Reset client options* button.
 2. **Step 2: service-account key (SECRET), the file the server uses to send.**
    Route A: Firebase console, gear icon, Project settings, *Service accounts* tab, *Firebase Admin SDK* section, scroll below the
    code snippet to *Generate new private key*, then *Generate key*. (The link on the right showing "N service accounts" opens
@@ -167,8 +169,17 @@ file field names are stable and the forms validate what you give them.
    must lift it) or your Google account lacks permission (it needs Owner or Service Account Key Admin).
    Paste or upload the downloaded JSON under *Service-account key* and press *Validate and store*: the server validates it by
    minting a token with Google, stores it encrypted and never shows it again. Done when "Validated, Google accepted the key" shows
-   and the box becomes a read-only summary with *Re-initialise* and *Reset*. Pasting the wrong file (google-services.json, an
+   and the box becomes a read-only summary with *Re-initialise* and *Reset service-account key* (no paste box or upload stays).
+   Pasting the wrong file (google-services.json, an
    OAuth client secret) gets a targeted message and nothing is stored.
+
+**Both files are read-only once saved, so they cannot be changed or erased by accident.** To change a value you Reset it and
+add the file again. *Reset service-account key* and *Reset client options* are separate buttons; each opens an in-page
+confirmation that states what will be deleted and the consequence (sending returns 503 and phones cannot be woken until you
+set it up again), requires ticking *I understand*, then the red *Yes, reset ...* button; *Cancel* and Escape abort. The server
+enforces this too: `PUT /api/v1/admin/fcm` answers `409 already_configured` when a stored service account or all four saved
+client options would be replaced, and the reset endpoints answer `422 confirmation_required` without `{"confirm":"reset"}`
+(see docs/api.md).
 
 The whole setup is done when **Status: Configured: yes** and *Re-initialise* ends with a tick. Pairing a phone to try a real
 send comes later, with the Android app. Usually skippable: IAM role for a dedicated service account
@@ -182,8 +193,8 @@ that file is **read-only in the UI**: the page shows the key as "loaded from the
 *Re-initialise* (re-check with Google) but no upload box and no way to delete the file. To change it, edit the file (or unset the
 variable) and restart the server. If both exist, the key stored through the UI or API wins over the file (the server looks at
 the stored key first and falls back to the file only when none is stored); the UI never creates that situation, because it
-offers upload only while nothing is configured. *Reset* removes only the stored key (and, if you choose, the client options),
-never the file. The service-account key is a secret: treat it like the master key.
+offers upload only while nothing is configured. *Reset service-account key* removes only the stored key, never the file (and
+is disabled for a file-sourced key). The service-account key is a secret: treat it like the master key.
 
 ## Running without Firebase
 
@@ -194,7 +205,9 @@ Firebase when you want to send.
 
 ## Outgoing email (SMTP)
 
-Optional but recommended. With SMTP configured: signups must verify their address (24 h link), invitations are emailed (7 days),
+**Required** (the Settings overview shows it red until it is set up): needed to email invitations, verification links and
+two-factor recovery. Without it an admin must copy invitation links by hand (a stopgap, still supported) and email recovery is
+unavailable. With SMTP configured: signups must verify their address (24 h link), invitations are emailed (7 days),
 users can change their email, and a locked-out TOTP user can recover by an emailed link (30 minutes). Without it: signups skip
 verification, an administrator copies the invitation link from the *Users* page (`/admin/users`) and sends it by hand, and email recovery is
 unavailable.
@@ -317,6 +330,15 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
 - [ ] Container runs a single instance; image is rebuilt periodically for base-image security updates.
 - [ ] Message content is readable by the server (no end-to-end encryption); anyone with the database *and* master key can read it.
 
+## Setup status (Settings overview)
+
+`/admin/settings` shows one card per setup item with a colour AND a symbol AND a word, read from the real server state
+(`GET /api/v1/admin/setup-status`): **green border, tick, "Complete"**; **red border, cross, "Needs setup"** for a required item
+still to do; **blue border, diamond, "Optional"** for an optional item not set up (an optional item that is set up shows green,
+tick, "Complete (optional)"). Push messaging (service-account key AND all four client options) and Email (SMTP) are required;
+Authentication (Google sign-in) is optional; local sign-in is always complete. The same small indicator appears on the settings
+tabs and on the Users page chips. The audit log is not a setup item.
+
 ## Administration console (roles)
 
 Two roles with **disjoint** abilities. The *admin* navigation has exactly two entries:
@@ -365,6 +387,10 @@ Summary:
    blocks, so with Google sign-in switched on and the policy left strict the browser console shows
    *Refused to load the script 'https://apis.google.com/js/api.js'* on **every** load of `/login`, the button does nothing, and
    **local login still works**.
+   Note that with Google sign-in enabled **every visit to `/login` contacts Google on page load** (the page initialises the
+   Firebase SDK at load so the popup can open from the click, before anyone presses the button); under the strict policy that
+   attempt is what logs the console error, once per load, while local login keeps working. Leave Google sign-in off
+   (Alternative 1) if you do not want the login page to contact Google at all.
    The app never loosens its own policy; you choose one of three alternatives. (The same text, with your `authDomain` filled in,
    is step 5 on `/admin/auth`, and the troubleshooting rows are on `/admin/firebase-guide#login-security`.)
 

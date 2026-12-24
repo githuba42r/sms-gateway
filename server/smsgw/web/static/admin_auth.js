@@ -3,7 +3,7 @@
   var SG = window.SG, AS = window.SGAuthSteps;
   function byId(id) { return document.getElementById(id); }
   var WEB = ["apiKey", "authDomain", "appId", "messagingSenderId"];
-  var sdkVendored = !document.querySelector(".banner");     // the template shows the banner iff the bundle is missing
+  var sdkVendored = !byId("sdk-missing");       // the template emits #sdk-missing only when the bundle is really missing (never guess from the push banner)
   var WHEN = {};      // the static "You're done when ..." sentences, shown until a step is done
   ["done-gconfig", "done-genabled", "done-glogin"].forEach(function (id) { WHEN[id] = byId(id).textContent; });
 

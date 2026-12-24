@@ -165,7 +165,7 @@ def test_login_firebase_when_configured(make_services, settings):
     r = c.post("/api/v1/auth/login", json={"id_token": "tok"})
     assert r.status_code == 403 and r.get_json()["error"] == "pending_approval"
     acct = fb_services.repos.accounts.by_external_id("u7")
-    fb_services.accounts.approve(acct.id)
+    fb_services.repos.accounts.set_status(acct.id, "active")
     r = c.post("/api/v1/auth/login", json={"id_token": "tok"})
     assert r.status_code == 200
     assert fb_services.repos.accounts.by_external_id("u7") is not None

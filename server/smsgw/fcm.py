@@ -13,7 +13,18 @@ log = logging.getLogger(__name__)
 
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 SETTING_KEY = "fcm_service_account"
+CLIENT_OPTIONS_KEY = "fcm_client_options"
+CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
 _REQUIRED = ("type", "project_id", "private_key", "client_email")
+
+def client_options_complete(raw) -> bool:
+    """True iff the stored client-options JSON holds all four values (the 'Step 1 is done' state)."""
+    try:
+        d = json.loads(raw) if raw else None
+    except ValueError:
+        return False
+    return isinstance(d, dict) and all(isinstance(d.get(k), str) and d[k].strip() for k in CLIENT_OPTION_FIELDS)
+
 
 Transport = Callable[[str, dict, dict], "tuple[int, dict]"]
 TokenSource = Callable[[], str]

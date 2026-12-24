@@ -5,19 +5,26 @@
 
   var TIMEOUT_TEXT = "Timed out waiting for the server — check the server's network access to Google (oauth2.googleapis.com).";
 
+  var OPT_ORDER = ["projectId", "applicationId", "gcmSenderId", "apiKey"];
+  function optionsComplete(co) {
+    return !!co && typeof co === "object" && OPT_ORDER.every(function (k) { return typeof co[k] === "string" && co[k].trim() !== ""; });
+  }
+
+  // s = GET /api/v1/admin/fcm. Both files follow "view + Reset": once stored they are shown read-only and the only
+  // way to change them is a confirmed Reset followed by adding the file again.
   function viewModel(s, fmt) {
     var f = fmt || function (ts) { return new Date(ts * 1000).toLocaleString(); };
-    var hasOptions = !!(s.client_options && s.client_options.projectId);
+    var complete = optionsComplete(s.client_options);
     var v = { configured: !!s.configured, source: s.source || null, projectId: s.project_id || null,
               showUpload: !s.configured, showReinit: !!s.configured,
-              showReset: !!s.configured || hasOptions, resetDisabled: false, resetNote: "", summary: "" };
+              showReset: !!s.configured, resetDisabled: false, resetNote: "", summary: "",
+              options: { complete: complete, showEdit: !complete, showView: complete, showReset: complete,
+                         rows: complete ? OPT_ORDER.map(function (k) { return { label: k, value: s.client_options[k] }; }) : [] } };
     if (!s.configured) { return v; }
     if (s.source === "file") {
-      // A file-sourced key is read-only here; only client options (if any) can be reset from the UI.
-      v.resetDisabled = !hasOptions;
-      v.resetNote = hasOptions
-        ? "The service account comes from the FCM_SERVICE_ACCOUNT file on the server; Reset clears the client options only. To change the key, edit the file or unset the variable and restart the server."
-        : "Configured from the FCM_SERVICE_ACCOUNT file on the server; it cannot be removed here. To change it, edit the file (or unset FCM_SERVICE_ACCOUNT) and restart the server.";
+      // A file-sourced key is read-only here and cannot be reset from the UI.
+      v.resetDisabled = true;
+      v.resetNote = "The service account comes from the FCM_SERVICE_ACCOUNT file on the server, so it cannot be reset here. To change it, edit the file (or unset FCM_SERVICE_ACCOUNT) and restart the server.";
       v.summary = "Service account loaded from the server's FCM_SERVICE_ACCOUNT file — project " + v.projectId;
     } else {
       v.summary = "Service account stored (encrypted) — project " + v.projectId +
@@ -60,21 +67,52 @@
     });
   }
 
-  // The Step 1 fields are only (re)filled from the server on first load, after a successful options save and after a
-  // Reset that cleared them; every other refresh must leave what the person typed untouched.
-  function shouldFillOptions(reason) { return reason === "load" || reason === "optionsSaved" || reason === "resetCleared"; }
+  // The Step 1 fields are only (re)filled from the server on first load, after a successful options save and after the
+  // client options were reset; every other refresh must leave what the person typed untouched.
+  function shouldFillOptions(reason) { return reason === "load" || reason === "optionsSaved" || reason === "optionsReset"; }
 
-  var RESET_DEFAULT = "keep";
-  function resetPath(choice) { return "/api/v1/admin/fcm" + (choice === "clear" ? "" : "?keep_client_options=1"); }
-  function resetDoneText(choice, stillConfigured) {
+  // One Reset per file. The server refuses a DELETE without {"confirm":"reset"} (422 confirmation_required).
+  var RESETS = {
+    sa: { path: "/api/v1/admin/fcm", title: "Reset the service-account key?",
+          deletes: ["The stored service-account key (the private key is deleted from this server; the client options are kept)."],
+          confirmLabel: "Yes, reset the service-account key" },
+    opts: { path: "/api/v1/admin/fcm/client-options", title: "Reset the client options?",
+            deletes: ["The four saved client options: projectId, applicationId, gcmSenderId and apiKey (the service-account key is kept)."],
+            confirmLabel: "Yes, reset the client options" }
+  };
+  var CONSEQUENCE = "Sending messages will return 503 and phones can't be woken until you set this up again.";
+  function resetRequest(target) {
+    var r = RESETS[target];
+    return r ? { method: "DELETE", path: r.path, body: { confirm: "reset" } } : null;
+  }
+  function resetCopy(target) {
+    var r = RESETS[target];
+    return r ? { title: r.title, deletes: r.deletes.slice(), consequence: CONSEQUENCE, ack: "I understand", confirmLabel: r.confirmLabel } : null;
+  }
+  function resetDoneText(target, stillConfigured) {
+    if (target === "opts") { return "Client options removed. Choose google-services.json again to add them."; }
     if (stillConfigured) { return "Stored key removed, but push is still configured from the FCM_SERVICE_ACCOUNT file."; }
-    return "Reset done: stored key removed, " + (choice === "clear" ? "client options cleared" : "client options kept") +
-      ". Paste or upload a new key to configure Firebase again.";
+    return "Service-account key removed. Paste or upload a new key to configure Firebase again.";
   }
 
-  var api = { shouldFillOptions: shouldFillOptions, RESET_DEFAULT: RESET_DEFAULT, resetPath: resetPath,
-              resetDoneText: resetDoneText, viewModel: viewModel, initial: initial, step: step, statusText: statusText,
-              successMessage: successMessage, withTimeout: withTimeout, TIMEOUT_TEXT: TIMEOUT_TEXT };
+  // The in-page confirmation: closed -> open (unticked) -> tick -> confirm. Cancel and Escape abort and forget the tick.
+  // confirmStep returns the next state; fire is true only for a confirm on an open, ticked panel.
+  function confirmInitial() { return { open: false, ticked: false, fire: false }; }
+  function canConfirm(s) { return !!(s.open && s.ticked); }
+  function confirmStep(s, ev) {
+    switch (ev.type) {
+      case "open": return { open: true, ticked: false, fire: false };
+      case "tick": return s.open ? { open: true, ticked: !!ev.value, fire: false } : confirmInitial();
+      case "cancel": case "escape": return confirmInitial();
+      case "confirm": return canConfirm(s) ? { open: false, ticked: false, fire: true } : { open: s.open, ticked: s.ticked, fire: false };
+      default: return s;
+    }
+  }
+
+  var api = { shouldFillOptions: shouldFillOptions, resetRequest: resetRequest, resetCopy: resetCopy,
+              resetDoneText: resetDoneText, optionsComplete: optionsComplete, confirmInitial: confirmInitial,
+              confirmStep: confirmStep, canConfirm: canConfirm, viewModel: viewModel, initial: initial, step: step,
+              statusText: statusText, successMessage: successMessage, withTimeout: withTimeout, TIMEOUT_TEXT: TIMEOUT_TEXT };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGFcmLogic = api; }
 })(this);

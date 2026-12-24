@@ -177,6 +177,10 @@ class AdminOps(UserActions):
                 "services": {"fcm": self._fcm.get() is not None, "firebase_auth": self._auth.firebase_ready(),
                              "smtp": bool(self._mail.configured())}}
 
+    def setup_status(self) -> dict:
+        from .setupstatus import build
+        return {"items": build(self._r, self._fcm, self._mail, self._auth)}
+
     # ---- device actions ----
     def _device(self, device_id: str) -> Device:
         d = self._r.devices.get(device_id)

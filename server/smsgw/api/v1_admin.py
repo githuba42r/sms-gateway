@@ -40,6 +40,10 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint
     def overview():
         return jsonify(ops.overview())
 
+    @bp.get("/api/v1/admin/setup-status")
+    def setup_status():
+        return jsonify(ops.setup_status())
+
     @bp.get("/api/v1/admin/users")
     def users():
         try:

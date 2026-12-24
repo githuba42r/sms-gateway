@@ -22,7 +22,8 @@
     };
   }
   var saStatus = Status("sa", ["sa-submit", "sa-reinit"]);
-  var resetStatus = Status("reset", ["reset-open", "reset-confirm", "reset-cancel"]);
+  var saResetStatus = Status("sa-reset", ["sa-reset-open"]);
+  var optsResetStatus = Status("opts-reset", ["opts-reset-open"]);
   var optsStatus = Status("opts", ["opts-submit"]);
 
   // Sends the request under a client-side timeout and reports through the status region and the top flash.
@@ -75,23 +76,36 @@
     $("fcm-project").textContent = s.project_id || "-";
     $("fcm-source").textContent = s.source ? "(from " + s.source + ")" : "";
     $("sa-edit").hidden = !v.showUpload;
+    $("sa-howto").hidden = v.configured;
     $("sa-done").hidden = !v.configured;
     $("sa-summary").value = v.summary;
     $("sa-reinit").hidden = !v.showReinit;
-    $("reset-card").hidden = !v.showReset;
-    $("reset-open").dataset.locked = v.resetDisabled ? "1" : "0";
-    $("reset-open").disabled = v.resetDisabled;
-    $("reset-note").hidden = !v.resetNote;
-    $("reset-note").textContent = v.resetNote;
-    if (v.resetDisabled) { $("reset-panel").hidden = true; }
+    $("sa-reset-box").hidden = !v.showReset;
+    $("sa-reset-open").dataset.locked = v.resetDisabled ? "1" : "0";
+    $("sa-reset-open").disabled = v.resetDisabled;
+    $("sa-reset-note").hidden = !v.resetNote;
+    $("sa-reset-note").textContent = v.resetNote;
+    if (v.resetDisabled) { saReset.close(); }
     if (v.configured) { $("sa-text").value = ""; $("sa-file").value = ""; }   // never keep the secret in the page
+    // client options: read-only view once all four are saved, otherwise the loader and the inputs
+    $("opts-edit").hidden = !v.options.showEdit;
+    $("opts-view").hidden = !v.options.showView;
+    $("opts-reset-box").hidden = !v.options.showReset;
+    OPTS.forEach(function (k) { $("ov-" + k).textContent = ""; });
+    v.options.rows.forEach(function (r) { $("ov-" + r.label).textContent = r.value; });
+    if (v.options.showView) {
+      $("gs-text").value = ""; $("gs-file").value = ""; gsFileText = null;
+      $("gs-status").className = "inline-status"; $("gs-status-text").textContent = "";
+    } else { optsReset.close(); }
     if (L.shouldFillOptions(reason)) {
       var f = $("opts-form");
       OPTS.forEach(function (k) { f[k].value = (s.client_options && s.client_options[k]) || ""; });
     }
     renderSteps(s);
     saStatus.refresh();
-    resetStatus.refresh();
+    saResetStatus.refresh();
+    optsResetStatus.refresh();
+    optsStatus.refresh();
   }
 
   function refreshStatus() {
@@ -174,27 +188,42 @@
     });
   });
 
-  // Reset: an in-page choice (no chained confirm dialogs); Cancel really aborts.
-  function resetChoice() {
-    var r = document.querySelector('input[name="reset-choice"]:checked');
-    return r ? r.value : L.RESET_DEFAULT;
-  }
-  $("reset-open").addEventListener("click", function () {
-    var keep = document.querySelector('input[name="reset-choice"][value="' + L.RESET_DEFAULT + '"]');
-    if (keep) { keep.checked = true; }
-    $("reset-panel").hidden = false;
-  });
-  $("reset-cancel").addEventListener("click", function () { $("reset-panel").hidden = true; });
-  $("reset-confirm").addEventListener("click", function () {
-    var choice = resetChoice();
-    run(resetStatus, "Resetting", function () {
-      return SG.api("DELETE", L.resetPath(choice));
-    }, function (data) {
-      validatedNow = false;
-      $("reset-panel").hidden = true;
-      render(data, choice === "clear" ? "resetCleared" : "resetKept");
-      return L.resetDoneText(choice, data.configured);
+  // Reset: one deliberate, in-page confirmation per file (no browser dialog). The state machine is in fcmlogic.js; the
+  // confirm button stays disabled until "I understand" is ticked, Cancel and Escape abort, focus moves to the panel.
+  function ResetControl(prefix, target, status, onDone) {
+    var copy = L.resetCopy(target), state = L.confirmInitial();
+    var open = $(prefix + "-reset-open"), panel = $(prefix + "-reset-panel"), ack = $(prefix + "-reset-ack"),
+        confirm = $(prefix + "-reset-confirm"), cancel = $(prefix + "-reset-cancel");
+    $(prefix + "-reset-title").textContent = copy.title;
+    var list = $(prefix + "-reset-deletes");
+    copy.deletes.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; list.appendChild(li); });
+    $(prefix + "-reset-consequence").textContent = copy.consequence;
+    $(prefix + "-reset-ack-text").textContent = copy.ack;
+    confirm.textContent = copy.confirmLabel;
+    function paint() { panel.hidden = !state.open; ack.checked = state.ticked; confirm.disabled = !L.canConfirm(state); }
+    function dispatch(ev) { state = L.confirmStep(state, ev); paint(); return state; }
+    open.addEventListener("click", function () { dispatch({ type: "open" }); panel.focus(); });
+    ack.addEventListener("change", function () { dispatch({ type: "tick", value: ack.checked }); });
+    cancel.addEventListener("click", function () { dispatch({ type: "cancel" }); open.focus(); });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && state.open) { dispatch({ type: "escape" }); open.focus(); }
     });
+    confirm.addEventListener("click", function () {
+      if (!dispatch({ type: "confirm" }).fire) { return; }
+      var req = L.resetRequest(target);
+      run(status, "Resetting", function () { return SG.api(req.method, req.path, req.body); }, onDone);
+    });
+    paint();
+    return { close: function () { if (state.open) { dispatch({ type: "cancel" }); } } };
+  }
+  var saReset = ResetControl("sa", "sa", saResetStatus, function (data) {
+    validatedNow = false;
+    render(data, "keyReset");
+    return L.resetDoneText("sa", data.configured);
+  });
+  var optsReset = ResetControl("opts", "opts", optsResetStatus, function (data) {
+    render(data, "optionsReset");
+    return L.resetDoneText("opts", data.configured);
   });
 
   $("opts-form").addEventListener("submit", function (ev) {

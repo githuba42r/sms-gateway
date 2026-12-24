@@ -128,8 +128,10 @@ def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
         "username": "normal", "password": "correct horse battery"}).json["csrf_token"]}
     assert uc.delete("/api/v1/admin/fcm", headers=h).status_code == 403
     assert ns.fcm.get() is not None
-    r = c.delete("/api/v1/admin/fcm", headers=csrf)
-    assert r.status_code == 200 and r.json["configured"] is False and r.json["client_options"] is None
+    r = c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
+    assert r.status_code == 200 and r.json["configured"] is False and r.json["client_options"] == OPTS
+    r = c.delete("/api/v1/admin/fcm/client-options", headers=csrf, json={"confirm": "reset"})
+    assert r.status_code == 200 and r.json["client_options"] is None
     assert ns.repos.settings.get("fcm_service_account") is None
     assert ns.repos.settings.get("fcm_client_options") is None
     assert ns.fcm.get() is None
@@ -146,4 +148,4 @@ def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
     assert r.status_code == 503 and r.json["error"] == "push_unavailable"
     pair = mc.post("/api/v1/devices/pair", headers=mcsrf).json
     assert "fcm" not in json.loads(pair["payload_json"])
-    assert c.delete("/api/v1/admin/fcm", headers=csrf).status_code == 200                   # idempotent
+    assert c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"}).status_code == 200   # idempotent

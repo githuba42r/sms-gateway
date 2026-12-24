@@ -1,11 +1,16 @@
 :root {
   --bg: #f6f7f9; --fg: #1b1f24; --muted: #5b6573; --card: #ffffff; --line: #d8dde4;
   --accent: #1f6feb; --accent-fg: #ffffff; --danger: #c62828; --ok: #1b7f3b; --warn: #a15c00;
+  --danger-fg: #ffffff;
+  /* setup status (Task 27): green = complete, red = required and still to do, blue = optional; WCAG AA on --card */
+  --setup-ok: #1b7f3b; --setup-bad: #b3261e; --setup-opt: #1a5fb4;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0f1216; --fg: #e6e9ee; --muted: #9aa4b2; --card: #181d24; --line: #2c333d;
-          --accent: #4c9aff; --accent-fg: #06101f; --danger: #ff6b6b; --ok: #4cc27a; --warn: #f0a93a; }
+          --accent: #4c9aff; --accent-fg: #06101f; --danger: #ff6b6b; --ok: #4cc27a; --warn: #f0a93a;
+          --danger-fg: #1a0505;
+          --setup-ok: #4cc27a; --setup-bad: #ff8a80; --setup-opt: #7db3ff; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 var(--font); }
@@ -94,3 +99,31 @@ pre.snippet { border: 1px solid var(--line); border-radius: .4rem; padding: .5re
   white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 fieldset { border: 1px solid var(--line); border-radius: .4rem; margin: .5rem 0; }
 .card.step h4 { margin: .75rem 0 .25rem; }
+
+/* Task 27: setup status indicators (hub cards, settings tabs, Users chips) and the in-page Reset confirmation */
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.setup-icon { display: inline-block; min-width: 1.1em; text-align: center; font-weight: 700; }
+.is-complete .setup-icon { color: var(--setup-ok); }
+.is-todo .setup-icon { color: var(--setup-bad); }
+.is-optional .setup-icon { color: var(--setup-opt); }
+.setup-card { border-width: 2px; }
+.setup-card.is-complete { border-color: var(--setup-ok); }
+.setup-card.is-todo { border-color: var(--setup-bad); }
+.setup-card.is-optional { border-color: var(--setup-opt); }
+.setup-card .setup-head { display: flex; align-items: center; gap: .5rem; margin: 0 0 .4rem; }
+.setup-card .setup-head h2 { margin: 0; flex: 1; }
+.setup-card .setup-label { font-weight: 700; font-size: .9rem; }
+.setup-card.is-complete .setup-label { color: var(--setup-ok); }
+.setup-card.is-todo .setup-label { color: var(--setup-bad); }
+.setup-card.is-optional .setup-label { color: var(--setup-opt); }
+.setup-card .setup-icon { font-size: 1.4rem; }
+.setup-summary { font-weight: 600; margin: 0 0 1rem; }
+.chip.is-complete { border-color: var(--setup-ok); } .chip.is-todo { border-color: var(--setup-bad); } .chip.is-optional { border-color: var(--setup-opt); }
+.tabs a .setup-icon { margin-left: .25rem; font-size: .9em; }
+.reset-panel { border: 2px solid var(--danger); border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0; background: var(--card); }
+.reset-panel h3 { margin: 0 0 .5rem; color: var(--danger); }
+.reset-panel:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+.reset-consequence { font-weight: 600; }
+button.danger-solid { background: var(--danger); color: var(--danger-fg); border: 1px solid var(--danger); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.setup-legend { margin-bottom: 1rem; } .cards { margin-bottom: 1rem; }

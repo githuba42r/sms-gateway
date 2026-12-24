@@ -33,6 +33,8 @@
 <script src="{{ url_for('web.static', filename='sanitize.js') }}"></script>
 <script src="{{ url_for('web.static', filename='api.js') }}"></script>
 <script src="{{ url_for('web.static', filename='app.js') }}"></script>
+{% if account and is_admin %}<script src="{{ url_for('web.static', filename='setupstatus.js') }}"></script>
+<script src="{{ url_for('web.static', filename='setup_indicators.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>

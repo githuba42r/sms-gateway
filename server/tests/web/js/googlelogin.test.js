@@ -65,7 +65,9 @@ test("missing SDK bundle shows a clear message", async () => {
 
 for (const [code, re] of [["auth/popup-blocked", /blocked the .*popup/i], ["auth/popup-closed-by-user", /cancelled|closed/i],
                           ["auth/unauthorized-domain", /authori[sz]ed domain/i], ["auth/operation-not-allowed", /not enabled|Google provider/i],
-                          ["auth/invalid-api-key", /API key/i], ["auth/weird", /failed/i]]) {
+                          ["auth/invalid-api-key", /API key.*(empty|malformed)/i], ["auth/api-key-not-valid", /rejected.*API key.*restricted/i],
+                          ["auth/api-key-not-valid.please-pass-a-valid-api-key.", /rejected.*API key.*restricted/i],
+                          ["auth/weird", /failed/i], ["auth/api-key-not-validxyz-other", /failed/i]]) {
   test("sdk error " + code + " maps to a clear message", async () => {
     const h = harness({ sdk: { init() {}, signIn: () => Promise.reject({ code }) } });
     await h.g.init();

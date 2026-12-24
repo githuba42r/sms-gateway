@@ -1,6 +1,6 @@
 import pytest
 
-from smsgw.identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LastAdmin,
+from smsgw.identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity,
                             SetupRequired, hash_password, verify_password)
 from smsgw.tokens import TokenService
 
@@ -24,7 +24,7 @@ def test_pending_account_cannot_login_until_approved(services):
     acct = services.accounts.signup("bob", "password123")
     assert acct.status == "pending"
     assert services.local.authenticate({"username": "bob", "password": "password123"}) is None
-    services.accounts.approve(acct.id)
+    services.repos.accounts.set_status(acct.id, "active")
     got = services.local.authenticate({"username": "bob", "password": "password123"})
     assert got is not None and got.id == acct.id
 
@@ -32,7 +32,7 @@ def test_pending_account_cannot_login_until_approved(services):
 def test_lockout_after_five_failures(services, clock):
     _admin(services)
     a = services.accounts.signup("carol", "password123")
-    services.accounts.approve(a.id)
+    services.repos.accounts.set_status(a.id, "active")
     for _ in range(5):
         assert services.local.authenticate({"username": "carol", "password": "nope"}) is None
     # correct password now rejected while locked
@@ -172,16 +172,6 @@ def test_username_and_password_validation(repos):
 def test_login_strips_username(services):
     _admin(services)
     assert services.local.authenticate({"username": "  root ", "password": "password123"}) is not None
-
-
-def test_cannot_reject_last_admin(services):
-    root = _admin(services)
-    with pytest.raises(LastAdmin):
-        services.accounts.reject(root.id)
-    other = services.repos.accounts.create("r2", role="admin", status="active", now=1)
-    assert services.accounts.reject(other.id)
-    with pytest.raises(LastAdmin):
-        services.accounts.reject(root.id)
 
 
 def test_bootstrap_is_atomic_under_concurrency(services):

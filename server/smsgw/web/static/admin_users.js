@@ -74,22 +74,15 @@
     });
   }
 
-  function chip(id, text, good) {
-    var n = byId(id); n.textContent = text;
-    if (n.parentNode && n.parentNode.classList) { n.parentNode.classList.add(good ? "good" : "bad"); n.parentNode.classList.remove(good ? "bad" : "good"); }
-  }
-
   function strip() {
     SG.api("GET", "/api/v1/admin/overview").then(function (res) {
       if (!res.ok) { return; }
-      var u = res.data.users, d = res.data.devices, s = res.data.services;
+      var u = res.data.users, d = res.data.devices;
       byId("c-users").textContent = u.local + " local / " + u.cloud + " cloud";
       byId("c-pending").textContent = String(u.pending); byId("c-blocked").textContent = String(u.blocked);
       byId("c-online").textContent = String(d.online); byId("c-stale").textContent = String(d.stale + d.unreachable);
       byId("c-dblocked").textContent = String(d.blocked); byId("c-queued").textContent = String(res.data.queued_jobs);
-      chip("c-fcm", s.fcm ? "configured" : "not configured", s.fcm);
-      chip("c-auth", s.firebase_auth ? "on" : "off", s.firebase_auth);
-      chip("c-smtp", s.smtp ? "configured" : "not configured", s.smtp);
+      // the three setup chips (push, Google sign-in, email) are painted by setup_indicators.js from setup-status
     });
   }
 

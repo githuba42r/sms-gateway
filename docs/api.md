@@ -348,6 +348,16 @@ queued outgoing emails.
 `200 {"users":{local,cloud,pending,blocked,invited},"devices":{online,stale,unreachable,blocked,other},"queued_jobs",
 "services":{"fcm","firebase_auth","smtp"}}` (booleans: configured yes/no; no secrets).
 
+### `GET /api/v1/admin/setup-status`
+
+What still has to be set up, from real server state (no secrets): `200 {"items":[{"id","title","kind":"required"|"optional",
+"state":"complete"|"todo","detail","href"}]}`. Items, in order: `admin` (an active administrator exists), `push` (required;
+complete only when a service-account key is stored and accepted, or comes from the `FCM_SERVICE_ACCOUNT` file, AND all four client
+options are saved; `detail` names what is missing), `email` (required; SMTP configured through the environment or the admin page),
+`authentication` (optional; complete when Google sign-in via Firebase is switched on and configured), `local-signin` (always
+complete: informational, kind `required` so it never shows as optional). The audit log is not a setup item. Drives the status cards on `/admin/settings`, the settings tabs and
+the Users page chips.
+
 ### `GET /api/v1/admin/users`
 
 All accounts, local and cloud (Google) together. Query `type=local|cloud`, `status=` (e.g. `pending`, `invited`,
@@ -451,7 +461,10 @@ Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id
 ### `PUT /api/v1/admin/fcm`
 
 Body `{"service_account": <JSON object or JSON string>, "client_options": {projectId, applicationId, apiKey, gcmSenderId}}`
-(either or both). Rate limit 10 per minute per administrator (`429`). The service account is validated by minting a token, then stored encrypted. `200` status;
+(either or both). Rate limit 10 per minute per administrator (`429`). Saved values are never replaced in place:
+`409 already_configured` (`detail` says "Reset it first") when `service_account` is sent while a service account is stored in
+settings, or when `client_options` is sent while all four values are already saved (nothing is stored, Google is not contacted;
+a file-configured key is not "stored in settings"). To change a value, Reset it and add it again. Fewer than four saved client options may still be completed. The service account is validated by minting a token, then stored encrypted. `200` status;
 `422 invalid_service_account | wrong_file_google_services | wrong_file_oauth_client | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound (each HTTP call to Google also has a 10 s timeout):
 `504 network_timeout` (nothing stored) or `502 network_error` when Google cannot be reached; `detail` is a readable message with no secrets.
 
@@ -470,7 +483,16 @@ Audit action `settings.fcm.reinit` (no values).
 
 ### `DELETE /api/v1/admin/fcm`
 
-Remove the stored service account and, unless `?keep_client_options=1` is given, the client options. `200` status (`source: "file"` if `FCM_SERVICE_ACCOUNT` still points at a file).
+Reset the stored service account (the client options are not touched). Requires confirmation: body `{"confirm":"reset"}` or query
+`?confirm=reset`, otherwise `422 confirmation_required` and nothing is deleted. `200` status (`source: "file"` if
+`FCM_SERVICE_ACCOUNT` still points at a file, which Reset never touches). Audit action `settings.fcm.reset` (no values).
+Sending messages returns `503 push_unavailable` until a key is added again.
+
+### `DELETE /api/v1/admin/fcm/client-options`
+
+Reset the saved client options (the four public values from `google-services.json`; the service account is not touched).
+Same confirmation rule (`{"confirm":"reset"}` or `?confirm=reset`, else `422 confirmation_required`). `200` status. Audit action
+`settings.fcm.client_options.reset` (no values). New pairing QR codes then carry no `fcm` block until the options are saved again.
 
 ## Device protocol
 

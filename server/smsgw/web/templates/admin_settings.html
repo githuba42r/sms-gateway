@@ -5,14 +5,13 @@
 {% block content %}
 <h1>Server settings</h1>
 {% include "_settings_tabs.html" %}
-<div class="cards">
-<section class="card"><h2>Push messaging (FCM)</h2><p>Status: <strong id="s-fcm">...</strong></p>
-<p class="muted">Lets the server wake phones to send messages. <a href="/admin/fcm">Set up</a> (<a href="/admin/firebase-guide">Firebase guide</a>)</p></section>
-<section class="card"><h2>Authentication</h2><p>Google sign-in: <strong id="s-auth">...</strong></p>
-<p class="muted">Firebase sign-in and the signup policy. <a href="/admin/auth">Configure</a></p></section>
-<section class="card"><h2>Email (SMTP)</h2><p>Status: <strong id="s-smtp">...</strong></p>
-<p class="muted">Invitations, verification and recovery emails. <a href="/admin/email">Configure</a></p></section>
-<section class="card"><h2>Audit log</h2><p class="muted">Who changed what: blocks, deletions and settings changes. <a href="/admin/audit">Open</a></p></section>
-</div>
+<p class="setup-summary" id="setup-summary" role="status" aria-live="polite">Loading setup status&hellip;</p>
+<ul class="plain setup-legend" aria-label="Legend">
+  <li><span class="is-complete"><span class="setup-icon" role="img" aria-label="Complete">&#10003;</span></span> Complete (green border)</li>
+  <li><span class="is-todo"><span class="setup-icon" role="img" aria-label="Needs setup">&#10007;</span></span> Needs setup: required (red border)</li>
+  <li><span class="is-optional"><span class="setup-icon" role="img" aria-label="Optional">&#9671;</span></span> Optional (blue border)</li>
+</ul>
+<div class="cards" id="setup-cards"></div>
+<section class="card"><h2>Audit log</h2><p class="muted">Who changed what: blocks, deletions and settings changes. Not a setup item. <a href="/admin/audit">Open</a></p></section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='admin_settings.js') }}"></script>{% endblock %}

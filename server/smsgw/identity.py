@@ -24,14 +24,6 @@ class SetupRequired(Exception):
     """No admin exists yet; /setup must run before signup."""
 
 
-class InvalidState(Exception):
-    """The account's status does not allow this action (e.g. approving an invitation)."""
-
-
-class LastAdmin(Exception):
-    """Refusing to reject/disable the last active admin."""
-
-
 def hash_password(password: str, iterations: int = PBKDF2_ITERATIONS) -> str:
     salt = os.urandom(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
@@ -249,32 +241,3 @@ class AccountService:
         except BaseException:
             self._settings.delete(BOOTSTRAP_KEY)  # release so setup can be retried
             raise
-
-    def approve(self, account_id: str) -> bool:
-        """Make an account ``active``: approves a ``pending`` (or, as an admin override, ``unverified``) signup and
-        re-enables a ``disabled`` or ``rejected`` one. Never an ``invited`` account (it has no password yet and
-        is activated by its invitation link): ``InvalidState``. False when the account does not exist."""
-        acct = self._accounts.get(account_id)
-        if acct is not None and acct.status == "invited":
-            raise InvalidState()
-        return self._set_status(account_id, "active")
-
-    def reject(self, account_id: str) -> bool:
-        acct = self._accounts.get(account_id)
-        if acct is not None and acct.status == "invited":
-            raise InvalidState()
-        if acct is not None and acct.role == "admin" and acct.status == "active":
-            others = [a for a in self._accounts.list_all()
-                      if a.role == "admin" and a.status == "active" and a.id != acct.id]
-            if not others:
-                raise LastAdmin()
-        # never-active accounts are "rejected"; an account that was active is "disabled" (its data is real:
-        # only "unverified"/never-used "rejected" accounts may ever be displaced or purged)
-        was_active = acct is not None and (acct.status in ("active", "disabled") or acct.activated_ts is not None)
-        return self._set_status(account_id, "disabled" if was_active else "rejected")
-
-    def _set_status(self, account_id: str, status: str) -> bool:
-        if self._accounts.get(account_id) is None:
-            return False
-        self._accounts.set_status(account_id, status)
-        return True

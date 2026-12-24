@@ -13,9 +13,18 @@
     "auth/cancelled-popup-request": "Google sign-in was cancelled.",
     "auth/unauthorized-domain": "This server's address is not an authorised domain in Firebase. An administrator must add it under Firebase console, Authentication, Settings, Authorized domains.",
     "auth/operation-not-allowed": "The Google provider is not enabled in Firebase. An administrator must enable it under Authentication, Sign-in method.",
-    "auth/invalid-api-key": "The Firebase Web API key saved on this server is not valid. An administrator must check the Authentication settings.",
+    // the SDK raises auth/invalid-api-key ONLY for an empty key or one containing ":"; a wrong or restricted key
+    // arrives from Google as "auth/api-key-not-valid.please-pass-a-valid-api-key." (matched by prefix below)
+    "auth/invalid-api-key": "The Firebase Web API key saved on this server is empty or malformed. An administrator must check the apiKey in the Authentication settings.",
+    "auth/api-key-not-valid": "Google rejected the Firebase Web API key saved on this server: it is wrong, or it is restricted so it cannot be used for web sign-in. An administrator must check the apiKey in the Authentication settings.",
     "auth/network-request-failed": "Could not reach Google. Check the network connection and try again."
   };
+  // exact code, or the code followed by "." and a suffix (Firebase appends the explanation to some codes)
+  function messageFor(code) {
+    if (typeof code !== "string") { return null; }
+    var k = code.indexOf(".") < 0 ? code : code.slice(0, code.indexOf("."));
+    return Object.prototype.hasOwnProperty.call(MESSAGES, k) ? MESSAGES[k] : null;
+  }
   var SERVER = {
     pending_approval: "Your account is waiting for administrator approval.",
     signup_disabled: "No account exists for this Google user and signups are closed.",
@@ -58,7 +67,7 @@
         return ui.flash(SERVER[e] || "Sign in failed.");
       }).catch(function (err) {
         var code = err && err.code;
-        ui.flash(MESSAGES[code] || "Google sign-in failed.");
+        ui.flash(messageFor(code) || "Google sign-in failed.");
       }).then(function () { ui.busy(false); });
     }
 

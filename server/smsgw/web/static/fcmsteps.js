@@ -42,7 +42,8 @@
         ". Phones and the server must use the same Firebase project; check which one is right (this does not block anything)."
       : "";
 
-    var step1 = coProject
+    var all = !!co && ["projectId", "applicationId", "apiKey", "gcmSenderId"].every(function (k) { return typeof co[k] === "string" && co[k].trim() !== ""; });
+    var step1 = all
       ? { done: true, text: "✓ Client options saved" + DASH + "project " + coProject }
       : { done: false, text: "Not done yet: load google-services.json, check the four values and press Save client options." };
 

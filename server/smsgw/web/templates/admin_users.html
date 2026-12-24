@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% set nav = 'users' %}
+{% from "_setup_icon.html" import setup_icon %}
 {% block title %}Users - SMS Gateway{% endblock %}
 {% block page %}admin-users{% endblock %}
 {% block bodydata %} data-me="{{ account.id }}"{% endblock %}
@@ -13,9 +14,9 @@
   <span class="chip">stale <strong id="c-stale">...</strong></span>
   <span class="chip">blocked <strong id="c-dblocked">...</strong></span>
   <span class="chip">Queued jobs <strong id="c-queued">...</strong></span>
-  <a class="chip" href="/admin/fcm">Push (FCM): <strong id="c-fcm">...</strong></a>
-  <a class="chip" href="/admin/auth">Google sign-in: <strong id="c-auth">...</strong></a>
-  <a class="chip" href="/admin/email">Email: <strong id="c-smtp">...</strong></a>
+  <a class="chip" href="/admin/fcm" data-setup-id="push">{{ setup_icon() }} Push (FCM): <strong class="setup-text" id="c-fcm">...</strong></a>
+  <a class="chip" href="/admin/auth" data-setup-id="authentication">{{ setup_icon() }} Google sign-in: <strong class="setup-text" id="c-auth">...</strong></a>
+  <a class="chip" href="/admin/email" data-setup-id="email">{{ setup_icon() }} Email: <strong class="setup-text" id="c-smtp">...</strong></a>
 </section>
 <section class="card">
 <form id="filter" class="inline-form">
