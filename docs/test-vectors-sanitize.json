@@ -1,0 +1,20 @@
+{
+  "description": "Shared vectors for the display sanitiser. Python: smsgw/web/sanitize.py; JS: smsgw/web/static/sanitize.js. Every Unicode Cf (format) char and every Cc control except \\n \\r \\t is replaced by a visible marker U+27E6 'U+XXXX' U+27E7.",
+  "vectors": [
+    {"name": "plain ascii", "input": "hello world", "expected": "hello world"},
+    {"name": "empty", "input": "", "expected": ""},
+    {"name": "newline tab cr kept", "input": "a\nb\tc\r\nd", "expected": "a\nb\tc\r\nd"},
+    {"name": "rtl override", "input": "pay‮evil.exe", "expected": "pay⟦U+202E⟧evil.exe"},
+    {"name": "bidi isolate and pop", "input": "⁦x⁩", "expected": "⟦U+2066⟧x⟦U+2069⟧"},
+    {"name": "zero width space", "input": "ab​cd", "expected": "ab⟦U+200B⟧cd"},
+    {"name": "zero width joiner and non joiner", "input": "a‍b‌c", "expected": "a⟦U+200D⟧b⟦U+200C⟧c"},
+    {"name": "bom", "input": "﻿hi", "expected": "⟦U+FEFF⟧hi"},
+    {"name": "soft hyphen", "input": "a­b", "expected": "a⟦U+00AD⟧b"},
+    {"name": "nul and escape control", "input": "a\u0000b\u001bc", "expected": "a⟦U+0000⟧b⟦U+001B⟧c"},
+    {"name": "c1 control", "input": "a\u0085b", "expected": "a⟦U+0085⟧b"},
+    {"name": "non latin text untouched", "input": "café 你好 مرحبا", "expected": "café 你好 مرحبا"},
+    {"name": "emoji astral untouched", "input": "ok 😀", "expected": "ok 😀"},
+    {"name": "tag character astral cf", "input": "a󠁁b", "expected": "a⟦U+E0041⟧b"},
+    {"name": "sender id spoof", "input": "‮KNAB‬", "expected": "⟦U+202E⟧KNAB⟦U+202C⟧"}
+  ]
+}
