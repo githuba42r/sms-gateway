@@ -10,8 +10,9 @@ OPTS = {"projectId": "proj-1", "applicationId": "1:123:android:abc", "apiKey": "
 
 
 # ---------------- tokens ----------------
-def test_token_create_list_use_revoke(env):
-    app, c, csrf = env
+def test_token_create_list_use_revoke(env, user_client):
+    app = env[0]
+    c, csrf = user_client      # API keys are a user feature (admins get 403, see tests/admin)
     r = c.post("/api/v1/tokens", headers=csrf, json={"label": "ci", "scopes": ["read"]})
     assert r.status_code == 201, r.json
     raw, tid = r.json["token"], r.json["id"]
@@ -32,16 +33,19 @@ def test_token_create_list_use_revoke(env):
 
 
 def test_token_validation_and_ownership(env, user_client):
-    app, c, csrf = env
+    from e2e_helpers import user_session
+    app = env[0]
+    c, csrf = user_client
     assert c.post("/api/v1/tokens", headers=csrf, json={"scopes": ["root"]}).status_code == 422
     assert c.post("/api/v1/tokens", headers=csrf, json={"scopes": []}).status_code == 422
     assert c.post("/api/v1/tokens", headers=csrf,
                   json={"scopes": ["read"], "device_id": "nope"}).status_code == 422
     tid = c.post("/api/v1/tokens", headers=csrf, json={"label": "a", "scopes": ["send"]}).json["id"]
-    other, ocsrf = user_client
+    other = app.test_client()
+    ocsrf = user_session(other, "second")
     assert other.delete(f"/api/v1/tokens/{tid}", headers=ocsrf).status_code == 404
     assert other.get("/api/v1/tokens").json["tokens"] == []
-    assert env[1].delete(f"/api/v1/tokens/{tid}").status_code == 403        # csrf
+    assert c.delete(f"/api/v1/tokens/{tid}").status_code == 403        # csrf
 
 
 # ---------------- fcm admin ----------------
@@ -116,9 +120,11 @@ def test_fcm_client_options_stored_and_in_pairing_payload(tmp_path, clock):
     assert r.status_code == 200 and r.json["client_options"] == OPTS
     assert json.loads(ns.repos.settings.get("fcm_client_options")) == OPTS
     assert c.get("/api/v1/admin/fcm").json["client_options"] == OPTS
-    qr = c.post("/api/v1/devices/pair", headers=csrf).json
+    from e2e_helpers import user_session
+    uc = app.test_client()
+    qr = uc.post("/api/v1/devices/pair", headers=user_session(uc, "member")).json
     assert json.loads(qr["payload_json"])["fcm"] == OPTS
-    acct = ns.repos.accounts.list_all()[0]
+    acct = ns.repos.accounts.by_username("member")
     assert json.loads(ns.services.pairing.issue(acct.id).payload_json)["fcm"] == OPTS
 
 

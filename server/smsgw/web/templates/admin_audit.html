@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% set nav = 'settings' %}
+{% block title %}Audit log - SMS Gateway{% endblock %}
+{% block page %}admin-audit{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+{% include "_settings_tabs.html" %}
+<section class="card">
+<p class="muted">The latest 200 administrator actions. Entries record who did what to what; never secrets, setting values or message content.</p>
+<form id="audit-filter" class="inline-form">
+  <label>Action <select name="action"><option value="">All</option>
+    <option>user.block</option><option>user.unblock</option><option>user.delete</option><option>user.approve</option><option>user.reject</option>
+    <option>user.invite</option><option>user.invite_resend</option><option>user.invite_revoke</option><option>user.disable_totp</option>
+    <option>device.block</option><option>device.unblock</option><option>device.remove</option>
+    <option>settings.auth.update</option><option>settings.fcm.update</option><option>settings.fcm.delete</option>
+    <option>settings.email.update</option><option>settings.email.delete</option></select></label>
+  <label>Target <select name="target_type"><option value="">All</option><option value="user">User</option><option value="device">Device</option><option value="settings">Settings</option></select></label>
+  <button type="submit">Filter</button>
+</form>
+<div class="scroll"><table id="audit"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
+<p id="audit-empty" class="muted" hidden>No entries.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_audit.js') }}"></script>{% endblock %}

@@ -32,10 +32,10 @@ def test_firebase_guide_page_links_and_admin_only(env, user_client):
 
 def test_banner_shown_while_push_unconfigured_and_hidden_after(tmp_path, clock):
     app, c, csrf = _no_file_env(tmp_path, clock)
-    html = c.get("/").get_data(as_text=True)
+    html = c.get("/admin/users").get_data(as_text=True)
     assert 'id="push-banner"' in html and 'href="/admin/firebase-guide"' in html
     assert 'id="push-banner-dismiss"' in html
-    for path in ("/devices", "/admin/fcm", "/tokens"):
+    for path in ("/admin/settings", "/admin/fcm", "/admin/audit"):
         assert 'id="push-banner"' in c.get(path).get_data(as_text=True), path
     # not for non-admins
     uc = app.test_client()
@@ -43,12 +43,12 @@ def test_banner_shown_while_push_unconfigured_and_hidden_after(tmp_path, clock):
     uc.post("/api/v1/auth/login", json={"username": "normal", "password": "correct horse battery"})
     assert 'id="push-banner"' not in uc.get("/").get_data(as_text=True)
     assert c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA}).status_code == 200
-    assert 'id="push-banner"' not in c.get("/").get_data(as_text=True)
+    assert 'id="push-banner"' not in c.get("/admin/users").get_data(as_text=True)
 
 
 def test_banner_hidden_when_configured_from_file(env):
     _, c, _ = env
-    assert 'id="push-banner"' not in c.get("/").get_data(as_text=True)
+    assert 'id="push-banner"' not in c.get("/admin/users").get_data(as_text=True)
 
 
 def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
@@ -72,13 +72,16 @@ def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
     assert ns.repos.settings.get("fcm_client_options") is None
     assert ns.fcm.get() is None
     assert c.get("/api/v1/admin/fcm").json["configured"] is False
-    assert 'id="push-banner"' in c.get("/").get_data(as_text=True)
+    assert 'id="push-banner"' in c.get("/admin/users").get_data(as_text=True)
     # sends return 503 push_unavailable again
-    acct = ns.repos.accounts.by_username("boss")
+    from e2e_helpers import user_session
+    mc = app.test_client()
+    mcsrf = user_session(mc, "member")                  # devices/tokens/pairing are user features (Task 23)
+    acct = ns.repos.accounts.by_username("member")
     ns.repos.devices.create(Device(id="dev1", account_id=acct.id, name="Pixel", created_ts=1000))
-    tok = c.post("/api/v1/tokens", headers=csrf, json={"scopes": ["send", "read"]}).json["token"]
+    tok = mc.post("/api/v1/tokens", headers=mcsrf, json={"scopes": ["send", "read"]}).json["token"]
     r = app.test_client().post("/api/v1/devices/dev1/resync", headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 503 and r.json["error"] == "push_unavailable"
-    pair = c.post("/api/v1/devices/pair", headers=csrf).json
+    pair = mc.post("/api/v1/devices/pair", headers=mcsrf).json
     assert "fcm" not in json.loads(pair["payload_json"])
     assert c.delete("/api/v1/admin/fcm", headers=csrf).status_code == 200                   # idempotent

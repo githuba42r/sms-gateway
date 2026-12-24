@@ -11,7 +11,7 @@ from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, Messag
 from ..ratelimit import rate_limit
 from ..tokens import TokenService
 from ..webhooks import WebhookError, WebhookService
-from .admin import Services, abort_json, enforce_csrf, resolve_principal
+from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_principal
 
 
 def make_client_blueprint(services: Services, jobs: JobService,
@@ -26,6 +26,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
         enforce_csrf()
         if g.account is None:
             abort_json(401, "authentication required")
+        forbid_admin()          # devices, messages, webhooks: user features. Admins manage the server only.
 
     def _allowed(scopes, device_id=None) -> bool:
         if g.auth_via == "session":

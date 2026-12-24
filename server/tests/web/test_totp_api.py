@@ -242,7 +242,7 @@ def test_security_page_renders_clean_and_linked(env):
     r = c.get("/account/security")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "qrdraw.js" in html and "vendor/qrcode.js" in html
-    assert 'href="/account/security"' in c.get("/").get_data(as_text=True)
+    assert 'href="/account/security"' in c.get("/admin/users").get_data(as_text=True)
     assert "<script>" not in html
 
 

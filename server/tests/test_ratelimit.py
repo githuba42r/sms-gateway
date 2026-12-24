@@ -4,7 +4,7 @@ import pytest
 
 from smsgw.ratelimit import InProcessRateLimiter
 
-from e2e_helpers import DeviceClient, admin_session, make_app
+from e2e_helpers import DeviceClient, make_app, user_session
 from jobs.conftest import Clock
 
 
@@ -54,6 +54,8 @@ def _limited(r):
 def env(tmp_path):
     clock = Clock()
     app, fcm, hook = make_app(tmp_path, clock, settings={"send_rate_per_min": 3})
+    # login/signup are refused until an administrator exists (/setup first): give the server one
+    app.extensions["smsgw"].repos.accounts.create("sysadmin", role="admin", status="active", now=1)
     return app, app.test_client(), clock
 
 
@@ -68,7 +70,6 @@ def test_login_per_ip(env):
 
 def test_signup_per_ip(env):
     app, c, clock = env
-    admin_session(app.test_client())
     for i in range(5):
         assert c.post("/api/v1/auth/signup", json={"username": f"user{i}", "email": f"user{i}@example.com", "password": "long enough pw"}).status_code == 201
     _limited(c.post("/api/v1/auth/signup", json={"username": "user9", "email": "user9@example.com", "password": "long enough pw"}))
@@ -89,7 +90,7 @@ def test_register_per_ip_and_per_token(env):
 
 def test_pair_per_account(env):
     app, c, clock = env
-    csrf = admin_session(c)
+    csrf = user_session(c)
     for _ in range(10):
         assert c.post("/api/v1/devices/pair", headers=csrf).status_code == 200
     _limited(c.post("/api/v1/devices/pair", headers=csrf))
@@ -97,7 +98,7 @@ def test_pair_per_account(env):
 
 def test_send_per_account_configurable(env):
     app, c, clock = env
-    csrf = admin_session(c)
+    csrf = user_session(c)
     for _ in range(3):   # no device -> 409, but still counted
         assert c.post("/api/v1/messages", headers=csrf, json={"to": "+61412345678", "text": "x"}).status_code == 409
     _limited(c.post("/api/v1/messages", headers=csrf, json={"to": "+61412345678", "text": "x"}))
@@ -106,6 +107,7 @@ def test_send_per_account_configurable(env):
 def test_trust_proxy(tmp_path):
     clock = Clock()
     app, *_ = make_app(tmp_path, clock, settings={"trust_proxy": True})
+    app.extensions["smsgw"].repos.accounts.create("sysadmin", role="admin", status="active", now=1)
     c = app.test_client()
     for _ in range(20):
         c.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": "1.2.3.4"})
@@ -115,6 +117,7 @@ def test_trust_proxy(tmp_path):
     other = tmp_path / "b"
     other.mkdir()
     app2, *_ = make_app(other, clock)
+    app2.extensions["smsgw"].repos.accounts.create("sysadmin", role="admin", status="active", now=1)
     c2 = app2.test_client()
     for i in range(20):
         c2.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": f"9.9.9.{i}"})

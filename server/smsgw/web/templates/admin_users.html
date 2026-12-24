@@ -1,15 +1,39 @@
 {% extends "base.html" %}
+{% set nav = 'users' %}
 {% block title %}Users - SMS Gateway{% endblock %}
 {% block page %}admin-users{% endblock %}
+{% block bodydata %} data-me="{{ account.id }}"{% endblock %}
 {% block content %}
-<h1>Users and invitations</h1>
+<h1>Users</h1>
+<section class="strip" id="strip" aria-label="Server summary">
+  <span class="chip">Users <strong id="c-users">...</strong></span>
+  <span class="chip">Pending <strong id="c-pending">...</strong></span>
+  <span class="chip">Blocked <strong id="c-blocked">...</strong></span>
+  <span class="chip">Devices online <strong id="c-online">...</strong></span>
+  <span class="chip">stale <strong id="c-stale">...</strong></span>
+  <span class="chip">blocked <strong id="c-dblocked">...</strong></span>
+  <span class="chip">Queued jobs <strong id="c-queued">...</strong></span>
+  <a class="chip" href="/admin/fcm">Push (FCM): <strong id="c-fcm">...</strong></a>
+  <a class="chip" href="/admin/auth">Google sign-in: <strong id="c-auth">...</strong></a>
+  <a class="chip" href="/admin/email">Email: <strong id="c-smtp">...</strong></a>
+</section>
 <section class="card">
+<form id="filter" class="inline-form">
+  <label>Type <select name="type"><option value="">All</option><option value="local">Local</option><option value="cloud">Cloud (Google)</option></select></label>
+  <label>Status <select name="status"><option value="">All</option><option value="active">Active</option><option value="pending">Pending approval</option>
+    <option value="invited">Invited</option><option value="disabled">Blocked</option><option value="unverified">Unverified email</option><option value="rejected">Rejected</option></select></label>
+  <label>Search <input name="q" type="search" autocomplete="off" placeholder="name or email"></label>
+  <button type="submit">Filter</button>
+  <button type="button" id="new-user" class="secondary">Create / invite user</button>
+</form>
+</section>
+<section class="card" id="invite-card" hidden>
 <h2>Invite someone</h2>
 <p class="muted" id="smtp-note"></p>
 <form id="invite-form" autocomplete="off">
   <label>Username <input name="username" autocomplete="off" required></label>
   <label>Email <input name="email" type="email" autocomplete="off" required></label>
-  <label>Role <select name="role"><option value="user">User</option><option value="admin">Administrator</option></select></label>
+  <label>Role <select name="role"><option value="user">User (registers devices, API keys, webhooks)</option><option value="admin">Administrator (manages the server only)</option></select></label>
   <button type="submit">Create invitation</button>
 </form>
 <div id="secret-box" class="notice" hidden>
@@ -17,10 +41,12 @@
   <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
   <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
 </div>
-<p class="muted">There is no "forgot password" flow yet. Resending an invitation only works for invitations that have not been accepted. To reset the password of an active user, run <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the server.</p>
+<p class="muted">An administrator account cannot register devices or send messages; whoever needs both needs two accounts. Lost password: run <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the server.</p>
 </section>
-<section class="card"><h2>Accounts</h2>
-<div class="scroll"><table id="users"><thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+<section class="card"><div class="scroll"><table id="users"><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Status</th><th>2FA</th><th>Devices</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+<p id="users-empty" class="muted" hidden>No users match.</p>
+<p class="actions"><button type="button" id="prev" class="secondary small">Previous</button> <span id="pageinfo" class="muted"></span> <button type="button" id="next" class="secondary small">Next</button></p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='admin_users.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_users.js') }}"></script>{% endblock %}

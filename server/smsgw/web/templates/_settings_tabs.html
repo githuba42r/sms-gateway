@@ -1,0 +1,7 @@
+<nav class="tabs" aria-label="Settings sections">
+  <a href="/admin/settings"{% if section == 'overview' %} aria-current="page"{% endif %}>Overview</a>
+  <a href="/admin/fcm"{% if section == 'fcm' %} aria-current="page"{% endif %}>Push messaging (FCM)</a>
+  <a href="/admin/auth"{% if section == 'auth' %} aria-current="page"{% endif %}>Authentication</a>
+  <a href="/admin/email"{% if section == 'email' %} aria-current="page"{% endif %}>Email (SMTP)</a>
+  <a href="/admin/audit"{% if section == 'audit' %} aria-current="page"{% endif %}>Audit log</a>
+</nav>

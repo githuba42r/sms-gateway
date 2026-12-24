@@ -5,7 +5,7 @@ import json
 from smsgw.crypto.doorbell import open_doorbell
 from smsgw.pairing import load_public_key, verify_signature
 
-from e2e_helpers import DeviceClient, admin_session, make_app
+from e2e_helpers import DeviceClient, make_app, user_session
 from jobs.conftest import Clock
 
 
@@ -13,7 +13,7 @@ def test_full_flow(tmp_path):
     clock = Clock()
     app, fcm, hook = make_app(tmp_path, clock)
     c = app.test_client()
-    csrf = admin_session(c)
+    csrf = user_session(c)
 
     # pairing -> register
     r = c.post("/api/v1/devices/pair", headers=csrf)
@@ -94,7 +94,7 @@ def test_lease_expiry_is_at_most_once_through_scheduler(tmp_path):
     clock = Clock()
     app, fcm, hook = make_app(tmp_path, clock)
     c = app.test_client()
-    csrf = admin_session(c)
+    csrf = user_session(c)
     qr = json.loads(c.post("/api/v1/devices/pair", headers=csrf).json["payload_json"])
     dev = DeviceClient(c, clock)
     dev.register(qr["token"])

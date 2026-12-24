@@ -12,7 +12,9 @@ from sqlalchemy import text
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .api.admin import Services, make_admin_blueprint
+from .adminops import AdminOps
 from .api.v1_account import make_account_blueprint
+from .api.v1_admin import make_admin_console_blueprint
 from .api.v1_client import make_client_blueprint
 from .api.v1_device import make_device_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
@@ -120,6 +122,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
+    app.register_blueprint(make_admin_console_blueprint(
+        services, AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock)))
     app.register_blueprint(make_web_blueprint(services, fcm))
     version = read_version()
 

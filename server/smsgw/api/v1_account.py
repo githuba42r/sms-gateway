@@ -8,7 +8,7 @@ from typing import Any
 from flask import Blueprint, g, jsonify, request
 
 from ..fcm import SETTING_KEY, FcmProvider, validate_service_account
-from .admin import Services, abort_json, enforce_csrf, resolve_principal
+from .admin import Services, abort_json, enforce_csrf, forbid_admin, require_admin_session, resolve_principal
 
 CLIENT_OPTIONS_KEY = "fcm_client_options"
 CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
@@ -26,10 +26,11 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         enforce_csrf()
         if g.auth_via != "session":     # these endpoints manage credentials: never reachable by bearer token
             abort_json(401, "authentication required")
+        if not request.path.startswith("/api/v1/admin/"):
+            forbid_admin()          # API tokens are a user feature
 
     def _admin() -> None:
-        if g.account.role != "admin":
-            abort_json(403, "admin only")
+        require_admin_session()
 
     def _body() -> dict[str, Any]:
         b = request.get_json(silent=True)
@@ -138,6 +139,8 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             fcm.invalidate()
         if clean is not None:
             repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
+        services.audit.record(g.account.id, "settings.fcm.update", "settings", "fcm",
+                              "fields=" + ",".join(n for n, v in (("service_account", info_json), ("client_options", clean)) if v is not None))
         return jsonify(_status())
 
     @bp.delete("/api/v1/admin/fcm")
@@ -147,6 +150,7 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         repos.settings.delete(SETTING_KEY)
         repos.settings.delete(CLIENT_OPTIONS_KEY)
         fcm.invalidate()
+        services.audit.record(g.account.id, "settings.fcm.delete", "settings", "fcm")
         return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file
 
     return bp

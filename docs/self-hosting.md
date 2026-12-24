@@ -23,7 +23,12 @@ curl http://127.0.0.1:8080/healthz                         # {"ok":true,...}
 
 1. **Create the administrator.** Open `PUBLIC_URL/setup` (the first request to `/login` links to it). Choose a username and a
    password (8-1024 characters). `/setup` works exactly once and returns 404 afterwards. Do this before exposing the server
-   widely: whoever reaches `/setup` first becomes the administrator.
+   widely: whoever reaches `/setup` first becomes the administrator. Until it is done the server offers nothing else: every
+   page redirects to `/setup` (there is no login form), and login/signup/link endpoints answer `409 setup_required`.
+   **The administrator manages the server only** (users and their devices as metadata, Firebase/FCM, authentication and email
+   settings, audit log) and cannot register phones, send messages, or create API keys or webhooks. To use the gateway
+   yourself, also create a normal **user** account (invite one under *Users*, or sign up if signup is enabled) and register
+   your phones there. One person who needs both keeps two accounts.
 2. **Optional two-factor.** Signed in, open *Security* (`/account/security`) to enrol an authenticator app (TOTP). You get
    one-time recovery codes; keep them. Without a verified email address (and SMTP), recovery codes or an administrator
    or the CLI are the only ways back in after losing the authenticator.
@@ -73,8 +78,8 @@ matter on day one:
 | `PUBLIC_URL` | required | Public base URL. Used in QR codes and every emailed link; never inferred from the Host header. Use `https://`. |
 | `DATABASE_URL` | `sqlite:////data/smsgw.db` in the image | SQLAlchemy URL. Postgres: `postgresql+psycopg://user:pw@host/db`, MySQL: `mysql+pymysql://...` |
 | `MASTER_KEY_FILE`, `SERVER_KEY_FILE` | `/data/master.key`, `/data/server.pem` | Created on first start with mode 0600. |
-| `IDENTITY_PROVIDER` | `local` | `firebase` enables Google sign-in (needs `FIREBASE_PROJECT_ID`, and the Firebase web SDK files and web config; see the Firebase guide in the app). |
-| `SIGNUP_ENABLED`, `SIGNUP_REQUIRES_APPROVAL` | `false`, `true` | Anonymous signup is off by default; invite users from `/admin/users` instead. |
+| `IDENTITY_PROVIDER`, `FIREBASE_PROJECT_ID` | `local`, unset | Defaults only. Google (Firebase) sign-in is switched on and configured at run time under *Settings, Authentication* (`/admin/auth`: project id and the Web app config; no restart). The Firebase JS SDK is vendored in the repository (`server/tools/vendor_firebase.sh` rebuilds it); the page shows a warning if it is missing. Local username/password sign-in cannot be turned off. |
+| `SIGNUP_ENABLED`, `SIGNUP_REQUIRES_APPROVAL` | `false`, `true` | Defaults for the signup policy, which is editable at run time on `/admin/auth`. Anonymous signup is off by default; invite users from *Users* instead. |
 | `ALLOW_PRIVATE_WEBHOOKS` | `false` | See the security checklist. |
 | `TRUST_PROXY` | `false` | See the reverse proxy section. |
 | `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
@@ -164,7 +169,7 @@ Firebase when you want to send.
 
 Optional but recommended. With SMTP configured: signups must verify their address (24 h link), invitations are emailed (7 days),
 users can change their email, and a locked-out TOTP user can recover by an emailed link (30 minutes). Without it: signups skip
-verification, an administrator copies the invitation link from `/admin/users` and sends it by hand, and email recovery is
+verification, an administrator copies the invitation link from the *Users* page (`/admin/users`) and sends it by hand, and email recovery is
 unavailable.
 
 Configure with `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURITY` (`starttls` default, `ssl`,
@@ -274,7 +279,7 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
       `SIGNUP_REQUIRES_APPROVAL=true`. Prefer invitations.
 - [ ] `ALLOW_PRIVATE_WEBHOOKS=false`. When true, webhooks may call `http://` URLs and private/loopback/link-local addresses
       (internal services, cloud metadata endpoints). Enable only for a single-tenant server you fully trust.
-- [ ] Know what disabling does: rejecting/disabling a user (`/admin/accounts`) locks their browser sessions, API tokens, paired
+- [ ] Know what disabling does: blocking a user (*Users*, `/admin/users`) locks their browser sessions, API tokens, paired
       phones and webhooks immediately (pending webhook deliveries are failed as `owner_disabled`, queued messages are failed, no
       push is sent). Their data is kept; approving the account again restores access, but failed deliveries and jobs are not revived.
 - [ ] Administrators enable TOTP; recovery codes stored offline.
@@ -284,3 +289,30 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
 - [ ] `.env` is not committed, no secrets in compose files (compose `.env` holds `POSTGRES_PASSWORD`).
 - [ ] Container runs a single instance; image is rebuilt periodically for base-image security updates.
 - [ ] Message content is readable by the server (no end-to-end encryption); anyone with the database *and* master key can read it.
+
+## Administration console (roles)
+
+Two roles with **disjoint** abilities. The *admin* navigation has exactly two entries:
+
+- **Users** (`/admin/users`): one list of local and Google ("cloud") accounts with type, role, status, two-factor, device
+  count and last-seen; filters (type, status including *Pending approval* and *Invited*, search); approve/reject, invite
+  (create), block/unblock, delete (typed confirmation, cascades), and per-user details with the devices (name, status, last
+  heartbeat, app version, battery, number of SIMs) where a device can be blocked, unblocked or removed. A header strip shows
+  counts and whether push, Google sign-in and email are configured. `/admin/accounts` redirects here.
+- **Settings** (`/admin/settings`): *Push messaging (FCM)* (with the Firebase guide), *Authentication* (Google sign-in via
+  Firebase, signup policy), *Email (SMTP)* and the *Audit log* (latest 200 administrator actions).
+
+Administrators never see message content, SIM numbers, webhook URLs or secrets, API-token values or pairing codes. Blocking
+a user stops their sessions, API tokens, phones, webhooks and queued jobs immediately and can be undone; blocking a device
+refuses the phone (its queued jobs fail with `device_blocked`) until unblocked. Administrators cannot block or delete
+themselves. Every administrator mutation is recorded in the audit log without secrets or setting values.
+
+### Google sign-in (Firebase) on the login page
+
+1. Create a Firebase project, enable *Authentication, Google*, register a **Web** app and copy its config.
+2. Open **Settings, Authentication**, enter the project id and the config (`apiKey`, `authDomain`, `appId`), tick *Enable*,
+   save. Changes apply at once. `/login` then shows *Sign in with Google*.
+3. The login page (only that page, and only while this is enabled and configured) additionally allows the Firebase endpoints
+   in its Content-Security-Policy: `connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com
+   https://www.googleapis.com`, `frame-src https://<authDomain> https://accounts.google.com`. Scripts stay `'self'`; the
+   SDK is served from this server, never from a CDN. Every other page keeps the strict policy.

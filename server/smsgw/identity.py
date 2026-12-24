@@ -97,13 +97,18 @@ def _default_request():
     return requests.Request()
 
 
+def _val(v):
+    """A setting given either as a plain value or as a callable read at use time (run-time editable settings)."""
+    return v() if callable(v) else v
+
+
 class FirebaseIdentity:
-    def __init__(self, project_id: str, accounts: AccountRepo, *, signup_enabled: bool,
-                 requires_approval: bool = True,
+    def __init__(self, project_id, accounts: AccountRepo, *, signup_enabled=False,
+                 requires_approval=True,
                  verifier: Callable = _default_verifier, request=None,
                  account_tokens=None, on_event: Optional[Callable] = None,
                  now: Callable[[], float] = time.time):
-        self._project_id = project_id
+        self._project_id_src = project_id      # str or callable returning the CURRENT project id (audience)
         self._accounts = accounts
         self._tokens, self._on_event, self._now = account_tokens, on_event, now
         self._signup_enabled = signup_enabled
@@ -117,13 +122,16 @@ class FirebaseIdentity:
         token = credentials.get("id_token")
         if not isinstance(token, str) or not token:
             return None, "invalid"
+        project_id = _val(self._project_id_src)
+        if not project_id:
+            return None, "invalid"
         try:
             req = self._request if self._request is not None else (
                 _default_request() if self._verifier is _default_verifier else None)
-            claims = self._verifier(token, req, audience=self._project_id)
+            claims = self._verifier(token, req, audience=project_id)
         except Exception:
             return None, "invalid"
-        if not claims or claims.get("aud") != self._project_id:
+        if not claims or claims.get("aud") != project_id:
             return None, "invalid"
         uid = claims.get("user_id") or claims.get("uid") or claims.get("sub")
         if not uid:
@@ -132,9 +140,11 @@ class FirebaseIdentity:
         if acct is None:
             acct = self._link_invited(claims, uid)
         if acct is None:
-            if not self._signup_enabled:
+            if not _val(self._signup_enabled):
                 return None, "signup_disabled"
-            status = "pending" if self._requires_approval else "active"
+            if not any(a.role == "admin" for a in self._accounts.list_all()):
+                return None, "setup_required"   # Google must never create the first account: /setup comes first
+            status = "pending" if _val(self._requires_approval) else "active"
             try:
                 acct = self._accounts.create(f"{FIREBASE_PREFIX}{uid}", status=status,
                                              external_id=uid)
@@ -220,7 +230,7 @@ class AccountService:
         em = email.strip() if email is not None else None
         if not self.has_admin():
             raise SetupRequired()
-        status = "unverified" if verify_email else ("pending" if self._requires_approval else "active")
+        status = "unverified" if verify_email else ("pending" if _val(self._requires_approval) else "active")
         return self._accounts.create(username, status=status,
                                      password_hash=hash_password(password, self._iterations),
                                      now=int(self._now()), email=em)

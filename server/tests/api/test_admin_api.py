@@ -158,6 +158,9 @@ def test_login_firebase_when_configured(make_services, settings):
     fb_services = make_services(settings, firebase_project_id="p",
                                 firebase_verifier=lambda t, r, audience: {"aud": audience, "user_id": "u7"})
     c = build_app(fb_services).test_client()
+    assert c.post("/api/v1/auth/login", json={"id_token": "tok"}).status_code == 409    # no admin yet: /setup first
+    assert fb_services.repos.accounts.by_external_id("u7") is None                      # Google never makes the first account
+    fb_services.repos.accounts.create("root", role="admin", status="active", now=1)
     r = c.post("/api/v1/auth/login", json={"id_token": "tok"})
     assert r.status_code == 403 and r.get_json()["error"] == "pending_approval"
     acct = fb_services.repos.accounts.by_external_id("u7")
@@ -166,5 +169,7 @@ def test_login_firebase_when_configured(make_services, settings):
     assert r.status_code == 200
     assert fb_services.repos.accounts.by_external_id("u7") is not None
     # not configured -> rejected
-    c2 = build_app(make_services(settings)).test_client()
+    s2 = make_services(settings)
+    s2.repos.accounts.create("root2", role="admin", status="active", now=1)
+    c2 = build_app(s2).test_client()
     assert c2.post("/api/v1/auth/login", json={"id_token": "tok"}).status_code == 401

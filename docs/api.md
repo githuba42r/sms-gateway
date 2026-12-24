@@ -3,6 +3,13 @@
 Reference for every `/api/v1` endpoint, the device protocol (signing, doorbell, manifest) and the webhook format.
 Self-hosting is covered in [self-hosting.md](self-hosting.md).
 
+**Roles are disjoint.** An `admin` account manages the *server* only (users, devices as metadata, Firebase/FCM/SMTP
+settings, the audit log). A `user` account owns devices, messages, API tokens and webhooks. An administrator (session or
+a token that predates the split) calling any user feature (pairing, devices, messages, conversations, search, webhooks,
+tokens) gets `403 {"error":"admin_cannot_use_user_features"}`; a user calling any `/api/v1/admin/*` route gets
+`403 {"error":"admin only"}`. Whoever needs both uses two accounts. Admin responses never contain message content, SIM
+numbers, webhook URLs or secrets, API-token values or pairing codes.
+
 `server/tests/test_api_docs.py` fails if a route registered under `/api/v1` has no `### \`METHOD /path\`` heading in
 this file (and if a heading names a route that no longer exists). Keep the headings in that exact form.
 
@@ -55,13 +62,27 @@ First run only (not under `/api/v1`, listed for completeness). Creates the first
 
 - Local: `{"username","password"}`. Wrong credentials and locked accounts answer the same `401 {"error":"invalid credentials"}`
   (5 failures lock the account for 15 minutes).
-- Google/Firebase (`IDENTITY_PROVIDER=firebase`): `{"id_token":"<Firebase ID token>"}`. `403 {"error":"pending_approval"}` or
+- Google/Firebase (when enabled under Settings, Authentication): `{"id_token":"<Firebase ID token>"}`, same as
+  [`POST /api/v1/auth/login/firebase`](#post-apiv1authloginfirebase). `403 {"error":"pending_approval"}` or
   `403 {"error":"signup_disabled"}` for unknown/unapproved users.
+- While **no administrator exists** every login answers `409 {"error":"setup_required"}`: `/setup` comes first.
 
 Success: `200 {"account": {id, username, role, status, created_ts}, "csrf_token": "..."}` plus the session cookie.
 When the account has TOTP enabled, the password step returns **no cookie**:
 `200 {"totp_required": true, "challenge": "<token, valid 5 min>", "email_recovery": <bool, SMTP configured>}`;
 finish with [`POST /api/v1/auth/login/totp`](#post-apiv1authlogintotp).
+
+### `POST /api/v1/auth/login/firebase`
+
+**public.** Body `{"id_token":"<Firebase ID token>"}`. The token is verified server-side with the *current* Firebase
+project id as audience (editable at run time, no restart). Rate limit as for login. `200` as a normal login;
+`401 invalid credentials` (Google sign-in off, bad token, blocked user); `403 pending_approval | signup_disabled`;
+`409 setup_required` (no administrator yet: Google can never create the first account).
+
+### `GET /api/v1/auth/firebase-config`
+
+**public.** `200 {"enabled": false}` or `{"enabled": true, "config": {apiKey, authDomain, appId, projectId, messagingSenderId?}}`:
+only the public web config that Firebase itself publishes in every web app. Used by the login page.
 
 ### `POST /api/v1/auth/login/totp`
 
@@ -314,9 +335,68 @@ Query `status` (`pending` or any status). `200 {"accounts": [{id,username,role,s
 Never-active accounts become `rejected`; active ones become `disabled` (their data is kept). `200 {"ok": true}`; `404`;
 `409` (last active admin, or invited account: revoke the invitation instead).
 
+### `GET /api/v1/admin/overview`
+
+`200 {"users":{local,cloud,pending,blocked,invited},"devices":{online,stale,unreachable,blocked,other},"queued_jobs",
+"services":{"fcm","firebase_auth","smtp"}}` (booleans: configured yes/no; no secrets).
+
 ### `GET /api/v1/admin/users`
 
-`200 {"users": [...], "smtp_configured": bool}`.
+All accounts, local and cloud (Google) together. Query `type=local|cloud`, `status=` (e.g. `pending`, `invited`,
+`disabled` = blocked), `q=` (substring of username/email), `page`, `page_size` (max 200, default 50).
+`200 {"users":[{id,username,email,email_verified,role,status,created_ts,totp_enabled,type,device_count,last_seen_ts}],
+"total","page","page_size","smtp_configured"}`. `400 bad_type`.
+
+### `GET /api/v1/admin/users/{account_id}`
+
+`200 {"user": {...as listed}, "devices":[{id,name,status,last_heartbeat_ts,app_version,battery,sim_count,created_ts}]}`
+(no SIM numbers). `404`.
+
+### `POST /api/v1/admin/users/{account_id}/block`
+
+Reversible: status `disabled`. Sessions, API tokens, devices, webhooks and queued jobs of that user stop at once.
+`200 {"ok":true}`; `404`; `409 cannot_modify_self | last_admin | invalid_state` (only active accounts). Audit-logged.
+
+### `POST /api/v1/admin/users/{account_id}/unblock`
+
+`200`; `404`; `409 invalid_state | cannot_modify_self`. Audit-logged.
+
+### `DELETE /api/v1/admin/users/{account_id}`
+
+Hard delete with cascade (devices, messages, jobs, webhooks, tokens). Body `{"confirm":"<username or email>"}`.
+`200`; `404`; `409 cannot_modify_self | last_admin`; `422 confirmation_required`. Audit-logged.
+
+### `POST /api/v1/admin/devices/{device_id}/block`
+
+Reversible device status `blocked`: the phone is refused (401), queued jobs fail with `device_blocked`, no doorbell or
+probe is sent. `200`; `404`; `409 invalid_state`. Audit-logged.
+
+### `POST /api/v1/admin/devices/{device_id}/unblock`
+
+Restores access (status `active`); failed jobs stay failed. `200`; `404`; `409 invalid_state`. Audit-logged.
+
+### `DELETE /api/v1/admin/devices/{device_id}`
+
+Revokes and deletes the device with its jobs/messages/SIMs. Body `{"confirm":"<device name>"}`. `200`; `404`;
+`422 confirmation_required`. Audit-logged.
+
+### `GET /api/v1/admin/auth`
+
+`200 {"firebase_enabled","firebase_configured","project_id","web_config":{apiKey,authDomain,appId,projectId,messagingSenderId?}|null,
+"local_login_enabled": true,"signup_enabled","signup_requires_approval"}`.
+
+### `PUT /api/v1/admin/auth`
+
+Any of `firebase_enabled`, `project_id`, `web_config`, `signup_enabled`, `signup_requires_approval` (applied immediately,
+env values are only the defaults). `web_config.projectId` must equal `project_id`; enabling needs both. Local
+username/password sign-in cannot be turned off: `{"local_login_enabled": false}` is `422 local_login_cannot_be_disabled`.
+`200` as GET; `422 invalid | invalid_project_id | invalid_web_config | project_mismatch | firebase_not_configured | nothing_to_update`.
+Audit-logged (field names only).
+
+### `GET /api/v1/admin/audit`
+
+Latest administrator actions, newest first. Query `limit` (max 200), `action`, `actor` (account id), `target_type`.
+`200 {"entries":[{id,ts,actor_id,action,target_type,target_id,detail}]}`. Entries never hold secrets, setting values or content.
 
 ### `POST /api/v1/admin/users`
 

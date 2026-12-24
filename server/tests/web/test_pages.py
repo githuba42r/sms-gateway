@@ -9,7 +9,9 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
        "frame-ancestors 'none'")
 AUTH_PAGES = ["/", "/conversation/" + quote("+61412345678"), "/devices", "/devices/pair",
               "/webhooks", "/tokens", "/account/security"]
-ADMIN_PAGES = ["/admin/accounts", "/admin/fcm", "/admin/firebase-guide", "/admin/email", "/admin/users"]
+ADMIN_PAGES = ["/admin/settings", "/admin/fcm", "/admin/auth", "/admin/audit", "/admin/firebase-guide",
+               "/admin/email", "/admin/users"]
+ADMIN_REDIRECTS = ["/admin", "/admin/accounts"]      # -> /admin/users
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.I)
 INLINE_STYLE = re.compile(r"<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:", re.I)
 # external *resources* (scripts, styles, images, frames, form targets); plain <a> links out are allowed
@@ -25,16 +27,19 @@ def _assert_clean(r):
     assert not EXTERNAL.search(html), "external resource"
 
 
-@pytest.mark.parametrize("path", AUTH_PAGES + ADMIN_PAGES)
+@pytest.mark.parametrize("path", AUTH_PAGES + ADMIN_PAGES + ADMIN_REDIRECTS)
 def test_pages_require_login(env, path):
     app, _, _ = env
     r = app.test_client().get(path)
     assert r.status_code == 302 and r.headers["Location"].startswith("/login")
 
 
-def test_all_pages_render_clean_with_security_headers(env):
-    app, c, _ = env
-    for path in AUTH_PAGES + ADMIN_PAGES:
+def test_all_pages_render_clean_with_security_headers(env, user_client):
+    app, admin, _ = env
+    uc, _ = user_client
+    # task 23: an admin sees the admin console + own security page; a user sees the user pages (+ security)
+    for c, paths in ((admin, ADMIN_PAGES + ["/account/security"]), (uc, AUTH_PAGES)):
+      for path in paths:
         r = c.get(path)
         assert r.status_code == 200, path
         _assert_clean(r)
@@ -62,7 +67,10 @@ def test_setup_page_only_before_first_admin(tmp_path, clock):
 def test_signup_page_404_when_disabled(tmp_path, clock):
     from e2e_helpers import make_app
     app, *_ = make_app(tmp_path, clock, settings={"signup_enabled": False})
-    assert app.test_client().get("/signup").status_code == 404
+    c = app.test_client()
+    assert c.get("/signup").headers["Location"] == "/setup"      # no administrator yet: /setup comes first
+    c.post("/setup", json={"username": "boss", "password": "correct horse battery"})
+    assert c.get("/signup").status_code == 404
 
 
 def test_api_json_is_no_store_with_security_headers(env):
@@ -94,8 +102,8 @@ def test_admin_nav_hidden_from_users(env, user_client):
     assert "/devices" in html
 
 
-def test_compose_posts_job_and_shows_pending(env, clock):
-    app, c, csrf = env
+def test_compose_posts_job_and_shows_pending(env, user_client, clock):
+    c, csrf = user_client
     qr = c.post("/api/v1/devices/pair", headers=csrf).json
     import json
     dev = DeviceClient(c, clock)
@@ -120,19 +128,21 @@ def test_csrf_required_for_page_driven_writes(env):
 
 
 def test_firebase_login_only_when_configured(env, monkeypatch):
-    app, _, _ = env
+    app, admin, csrf = env
     import smsgw.api.web as web
-    ns = app.extensions["smsgw"]
     html = app.test_client().get("/login").get_data(as_text=True)
-    assert "data-firebase" not in html
-    # provider=firebase but no web config -> still local login
+    assert "google-signin" not in html
+    # enabled in the settings but the SDK is not vendored -> still local login only
+    cfg = {"apiKey": "AIzaSyDUMMYKEY-12345", "authDomain": "p-proj1.firebaseapp.com", "appId": "1:123456:web:abcdef",
+           "projectId": "p-proj1"}
+    r = admin.put("/api/v1/admin/auth", headers=csrf, json={"firebase_enabled": True, "project_id": "p-proj1",
+                                                              "web_config": cfg})
+    assert r.status_code == 200
+    monkeypatch.setattr(web, "firebase_sdk_available", lambda: False)
+    assert "google-signin" not in app.test_client().get("/login").get_data(as_text=True)
     monkeypatch.setattr(web, "firebase_sdk_available", lambda: True)
-    object.__setattr__(app.extensions["smsgw"].services.settings, "identity_provider", "firebase")
     html = app.test_client().get("/login").get_data(as_text=True)
-    assert "data-firebase-config" not in html
-    ns.repos.settings.set("firebase_web_config", '{"apiKey":"k","projectId":"p"}')
-    html = app.test_client().get("/login").get_data(as_text=True)
-    assert "data-firebase-config" in html and "vendor/firebase" in html
+    assert 'id="google-signin"' in html and "vendor/firebase/firebase-auth.bundle.js" in html
     assert 'name="password"' in html     # local login stays available
 
 

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% set nav = 'users' %}
+{% block title %}User - SMS Gateway{% endblock %}
+{% block page %}admin-user-detail{% endblock %}
+{% block bodydata %} data-account-id="{{ account_id }}"{% endblock %}
+{% block content %}
+<p><a href="/admin/users">&larr; All users</a></p>
+<h1 id="u-name">User</h1>
+<section class="card">
+<dl id="u-facts" class="facts"></dl>
+<div class="actions" id="u-actions"></div>
+</section>
+<section class="card"><h2>Devices</h2>
+<p class="muted">Metadata only. Message content, SIM numbers, webhooks and API keys are never shown to administrators.</p>
+<div class="scroll"><table id="devices"><thead><tr><th>Name</th><th>Status</th><th>Last heartbeat</th><th>App</th><th>Battery</th><th>SIMs</th><th></th></tr></thead><tbody></tbody></table></div>
+<p id="devices-empty" class="muted" hidden>This user has no devices.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_user_detail.js') }}"></script>{% endblock %}

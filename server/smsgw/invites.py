@@ -15,7 +15,7 @@ import time
 from typing import Callable, Optional
 
 from .db.repos import Account, AccountToken, Conflict, EmailTaken, Repos
-from .identity import FIREBASE_PREFIX, AccountService, hash_password
+from .identity import FIREBASE_PREFIX, AccountService, _val, hash_password
 from .mail import MailService, normalise_email
 from .twofactor import TwoFactorService
 
@@ -90,7 +90,7 @@ class AccountLifecycle:
         try:
             acct = self._accounts.signup(username, password, email=em, verify_email=verify)
         except EmailTaken:
-            return "unverified" if verify else ("pending" if self._requires_approval else "active")
+            return "unverified" if verify else ("pending" if _val(self._requires_approval) else "active")
         if verify:
             self._send_verify(acct, em)
         return acct.status
@@ -125,7 +125,7 @@ class AccountLifecycle:
         if tok.kind == "verify_email":
             if acct.status != "unverified":
                 return None
-            nxt = "pending" if self._requires_approval else "active"
+            nxt = "pending" if _val(self._requires_approval) else "active"
             if not self._repos.accounts.set_status_if(acct.id, "unverified", nxt):
                 return None
             self._repos.accounts.set_email(acct.id, acct.email or "", verified=True)

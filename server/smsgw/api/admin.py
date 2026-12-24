@@ -12,6 +12,8 @@ from datetime import timedelta
 
 from flask import Blueprint, abort, g, jsonify, make_response, request, session
 
+from ..audit import AuditLog
+from ..authconfig import AuthConfig
 from ..config import Settings
 from ..db.repos import Account, Conflict, Repos
 from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, InvalidState, LastAdmin,
@@ -47,6 +49,8 @@ class Services:
     twofactor: TwoFactorService = None  # type: ignore[assignment]
     mail: MailService = None  # type: ignore[assignment]
     lifecycle: AccountLifecycle = None  # type: ignore[assignment]
+    auth: AuthConfig = None  # type: ignore[assignment]
+    audit: AuditLog = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -56,20 +60,17 @@ class Services:
         crypto = EnvelopeCrypto(master_key)
         mail = MailService(repos.settings, repos.outbox, crypto, settings, now, mailer=mailer)
         notifier = SecurityNotifier(mail, settings)
-        fb = None
-        firebase_project_id = firebase_project_id or settings.firebase_project_id
-        if firebase_project_id:
-            kw = {"verifier": firebase_verifier} if firebase_verifier else {}
-            fb = FirebaseIdentity(firebase_project_id, repos.accounts,
-                                  signup_enabled=settings.signup_enabled,
-                                  requires_approval=settings.signup_requires_approval,
-                                  account_tokens=repos.account_tokens, on_event=notifier, now=now, **kw)
+        auth = AuthConfig(repos.settings, settings, firebase_project_id)
+        kw = {"verifier": firebase_verifier} if firebase_verifier else {}
+        fb = FirebaseIdentity(auth.project_id, repos.accounts, signup_enabled=auth.signup_enabled,
+                              requires_approval=auth.requires_approval,
+                              account_tokens=repos.account_tokens, on_event=notifier, now=now, **kw)
         accounts = AccountService(repos.accounts, repos.settings, now,
-                                  requires_approval=settings.signup_requires_approval,
+                                  requires_approval=auth.requires_approval,
                                   iterations=pbkdf2_iterations)
         lifecycle = AccountLifecycle(repos, accounts, mail, settings.public_url, now, on_event=notifier,
                                      iterations=pbkdf2_iterations,
-                                     requires_approval=settings.signup_requires_approval)
+                                     requires_approval=auth.requires_approval)
         pairing = (PairingService(repos, crypto, master_key, settings.public_url,
                                   server_key.public_pem(), now) if server_key else None)
         return cls(repos, settings, master_key,
@@ -80,7 +81,7 @@ class Services:
                    TwoFactorService(repos.accounts, crypto, master_key, now,
                                     recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),
                                     on_event=notifier),
-                   mail, lifecycle)
+                   mail, lifecycle, auth, AuditLog(repos.audit, now))
 
 
 def start_session(acct: Account) -> str:
@@ -137,6 +138,20 @@ def _body() -> dict[str, Any]:
     return request.form.to_dict()
 
 
+def forbid_admin() -> None:
+    """User-only features: an administrator (session OR a token that predates the role split) gets 403."""
+    if g.get("account") is not None and g.account.role == "admin":
+        abort_json(403, "admin_cannot_use_user_features")
+
+
+def require_admin_session() -> Account:
+    if g.auth_via != "session":
+        abort_json(401, "authentication required")
+    if g.account.role != "admin":
+        abort_json(403, "admin only")
+    return g.account
+
+
 def _public(a: Account) -> dict:
     return {"id": a.id, "username": a.username, "role": a.role, "status": a.status,
             "created_ts": a.created_ts}
@@ -171,12 +186,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
 
     _login = start_session
 
-    def _require_admin() -> Account:
-        if g.auth_via != "session":
-            abort_json(401, "authentication required")
-        if g.account.role != "admin":
-            abort_json(403, "admin only")
-        return g.account
+    _require_admin = require_admin_session
 
     # ---- first run ----
     @bp.post("/setup")
@@ -195,31 +205,58 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         return jsonify(_public(acct)), 201
 
     # ---- auth ----
+    def _setup_required():
+        """No administrator yet: /setup is the only way in. Login (any kind) must not run, and a Google login
+        must never become the first account (that would lock /setup out)."""
+        return None if services.accounts.has_admin() else (jsonify(error="setup_required"), 409)
+
     @bp.post("/api/v1/auth/login")
     def login():
         rate_limit(services, f"login:ip:{client_key()}", 20, 60)
+        if (blocked := _setup_required()) is not None:
+            return blocked
         b = _body()
         if "id_token" in b:
-            if services.firebase is None:
-                return jsonify(error="invalid credentials"), 401
-            acct, reason = services.firebase.check(b)
-            if reason == "pending_approval":
-                return jsonify(error="pending_approval"), 403
-            if reason == "signup_disabled":
-                return jsonify(error="signup_disabled"), 403
-        else:
-            acct = services.local.authenticate(b)
+            return _firebase_login(b)
+        acct = services.local.authenticate(b)
         if acct is None:
             return jsonify(error="invalid credentials"), 401
-        if acct.totp_enabled and "id_token" not in b:
+        if acct.totp_enabled:
             # half-login: password was right, no session yet. TASK 21: email recovery hangs off this challenge.
             return jsonify(totp_required=True, challenge=services.twofactor.issue_challenge(acct),
                            email_recovery=services.mail.configured())
         return jsonify(account=_public(acct), csrf_token=_login(acct))
 
+    def _firebase_login(b):
+        """Google (Firebase) sign-in: the ID token is verified server-side against the CURRENT project id."""
+        if not services.auth.firebase_enabled():
+            return jsonify(error="invalid credentials"), 401
+        acct, reason = services.firebase.check(b)
+        if reason == "pending_approval":
+            return jsonify(error="pending_approval"), 403
+        if reason == "signup_disabled":
+            return jsonify(error="signup_disabled"), 403
+        if acct is None:
+            return jsonify(error="invalid credentials"), 401
+        return jsonify(account=_public(acct), csrf_token=_login(acct))
+
+    @bp.post("/api/v1/auth/login/firebase")
+    def login_firebase():
+        rate_limit(services, f"login:ip:{client_key()}", 20, 60)
+        if (blocked := _setup_required()) is not None:
+            return blocked
+        return _firebase_login(_body())
+
+    @bp.get("/api/v1/auth/firebase-config")
+    def firebase_config():
+        """Public: only the web config Firebase itself publishes in every web page (never a secret)."""
+        return jsonify(services.auth.public_config())
+
     @bp.post("/api/v1/auth/login/totp")
     def login_totp():
         rate_limit(services, f"login:ip:{client_key()}", 20, 60)    # same budget as the password step
+        if (blocked := _setup_required()) is not None:
+            return blocked
         b = _body()
         acct, reason = services.twofactor.resolve_challenge(b.get("challenge"))
         if acct is None:
@@ -247,7 +284,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     @bp.post("/api/v1/auth/signup")
     def signup():
         rate_limit(services, f"signup:ip:{client_key()}", 5, 3600)
-        if not services.settings.signup_enabled:
+        if not services.auth.signup_enabled():
             return jsonify(error="signup disabled"), 403
         b = _body()
         try:
@@ -285,6 +322,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             return jsonify(error="invalid_state", detail="invited accounts are activated by their invitation link"), 409
         if not found:
             return jsonify(error="not found"), 404
+        services.audit.record(g.account.id, "user.approve", "user", account_id)
         return jsonify(ok=True)
 
     @bp.post("/api/v1/admin/accounts/<account_id>/reject")
@@ -298,6 +336,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             return jsonify(error="invalid_state", detail="revoke the invitation instead"), 409
         if not found:
             return jsonify(error="not found"), 404
+        services.audit.record(g.account.id, "user.reject", "user", account_id)
         return jsonify(ok=True)
 
     return bp

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% set nav = 'settings' %}
 {% block title %}Firebase setup guide - SMS Gateway{% endblock %}
 {% block page %}firebase-guide{% endblock %}
 {% block content %}
@@ -29,6 +30,12 @@
   <li><strong>API key restrictions.</strong> Keep the API key unrestricted, or if you restrict it to Android apps, add the SHA-1 fingerprint of the signing key of the release build you install on the phones.</li>
   <li><strong>Test.</strong> Pair a phone (<a href="/devices/pair">Devices &rarr; Pair</a>), then use <em>Probe</em> on the Devices page. A reachable phone reports back within seconds.</li>
 </ol>
+</section>
+
+<section class="card">
+<h2>Google sign-in (optional, separate from push)</h2>
+<p>The same Firebase project can also provide <em>Sign in with Google</em> on the login page. In the Firebase console enable <em>Authentication &rarr; Sign-in method &rarr; Google</em>, register a <strong>Web</strong> app (<em>Project settings &rarr; General &rarr; Your apps</em>) and copy its config (<code>apiKey</code>, <code>authDomain</code>, <code>appId</code>) into <a href="/admin/auth">Settings &rarr; Authentication</a>. Add this server's host under <em>Authentication &rarr; Settings &rarr; Authorized domains</em>. Local username/password sign-in always stays on.</p>
+<p><strong>Roles:</strong> administrators manage the server only. To register phones, make API keys or webhooks, use a separate normal <em>user</em> account (an administrator who needs both keeps two accounts).</p>
 </section>
 
 <section class="card">

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% set nav = 'settings' %}
 {% block title %}Push (FCM) - SMS Gateway{% endblock %}
 {% block page %}admin-fcm{% endblock %}
 {% block content %}
 <h1>Push notifications (self-hosted Firebase)</h1>
+{% include "_settings_tabs.html" %}
 <section class="card">
 <h2>Status</h2>
 <p>Configured: <strong id="fcm-configured">...</strong></p>

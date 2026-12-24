@@ -2,7 +2,10 @@
   "use strict";
   var SG = window.SG;
   function byId(id) { return document.getElementById(id); }
-  function done() { window.location.href = "/"; }
+  function done(res) {
+    var role = res && res.data && res.data.account && res.data.account.role;
+    window.location.href = role === "admin" ? "/admin/users" : "/";
+  }
 
   var offered = false;
   var flow = window.SGLoginFlow.create({
@@ -75,22 +78,26 @@
   });
   byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
 
-  var cfgRaw = document.body.dataset.firebaseConfig, btn = byId("google-signin");
-  if (cfgRaw && btn && window.firebase) {
+  // Google sign-in: only wired when the server rendered the button (Firebase enabled + configured + SDK vendored).
+  // The public web config comes from the API; the vendored SDK bundle exposes window.SGFirebase.
+  var btn = byId("google-signin");
+  if (btn && document.body.dataset.google === "1" && window.SGFirebase) {
     btn.addEventListener("click", function () {
-      try {
-        if (!window.firebase.apps.length) { window.firebase.initializeApp(JSON.parse(cfgRaw)); }
-        var auth = window.firebase.auth();
-        auth.signInWithPopup(new window.firebase.auth.GoogleAuthProvider())
-          .then(function (cred) { return cred.user.getIdToken(); })
-          .then(function (idToken) { return SG.api("POST", "/api/v1/auth/login", { id_token: idToken }); })
-          .then(function (res) {
-            if (res.ok) { return done(); }
-            SG.flash(res.data && res.data.error === "pending_approval"
-              ? "Your account is waiting for administrator approval." : "Sign in failed: " + SG.errorText(res));
-          })
-          .catch(function () { SG.flash("Google sign-in failed."); });
-      } catch (e) { SG.flash("Google sign-in is misconfigured."); }
+      btn.disabled = true;
+      SG.api("GET", "/api/v1/auth/firebase-config").then(function (cfg) {
+        if (!cfg.ok || !cfg.data || !cfg.data.enabled) { throw new Error("not enabled"); }
+        return window.SGFirebase.signIn(cfg.data.config);
+      }).then(function (idToken) {
+        return SG.api("POST", "/api/v1/auth/login/firebase", { id_token: idToken });
+      }).then(function (res) {
+        if (res.ok) { return done(res); }
+        var e = res.data && res.data.error;
+        SG.flash(e === "pending_approval" ? "Your account is waiting for administrator approval."
+          : e === "signup_disabled" ? "No account exists for this Google user and signups are closed."
+          : e === "setup_required" ? "This server has not been set up yet."
+          : "Sign in failed.");
+      }).catch(function () { SG.flash("Google sign-in failed or was cancelled."); })
+        .then(function () { btn.disabled = false; });
     });
   }
 })();

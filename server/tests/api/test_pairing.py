@@ -64,9 +64,13 @@ class Dev:
 
 
 @pytest.fixture
-def user(client):
+def user(client, services):
+    """A logged-in `user` account (admins may not pair devices: Task 23), with the server's admin set up."""
+    from smsgw.identity import hash_password
     setup_admin(client)
-    return login(client, "root")
+    services.repos.accounts.create("member", status="active", now=1,
+                                   password_hash=hash_password(PW, 1000))
+    return login(client, "member")
 
 
 def issue(client, user):

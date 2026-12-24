@@ -27,6 +27,8 @@ class DoorbellService:
         owner = self._repos.accounts.get(device.account_id)
         if owner is None or owner.status != "active":
             return FcmResult("invalid", "owner_inactive")      # never wake a phone for a disabled owner
+        if device.status == "blocked":
+            return FcmResult("invalid", "device_blocked")        # an admin blocked it: never wake it
         client = self._fcm.get()
         if client is None:
             return FcmResult("not_configured")

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% set nav = 'settings' %}
 {% block title %}Email - SMS Gateway{% endblock %}
 {% block page %}admin-email{% endblock %}
 {% block content %}
 <h1>Outgoing email (SMTP)</h1>
+{% include "_settings_tabs.html" %}
 <section class="card">
 <h2>Status</h2>
 <p>Configured: <strong id="mail-configured">...</strong> <span class="muted" id="mail-source"></span></p>

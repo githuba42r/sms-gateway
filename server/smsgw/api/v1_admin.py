@@ -1,0 +1,119 @@
+"""Admin console API: users, devices, overview, authentication settings, audit log.
+
+Every route needs an administrator SESSION (CSRF-protected); user features are not reachable from here and the
+responses carry metadata only (no message bodies, SIM numbers, webhook URLs/secrets, token values, pairing codes)."""
+from __future__ import annotations
+
+from typing import Any
+
+from flask import Blueprint, g, jsonify, request
+
+from ..adminops import AdminError, AdminOps
+from ..authconfig import AuthSettingsError
+from .admin import Services, enforce_csrf, require_admin_session, resolve_principal
+
+
+def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint:
+    bp = Blueprint("v1_admin", __name__)
+    audit = services.audit
+
+    @bp.before_request
+    def _auth():
+        resolve_principal(services)
+        enforce_csrf()
+        require_admin_session()
+
+    def _body() -> dict[str, Any]:
+        b = request.get_json(silent=True)
+        return b if isinstance(b, dict) else {}
+
+    def _int(name: str, default: int) -> int:
+        try:
+            return int(request.args.get(name, default))
+        except ValueError:
+            return default
+
+    def _err(e: AdminError):
+        return jsonify(error=e.code, **({"detail": e.detail} if e.detail else {})), e.status
+
+    @bp.get("/api/v1/admin/overview")
+    def overview():
+        return jsonify(ops.overview())
+
+    @bp.get("/api/v1/admin/users")
+    def users():
+        try:
+            return jsonify(ops.list_users(type=request.args.get("type"), status=request.args.get("status") or None,
+                                          q=request.args.get("q"), page=_int("page", 1),
+                                          page_size=_int("page_size", 50)))
+        except AdminError as e:
+            return _err(e)
+
+    @bp.get("/api/v1/admin/users/<account_id>")
+    def user_detail(account_id):
+        d = ops.detail(account_id)
+        return (jsonify(d), 200) if d else (jsonify(error="not_found"), 404)
+
+    def _user_action(name, fn):
+        try:
+            fn()
+        except AdminError as e:
+            return _err(e)
+        audit.record(g.account.id, f"user.{name}", "user", request.view_args["account_id"])
+        return jsonify(ok=True)
+
+    @bp.post("/api/v1/admin/users/<account_id>/block")
+    def block_user(account_id):
+        return _user_action("block", lambda: ops.block_user(g.account, account_id))
+
+    @bp.post("/api/v1/admin/users/<account_id>/unblock")
+    def unblock_user(account_id):
+        return _user_action("unblock", lambda: ops.unblock_user(g.account, account_id))
+
+    @bp.delete("/api/v1/admin/users/<account_id>")
+    def delete_user(account_id):
+        return _user_action("delete", lambda: ops.delete_user(g.account, account_id, _body().get("confirm")))
+
+    def _device_action(name, fn):
+        try:
+            fn()
+        except AdminError as e:
+            return _err(e)
+        audit.record(g.account.id, f"device.{name}", "device", request.view_args["device_id"])
+        return jsonify(ok=True)
+
+    @bp.post("/api/v1/admin/devices/<device_id>/block")
+    def block_device(device_id):
+        return _device_action("block", lambda: ops.block_device(device_id))
+
+    @bp.post("/api/v1/admin/devices/<device_id>/unblock")
+    def unblock_device(device_id):
+        return _device_action("unblock", lambda: ops.unblock_device(device_id))
+
+    @bp.delete("/api/v1/admin/devices/<device_id>")
+    def remove_device(device_id):
+        return _device_action("remove", lambda: ops.remove_device(device_id, _body().get("confirm")))
+
+    # ---- authentication settings ----
+    @bp.get("/api/v1/admin/auth")
+    def get_auth():
+        return jsonify(services.auth.describe())
+
+    @bp.put("/api/v1/admin/auth")
+    def put_auth():
+        try:
+            fields = services.auth.update(request.get_json(silent=True))
+        except AuthSettingsError as e:
+            return jsonify(error=e.code, detail=e.detail), 422
+        audit.record(g.account.id, "settings.auth.update", "settings", "auth", "fields=" + ",".join(fields))
+        return jsonify(services.auth.describe())
+
+    # ---- audit log ----
+    @bp.get("/api/v1/admin/audit")
+    def get_audit():
+        limit = max(1, min(_int("limit", 200), 200))
+        return jsonify(entries=audit.list(limit=limit, action=request.args.get("action") or None,
+                                          actor_id=request.args.get("actor") or None,
+                                          target_type=request.args.get("target_type") or None))
+
+    return bp

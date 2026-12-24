@@ -6,7 +6,7 @@ from typing import Optional, Sequence
 from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 
 from . import schema as s
-from .repos import Account, Conflict, Device, EmailTaken, Sim
+from .repos import Account, AuditEntry, Conflict, Device, EmailTaken, Sim
 from .sql_common import Base, new_id, now_s, to_values
 
 
@@ -122,6 +122,9 @@ class SqlAccountRepo(Base):
     def list_all(self):
         return self._all(Account, select(s.accounts).order_by(s.accounts.c.created_ts, s.accounts.c.id))
 
+    def delete(self, account_id) -> bool:
+        return self._exec(delete(s.accounts).where(s.accounts.c.id == account_id)) == 1
+
     def count(self) -> int:
         with self.engine.connect() as c:
             return c.execute(select(func.count()).select_from(s.accounts)).scalar_one()
@@ -222,6 +225,9 @@ class SqlDeviceRepo(Base):
         return self._all(Device, select(s.devices).where(s.devices.c.account_id == account_id)
                          .order_by(s.devices.c.created_ts, s.devices.c.id))
 
+    def list_all(self):
+        return self._all(Device, select(s.devices).order_by(s.devices.c.created_ts, s.devices.c.id))
+
     def list_by_status(self, status):
         return self._all(Device, select(s.devices).where(s.devices.c.status == status)
                          .order_by(s.devices.c.created_ts, s.devices.c.id))
@@ -309,3 +315,16 @@ class SqlSettingsRepo(Base):
     def all(self):
         with self.engine.connect() as c:
             return {r.key: r.value for r in c.execute(select(s.settings))}
+
+
+class SqlAuditRepo(Base):
+    def add(self, entry) -> None:
+        self._exec(insert(s.audit_log).values(**to_values(entry, s.audit_log)))
+
+    def list(self, *, limit=200, action=None, actor_id=None, target_type=None):
+        t = s.audit_log
+        q = select(t).order_by(t.c.ts.desc(), t.c.id.desc()).limit(max(1, min(int(limit), 1000)))
+        for col, val in ((t.c.action, action), (t.c.actor_id, actor_id), (t.c.target_type, target_type)):
+            if val:
+                q = q.where(col == val)
+        return self._all(AuditEntry, q)

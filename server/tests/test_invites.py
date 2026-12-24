@@ -353,7 +353,9 @@ def test_google_with_other_email_does_not_create_account_when_signup_off(repos):
     acct, reason = _fb(repos, {"email": "stranger@example.com", "email_verified": True}).check({"id_token": "x"})
     assert (acct, reason) == (None, "signup_disabled")
     assert repos.accounts.count() == 1 and repos.accounts.get(inv.id).status == "invited"
-    # signup on: the old behaviour (a separate firebase account), the invited one stays untouched
+    # signup on: the old behaviour (a separate firebase account), the invited one stays untouched.
+    # (Once an administrator exists: Google never creates the first account, see test_firebase_never_creates_the_first_account.)
+    repos.accounts.create("root", role="admin", status="active", now=1)
     acct, _ = _fb(repos, {"email": "stranger@example.com", "email_verified": True}, signup_enabled=True).check({"id_token": "x"})
     assert acct.username == "firebase:g-1" and acct.email is None
     assert repos.accounts.get(inv.id).status == "invited"

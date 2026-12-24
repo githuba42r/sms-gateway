@@ -100,3 +100,32 @@ def admin_session(client, username="boss", password="correct horse battery"):
     r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
     assert r.status_code == 200, r.json
     return {"X-CSRF-Token": r.json["csrf_token"]}
+
+
+USER_PW = "correct horse battery"
+
+
+def user_session(client, username="alice", password=USER_PW, role="user", email=None):
+    """Creates an ACTIVE account directly (admins may not use user features, so tests that pair devices, send
+    messages or manage webhooks/tokens log in as a ``user`` instead) and logs it in on ``client``.
+    Returns the CSRF headers."""
+    from smsgw.identity import hash_password
+    app = client.application
+    repos = app.extensions["smsgw"].repos
+    if not app.extensions["smsgw"].services.accounts.has_admin():
+        # first run is gated on /setup (no login before an administrator exists): make one without a password
+        repos.accounts.create("sysadmin", role="admin", status="active", now=1000)
+    repos.accounts.create(username, role=role, status="active", password_hash=hash_password(password, 1000),
+                          now=1000, email=email)
+    r = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert r.status_code == 200, r.json
+    return {"X-CSRF-Token": r.json["csrf_token"]}
+
+
+def pair_device(client, csrf, clock, name="Pixel", **kw):
+    """Pairs a new signing device to the account logged in on ``client``; returns the registered DeviceClient."""
+    r = client.post("/api/v1/devices/pair", headers=csrf)
+    assert r.status_code == 200, r.json
+    dev = DeviceClient(client.application.test_client(), clock)
+    assert dev.register(json.loads(r.json["payload_json"])["token"], name=name, **kw).status_code == 201
+    return dev

@@ -11,7 +11,7 @@ Conventions
 * Enumerations are stored as short strings:
     accounts.role   admin | user
     accounts.status pending | active | disabled (was active, admin-disabled) | rejected (never active) | invited | unverified
-    devices.status  pending | active | unreachable | unregistered | revoked | disabled
+    devices.status  pending | active | unreachable | unregistered | revoked | disabled | blocked (admin, reversible)
     jobs.state      queued | leased | sent | delivered | failed | expired | unknown
     messages.direction in | out
 """
@@ -211,4 +211,18 @@ outbox = Table(
     Column("status", String(16), nullable=False, server_default="pending"),  # pending | failed
     Column("created_ts", BigInteger, nullable=False),
     Index("ix_outbox_due", "status", "next_attempt_ts"),
+)
+
+# Admin audit trail (Task 23). Never holds secrets, message content or setting values: only who did what to what.
+audit_log = Table(
+    "audit_log", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("ts", BigInteger, nullable=False),
+    Column("actor_id", _ID),                       # soft reference: the trail outlives a deleted account
+    Column("action", String(48), nullable=False),
+    Column("target_type", String(24)),
+    Column("target_id", String(64)),
+    Column("detail", String(500)),
+    Index("ix_audit_log_ts", "ts"),
+    Index("ix_audit_log_action_ts", "action", "ts"),
 )

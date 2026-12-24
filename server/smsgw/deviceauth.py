@@ -11,7 +11,7 @@ from .db.repos import AccountRepo, DeviceRepo, Device
 from .pairing import load_public_key, sha256_hex, verify_signature
 
 SKEW_S = 300
-BLOCKED_STATUSES = {"revoked", "unregistered", "disabled", "pending"}
+BLOCKED_STATUSES = {"revoked", "unregistered", "disabled", "pending", "blocked"}
 
 
 class DeviceAuth:

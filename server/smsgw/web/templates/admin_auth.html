@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set nav = 'settings' %}
+{% block title %}Authentication - SMS Gateway{% endblock %}
+{% block page %}admin-auth{% endblock %}
+{% block content %}
+<h1>Authentication</h1>
+{% include "_settings_tabs.html" %}
+{% if not sdk_vendored %}<p class="banner" role="note">Firebase JS SDK not vendored &mdash; run <code>server/tools/vendor_firebase.sh</code>. Until then the login page cannot offer Google sign-in, even when it is configured here.</p>{% endif %}
+<section class="card">
+<h2>Username and password</h2>
+<p>Local sign-in is always on. It cannot be turned off from here so the server can never lock itself out.</p>
+</section>
+<section class="card">
+<h2>Google sign-in (Firebase)</h2>
+<p>Status: <strong id="fb-status">...</strong></p>
+<p class="muted">Create a Firebase project, enable Google under Authentication, and register a Web app to get the config below (<a href="/admin/firebase-guide">setup guide</a>). Only the public web config is stored; the apiKey of a web app is not a secret. Changes apply immediately, no restart.</p>
+<form id="fb-form" autocomplete="off">
+  <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in</label>
+  <label>Project ID <input name="project_id" autocomplete="off" placeholder="my-project-1234"></label>
+  <label>apiKey <input name="apiKey" autocomplete="off"></label>
+  <label>authDomain <input name="authDomain" autocomplete="off" placeholder="my-project-1234.firebaseapp.com"></label>
+  <label>appId <input name="appId" autocomplete="off" placeholder="1:123456789:web:abcdef"></label>
+  <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
+  <button type="submit">Save</button>
+</form>
+</section>
+<section class="card">
+<h2>Signup policy</h2>
+<form id="signup-form">
+  <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
+  <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
+  <button type="submit">Save policy</button>
+</form>
+<p class="muted">With signup off, create accounts from <a href="/admin/users">Users</a> (invitation by email or link).</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_auth.js') }}"></script>{% endblock %}

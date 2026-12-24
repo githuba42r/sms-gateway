@@ -10,7 +10,7 @@ from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
 from ..pairing import PairingError, normalize_code, sha256_hex
 from ..ratelimit import client_key, rate_limit
-from .admin import Services, abort_json, enforce_csrf, resolve_principal
+from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_principal
 
 
 def make_device_blueprint(services: Services, jobs: JobService | None = None,
@@ -24,6 +24,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
         enforce_csrf()
         if g.auth_via != "session":
             abort_json(401, "authentication required")
+        forbid_admin()
         rate_limit(services, f"pair:acct:{g.account.id}", 10, 60)
         qr = services.pairing.issue(g.account.id)
         return jsonify(token=qr.token, code=qr.code, payload_json=qr.payload_json,

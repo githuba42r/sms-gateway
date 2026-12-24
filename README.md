@@ -40,6 +40,10 @@ relay (the design's federation idea was dropped; see the amendment at the top of
 
 - Server: feature complete for phase 1: pairing, send, receive, delivery reports, multi-device and multi-SIM, heartbeat and probe,
   signed webhooks with an SSRF guard, API tokens, local and Google sign-in, TOTP, invitations and email, admin tools, Docker image.
+- Roles are separate: an **admin** account manages the server only (users and their devices as metadata, block/remove, FCM,
+  Firebase authentication, email, audit log); a **user** account registers phones, creates API keys and webhooks and sends
+  messages. An admin who wants to register a phone needs a second, normal user account. Until `/setup` has created the first
+  administrator the server offers nothing but `/setup`.
 - Android app and browser extensions: not built yet; the device protocol they implement is specified in `docs/api.md`.
 - Billing and payment providers from the original design are not part of phase 1.
 

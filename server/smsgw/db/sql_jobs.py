@@ -1,7 +1,7 @@
 """Job repository. ``lease_next`` is atomic via a guarded UPDATE (portable on all backends)."""
 from __future__ import annotations
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 
 from . import schema as s
 from .repos import Job
@@ -81,6 +81,10 @@ class SqlJobRepo(Base):
     def list_queued_for_device(self, device_id):
         return self._all(Job, select(t).where(t.c.device_id == device_id, t.c.state == "queued")
                          .order_by(t.c.created_ts, t.c.id))
+
+    def count_queued(self):
+        with self.engine.connect() as c:
+            return c.execute(select(func.count()).select_from(t).where(t.c.state == "queued")).scalar_one()
 
     def list_for_account(self, account_id, *, limit=50, before_ts=None):
         stmt = select(t).where(t.c.account_id == account_id)

@@ -21,7 +21,7 @@ browser (desktop and a phone-width window, light and dark OS theme) against a ru
 11. `/webhooks`: create with a real https URL; the signing secret appears once with a working Copy button and is gone after reload. Test button queues an event and the delivery table shows status / attempt / response. Disable, enable, delete (confirm).
 12. `/tokens`: create a token (scopes, optional device restriction); secret shown once with Copy; the token works as `Authorization: Bearer` against `/api/v1/devices`; Revoke makes it fail with 401.
 13. Browser console: no CSP violations or script errors on any page (open dev tools, load every page).
-14. Firebase sign-in (only if configured): with IDENTITY_PROVIDER=firebase, `firebase_web_config` set in settings and the Firebase JS SDK compat files placed in `smsgw/web/static/vendor/firebase/`, `/login` shows "Sign in with Google" alongside the local form. Without all three it must show only the local form.
+14. Firebase sign-in: superseded by the Task 23 checks below (configured under Settings, Authentication).
 15. Layout: narrow (phone) window has no horizontal page scroll; dark mode is legible; tables scroll inside their card.
 
 ### Web UI known limitations (checked/accepted in phase 1)
@@ -54,3 +54,29 @@ Real provider delivery has NOT been tested (only a local SMTP sink and the fake 
 - Lost authenticator: on the second login step press "Lost your authenticator?" then "Email me a recovery link" (needs a verified email on the account and SMTP). The link (30 min, once, tied to the current password) turns two-factor off and invalidates the recovery codes, signs you in and opens `/account/security?setup=1` where the new-authenticator screen is shown; skipping needs a second confirmation. Security notice emails go out for two-factor enabled/disabled/recovered, an accepted invitation, and an email change (old and new address).
 - Email change (`/account/security`): needs the password (and a code when two-factor is on); the link goes to the new address and nothing changes until it is used.
 - Unverified signups (with SMTP) show on `/admin/users` as `unverified`; the scheduler deletes never-used ones after 48 h. Disabling an active user locks their sessions, tokens, paired phones and webhooks at once (data is kept); approving them again restores access.
+
+## Role separation, admin console, first-run gate and Google sign-in (Task 23), manual checks
+
+Nothing here has been viewed in a browser by the implementer. Use a throw-away data directory (not your running dev server).
+
+First run (empty database):
+- [ ] `/login`, `/signup`, `/`, `/devices`, `/admin/users`, `/account/security`, an `/invite/...` link all redirect to `/setup`. There is no username/password form anywhere except `/setup` itself. `/healthz` and static files still load.
+- [ ] Create the administrator on `/setup` (the optional two-factor offer still appears), then `/setup` is 404 and `/login` shows the normal form.
+
+Admin experience (sign in as the administrator):
+- [ ] You land on **Users**. The top navigation has exactly two entries, **Users** and **Settings** (plus Security and Sign out). No Messages, Devices, Webhooks, API tokens, pairing or compose anywhere. Typing `/`, `/devices`, `/devices/pair`, `/webhooks`, `/tokens` or `/conversation/x` redirects back to Users; `/admin` and `/admin/accounts` also land on Users.
+- [ ] The strip on Users shows counts (local/cloud users, pending, blocked, devices online/stale/blocked, queued jobs) and three chips (Push, Google sign-in, Email) that link to the settings pages.
+- [ ] Filter by type (Local / Cloud), by status (Pending approval, Invited, Blocked) and search by name or email. Approve and Reject a pending signup; Create/invite a user; resend and revoke an invitation.
+- [ ] Open a user: devices are listed (name, status, last heartbeat, app version, battery, SIM count) with **no phone numbers**. Block a device: the phone's next heartbeat/pull is refused and its queued messages fail as `device_blocked`; Unblock restores it. Remove a device (type its name). Block a user: their browser session, API keys, phones and webhooks stop at once; Unblock restores them. Delete a user (type the name): everything of theirs is gone. You cannot block or delete yourself (no button, and the API refuses).
+- [ ] Message text, webhook URLs and API-key values never appear on any admin page.
+- [ ] Settings has tabs: Overview, Push messaging (FCM, links to the Firebase guide), Authentication, Email (SMTP), Audit log. Block/unblock/delete and each settings change appear in the Audit log with no secrets or setting values.
+- [ ] Authentication: save a project id and Web config, tick Enable: the change is live without a restart (open `/login` in another browser). Untick: the Google button disappears. There is no way to turn off password sign-in. Signup policy changes apply at once. If the vendored SDK file is missing the page shows "Firebase JS SDK not vendored".
+
+User experience (sign in as a normal user, a different account):
+- [ ] Navigation is Messages, Devices, Webhooks, API tokens; no Users/Settings. `/admin/users` and `/admin/settings` show 403. Pair a phone, create an API key, add a webhook, send a message: all as before.
+- [ ] An administrator who tries a user API call (e.g. `curl` an old token) gets `403 admin_cannot_use_user_features`.
+
+Google sign-in on `/login` (CAN ONLY BE VERIFIED BY A HUMAN IN A REAL BROWSER with a real Firebase project):
+- [ ] With Authentication enabled and configured, `/login` shows "Sign in with Google" under the form; the popup opens, you pick a Google account, and you land signed in. Unknown users follow the signup policy (pending approval / signup disabled messages); a blocked user gets "Sign in failed".
+- [ ] Open the browser console on `/login`: there must be NO Content-Security-Policy violation. KNOWN RISK: Firebase's popup flow loads Google's `https://apis.google.com/js/api.js` helper. The brief fixes `script-src 'self'`, so if the console reports that script as blocked, sign-in will fail; the one-line remedy is to append `https://apis.google.com` to `script-src` for `/login` in `smsgw/api/web.py` (the `after_request` hook). Decide whether to accept that.
+- [ ] Other pages (`/signup`, `/account/security`, the admin pages) keep the strict policy (check the response header `Content-Security-Policy`: no `connect-src`/`frame-src`). With Google sign-in disabled, `/login` is strict too.

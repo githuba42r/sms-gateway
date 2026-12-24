@@ -9,14 +9,18 @@
 </head>
 <body data-page="{% block page %}{% endblock %}"{% block bodydata %}{% endblock %}>
 <header class="top">
-  <a class="brand" href="/">SMS Gateway</a>
+  <a class="brand" href="{{ '/admin/users' if is_admin else '/' }}">SMS Gateway</a>
   {% if account %}
   <nav aria-label="Main">
+    {% if is_admin %}
+    <a href="/admin/users"{% if nav == 'users' %} aria-current="page"{% endif %}>Users</a>
+    <a href="/admin/settings"{% if nav == 'settings' %} aria-current="page"{% endif %}>Settings</a>
+    {% else %}
     <a href="/">Messages</a>
     <a href="/devices">Devices</a>
     <a href="/webhooks">Webhooks</a>
     <a href="/tokens">API tokens</a>
-    {% if is_admin %}<a href="/admin/accounts">Accounts</a><a href="/admin/users">Users</a><a href="/admin/fcm">Push (FCM)</a><a href="/admin/email">Email</a>{% endif %}
+    {% endif %}
   </nav>
   <span class="who">{{ account.username }} <a href="/account/security">Security</a> <button id="logout" type="button" class="link">Sign out</button></span>
   {% endif %}

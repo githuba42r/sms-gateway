@@ -89,7 +89,13 @@ def test_firebase_identity_rejects_wrong_audience(repos):
     assert fb.authenticate({"id_token": "t"}) is None
 
 
+def _first_admin(repos):
+    """Google sign-in only works once /setup has made the first administrator (Task 23)."""
+    repos.accounts.create("root", role="admin", status="active", now=1)
+
+
 def test_firebase_identity_maps_uid_and_autocreates(repos):
+    _first_admin(repos)
     calls = []
 
     def verifier(token, request, audience):
@@ -105,11 +111,19 @@ def test_firebase_identity_maps_uid_and_autocreates(repos):
     assert calls[0] == "p"
 
 
+def test_firebase_never_creates_the_first_account(repos):
+    fb = FirebaseIdentity("p", repos.accounts, signup_enabled=True, requires_approval=False,
+                          verifier=lambda t, r, audience: {"aud": audience, "user_id": "u"})
+    assert fb.check({"id_token": "x"}) == (None, "setup_required")
+    assert repos.accounts.count() == 0
+
+
 def test_firebase_unknown_user_rejected_when_signup_disabled(repos):
+    _first_admin(repos)
     fb = FirebaseIdentity("p", repos.accounts, signup_enabled=False,
                           verifier=lambda t, r, audience: {"aud": audience, "user_id": "new"})
     assert fb.authenticate({"id_token": "x"}) is None
-    assert repos.accounts.count() == 0
+    assert repos.accounts.count() == 1
 
 
 def _fb(repos, **kw):
@@ -117,6 +131,7 @@ def _fb(repos, **kw):
 
 
 def test_firebase_pending_until_approved(repos):
+    _first_admin(repos)
     fb = _fb(repos, signup_enabled=True, requires_approval=True)
     assert fb.check({"id_token": "x"}) == (None, "pending_approval")
     a = repos.accounts.by_external_id("u1")
@@ -127,6 +142,7 @@ def test_firebase_pending_until_approved(repos):
 
 
 def test_firebase_active_when_approval_off(repos):
+    _first_admin(repos)
     assert _fb(repos, signup_enabled=True, requires_approval=False).authenticate({"id_token": "x"}).status == "active"
 
 

@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Sign in - SMS Gateway{% endblock %}
 {% block page %}login{% endblock %}
-{% block bodydata %}{% if firebase_config %} data-firebase-config="{{ firebase_config }}"{% endif %}{% endblock %}
+{% block bodydata %}{% if google %} data-google="1"{% endif %}{% endblock %}
 {% block content %}
 <section class="card narrow">
 <h1>Sign in</h1>
-{% if needs_setup %}<p class="notice">No administrator exists yet. <a href="/setup">Run first-time setup</a>.</p>{% endif %}
+{% if needs_setup %}
+<p class="notice">This server has not been set up yet. <a href="/setup">Create the first administrator</a> to continue.</p>
+</section>
+{% else %}
 <form id="login-form" autocomplete="on">
   <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
@@ -33,18 +36,18 @@
   <p class="notice">Recovery code accepted. You have <strong id="recovery-left">0</strong> recovery codes left. Generate new ones under Security after signing in.</p>
   <button type="button" id="recovery-continue">Continue</button>
 </div>
-{% if firebase_config %}
+{% if google %}
 <p class="sep">or</p>
 <button id="google-signin" type="button" class="secondary">Sign in with Google</button>
 {% endif %}
 {% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
 </section>
+{% endif %}
 {% endblock %}
 {% block scripts %}
-{% if firebase_config %}
-<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-app-compat.js') }}"></script>
-<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth-compat.js') }}"></script>
-{% endif %}
+{% if not needs_setup %}
+{% if google %}<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth.bundle.js') }}"></script>{% endif %}
 <script src="{{ url_for('web.static', filename='loginflow.js') }}"></script>
 <script src="{{ url_for('web.static', filename='login.js') }}"></script>
+{% endif %}
 {% endblock %}

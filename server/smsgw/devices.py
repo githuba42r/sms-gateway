@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 60
 MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
-_STORED_TERMINAL = ("revoked", "unregistered", "unreachable")
+_STORED_TERMINAL = ("revoked", "unregistered", "unreachable", "blocked")
 
 
 class DeviceError(Exception):
@@ -196,6 +196,24 @@ class DeviceService:
             if acct is None or acct.default_device_id != only_if:
                 return
         self._r.accounts.set_default_device(account_id, device_id)
+
+    def block(self, device: Device) -> bool:
+        """Admin action (reversible): DeviceAuth refuses it, no doorbell/probe is sent, queued jobs fail with
+        ``device_blocked``. False when it is not in a state that can be blocked (already blocked or revoked)."""
+        if device.status in ("blocked", "revoked", "unregistered"):
+            return False
+        self._r.devices.update_status(device.id, "blocked")
+        now = int(self._now())
+        for job in self._r.jobs.list_queued_for_device(device.id):
+            self._r.jobs.set_state(job.id, "failed", now, expect="queued", failure_reason="device_blocked")
+        return True
+
+    def unblock(self, device: Device) -> bool:
+        """Restores access (status ``active``; the next heartbeat re-establishes liveness). Failed jobs stay failed."""
+        if device.status != "blocked":
+            return False
+        self._r.devices.update_status(device.id, "active")
+        return True
 
     def unpair(self, device: Device) -> None:
         self._r.devices.update_status(device.id, "revoked")

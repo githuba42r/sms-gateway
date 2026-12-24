@@ -26,24 +26,4 @@
       signedIn();
     });
   });
-
-  var cfgRaw = document.body.dataset.firebaseConfig, btn = byId("google-signin");
-  if (cfgRaw && btn && window.firebase) {
-    btn.addEventListener("click", function () {
-      try {
-        if (!window.firebase.apps.length) { window.firebase.initializeApp(JSON.parse(cfgRaw)); }
-        window.firebase.auth().signInWithPopup(new window.firebase.auth.GoogleAuthProvider())
-          .then(function (cred) { return cred.user.getIdToken(); })
-          .then(function (idToken) { return SG.api("POST", "/api/v1/auth/login", { id_token: idToken }); })
-          .then(function (res) {
-            if (res.ok) { return signedIn(); }
-            var e = res.data && res.data.error;
-            SG.flash(e === "signup_disabled"
-              ? "That Google account does not match the invited email address."
-              : "Sign in failed: " + SG.errorText(res));
-          })
-          .catch(function () { SG.flash("Google sign-in failed."); });
-      } catch (e) { SG.flash("Google sign-in is misconfigured."); }
-    });
-  }
 })();

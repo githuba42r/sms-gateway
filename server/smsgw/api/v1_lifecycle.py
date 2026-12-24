@@ -13,7 +13,8 @@ from ..db.repos import Conflict, EmailTaken
 from ..invites import meta_of, user_view
 from ..mail import DEFAULT_PORTS, LOCAL_HOSTS, SECURITIES, check_header, normalise_email
 from ..ratelimit import client_key, rate_limit
-from .admin import Services, abort_json, enforce_csrf, resolve_principal, start_session
+from .admin import (Services, abort_json, enforce_csrf, require_admin_session, resolve_principal,
+                    start_session)
 
 log = logging.getLogger(__name__)
 audit = logging.getLogger("smsgw.audit")
@@ -52,11 +53,7 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
             enforce_csrf()
 
     def _admin():
-        if g.auth_via != "session":
-            abort_json(401, "authentication required")
-        if g.account.role != "admin":
-            abort_json(403, "admin only")
-        return g.account
+        return require_admin_session()
 
     def _body() -> dict:
         b = request.get_json(silent=True)
@@ -96,6 +93,8 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
             return jsonify(error="invalid", detail=str(e)), 422
         mail.update(host=host, port=port, user=user, sender=sender, security=security, password=pw)
         audit.info("smtp settings updated by account %s", g.account.id)
+        services.audit.record(g.account.id, "settings.email.update", "settings", "email",
+                              "fields=host,port,user,from,security" + (",password" if pw is not None else ""))
         return jsonify(mail.describe())
 
     @bp.delete("/api/v1/admin/email")
@@ -103,6 +102,7 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         _admin()
         mail.clear()
         audit.info("smtp settings override removed by account %s", g.account.id)
+        services.audit.record(g.account.id, "settings.email.delete", "settings", "email")
         return jsonify(mail.describe())
 
     @bp.post("/api/v1/admin/email/test")
@@ -191,15 +191,10 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         was = bool(acct.totp_enabled)
         services.twofactor.reset(account_id)
         audit.warning("totp disabled for account %s by admin %s (was_enabled=%s)", account_id, admin.id, was)
+        services.audit.record(admin.id, "user.disable_totp", "user", account_id, f"was_enabled={was}")
         return jsonify(ok=True, was_enabled=was)
 
     # ---------------- invitations (admin) ----------------
-    @bp.get("/api/v1/admin/users")
-    def users_list():
-        _admin()
-        return jsonify(users=[user_view(a) for a in services.repos.accounts.list_all()],
-                       smtp_configured=mail.configured())
-
     def _invite_result(acct, link):
         out = {"id": acct.id, "emailed": link is None}
         if link is not None:
@@ -220,6 +215,7 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         except Conflict:
             return jsonify(error="username taken"), 409
         audit.info("account %s invited by admin %s", acct.id, admin.id)
+        services.audit.record(admin.id, "user.invite", "user", acct.id, f"role={acct.role}")
         return jsonify(_invite_result(acct, link)), 201
 
     @bp.post("/api/v1/admin/users/<account_id>/resend-invite")
@@ -231,6 +227,7 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
             acct = services.repos.accounts.get(account_id)
             return (jsonify(error="not found"), 404) if acct is None else (jsonify(error="not_invited"), 409)
         audit.info("invitation for account %s resent by admin %s", account_id, admin.id)
+        services.audit.record(admin.id, "user.invite_resend", "user", account_id)
         return jsonify(_invite_result(*res))
 
     @bp.delete("/api/v1/admin/users/<account_id>/invite")
@@ -242,6 +239,7 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         if res is False:
             return jsonify(error="not_invited", detail="only invitations that were not accepted can be revoked"), 409
         audit.info("invitation for account %s revoked by admin %s", account_id, admin.id)
+        services.audit.record(admin.id, "user.invite_revoke", "user", account_id)
         return jsonify(ok=True)
 
     return bp

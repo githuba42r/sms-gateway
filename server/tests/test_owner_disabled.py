@@ -5,7 +5,7 @@ import pytest
 
 from smsgw.jobs import JobError
 
-from e2e_helpers import DeviceClient, admin_session, make_app
+from e2e_helpers import DeviceClient, make_app, user_session
 from jobs.conftest import Clock
 
 
@@ -13,13 +13,13 @@ def _setup(tmp_path):
     clock = Clock()
     app, fcm, hook = make_app(tmp_path, clock)
     c = app.test_client()
-    csrf = admin_session(c)
+    csrf = user_session(c)
     qr = json.loads(c.post("/api/v1/devices/pair", headers=csrf).json["payload_json"])
     dev = DeviceClient(c, clock)
     assert dev.register(qr["token"]).status_code == 201
     c.put("/api/v1/account/default-device", json={"device_id": dev.device_id}, headers=csrf)
     ns = app.extensions["smsgw"]
-    acct = ns.repos.accounts.list_all()[0]
+    acct = ns.repos.accounts.by_username("alice")
     return app, c, csrf, dev, clock, fcm, hook, ns, acct
 
 
