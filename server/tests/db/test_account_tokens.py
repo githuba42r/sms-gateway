@@ -228,3 +228,34 @@ def test_migration_0005_converts_rejected_accounts_with_data_to_disabled(db_url)
     eng.dispose()
     assert rows["act"] == ("active", 50) and rows["rejdev"] == ("disabled", 50)
     assert rows["rejnone"] == ("rejected", None) and rows["pend"] == ("pending", None)
+
+
+def test_live_peek_and_consume_by_id(repos):
+    a = repos.accounts.create("a", status="invited", email="a@example.com", now=1)
+    tid = repos.account_tokens.issue(a.id, "invite", "h1", expires_ts=100, now=1)
+    t = repos.account_tokens
+    assert t.live_by_hash("h1", ("invite",), 50).id == tid and t.live_by_hash("h1", ("invite",), 50).id == tid   # peek: no use
+    assert t.live_by_hash("h1", ("verify_email",), 50) is None and t.live_by_hash("h1", ("invite",), 100) is None
+    assert t.live_by_id(tid, "invite", 50).id == tid and t.live_by_id(tid, "verify_email", 50) is None
+    assert t.consume_by_id(tid, "verify_email", 50) is None and t.consume_by_id(tid, "invite", 100) is None
+    won = t.consume_by_id(tid, "invite", 50)
+    assert won.id == tid and won.used_ts == 50
+    assert t.consume_by_id(tid, "invite", 50) is None and t.live_by_id(tid, "invite", 50) is None
+    t.unconsume(tid)
+    assert t.live_by_id(tid, "invite", 50) is not None
+    new = t.issue(a.id, "invite", "h2", expires_ts=100, now=2)             # a replacement kills the old token
+    assert t.live_by_id(tid, "invite", 50) is None and t.live_by_id(new, "invite", 50) is not None
+
+
+def test_consume_by_id_has_one_winner_under_concurrency(repos):
+    a = repos.accounts.create("a", status="invited", email="a@example.com", now=1)
+    tid = repos.account_tokens.issue(a.id, "invite", "h1", expires_ts=100, now=1)
+    out, barrier = [], threading.Barrier(8)
+
+    def go():
+        barrier.wait()
+        out.append(repos.account_tokens.consume_by_id(tid, "invite", 5) is not None)
+    ts = [threading.Thread(target=go) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert out.count(True) == 1

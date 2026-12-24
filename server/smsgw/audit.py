@@ -10,7 +10,7 @@ from .db.repos import AuditEntry, AuditRepo
 from .db.sql_common import new_id
 
 log = logging.getLogger("smsgw.audit")
-_SAFE = re.compile(r"[^A-Za-z0-9_.,:;=@ \-]")
+_SAFE = re.compile(r"[^A-Za-z0-9_.,:;=@* \-]")
 
 
 class AuditLog:

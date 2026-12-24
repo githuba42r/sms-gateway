@@ -7,8 +7,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from flask import Blueprint, abort, g, jsonify, redirect, render_template, request
+from flask import Blueprint, abort, g, jsonify, make_response, redirect, render_template, request
 
+from ..inviteclaim import COOKIE as CLAIM_COOKIE
+from ..mail import mask_email
 from .admin import Services, resolve_principal
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -22,7 +24,7 @@ FIREBASE_CONNECT = ("https://identitytoolkit.googleapis.com https://securetoken.
 _SETUP_OPEN = ("/setup", "/healthz")
 _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/api/v1/auth/login/totp",
                         "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup",
-                        "/api/v1/auth/invite/accept", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover"}
+                        "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover"}
 
 
 def firebase_sdk_available() -> bool:
@@ -109,8 +111,19 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         if _session_account() is not None:
             return redirect("/")
         setup = needs_setup()
-        return _public_page("login.html", signup_enabled=services.auth.signup_enabled(), needs_setup=setup,
-                            google=(not setup) and firebase_login_ready())
+        google = (not setup) and firebase_login_ready()
+        # an invitation claim (invite page, "Continue with Google") is shown only while it is valid AND Google
+        # sign-in is offered; anything else is ignored and the cookie cleared
+        cookie = request.cookies.get(CLAIM_COOKIE)
+        claimed = None
+        if cookie and google:
+            target = services.lifecycle.claim_account(services.claims.verify(cookie))
+            claimed = mask_email(target.email) if target is not None else None
+        resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
+                                          needs_setup=setup, google=google, claimed_email=claimed))
+        if cookie and claimed is None:
+            services.claims.clear(resp)
+        return resp
 
     @bp.get("/setup")
     def setup_page():

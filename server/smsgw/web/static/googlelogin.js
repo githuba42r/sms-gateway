@@ -27,9 +27,20 @@
   }
   var SERVER = {
     pending_approval: "Your account is waiting for administrator approval.",
-    signup_disabled: "No account exists for this Google user and signups are closed.",
+    signup_disabled: "Signups are closed and this Google account has no invitation. Open your invitation link and choose Continue with Google, or ask an admin to invite this address.",
+    google_email_unverified: "Google has not verified the email address of this Google account, so it cannot be used to accept an invitation. Verify the address with Google or choose another Google account.",
+    invitation_expired: "This invitation is no longer valid (it was already used, replaced, revoked or has expired). Ask an administrator to send a new invitation.",
     setup_required: "This server has not been set up yet."
   };
+
+  // signup_disabled names the caller's OWN Google address (masked by the server) and explains the invitation route
+  function serverMessage(code, data) {
+    if (code === "signup_disabled" && data && typeof data.google_email === "string" && data.google_email) {
+      return "You signed in as " + data.google_email + ". Signups are closed and this Google account has no " +
+        "invitation. Open your invitation link and choose Continue with Google, or ask an admin to invite this address.";
+    }
+    return SERVER[code] || "Sign in failed.";
+  }
 
   function create(env) {
     var ui = env.ui, state = "idle", initPromise = null;     // idle | loading | ready | unconfigured | nosdk | failed
@@ -64,7 +75,7 @@
       }).then(function (res) {
         if (res.ok) { return ui.done(res); }
         var e = res.data && res.data.error;
-        return ui.flash(SERVER[e] || "Sign in failed.");
+        return ui.flash(serverMessage(e, res.data));
       }).catch(function (err) {
         var code = err && err.code;
         ui.flash(messageFor(code) || "Google sign-in failed.");

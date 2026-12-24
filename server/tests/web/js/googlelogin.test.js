@@ -78,9 +78,34 @@ for (const [code, re] of [["auth/popup-blocked", /blocked the .*popup/i], ["auth
 }
 
 test("server answers map to messages", async () => {
-  for (const [err, re] of [["pending_approval", /waiting for administrator/], ["signup_disabled", /signups are closed/],
+  for (const [err, re] of [["pending_approval", /waiting for administrator/], ["signup_disabled", /Signups are closed/],
                            ["setup_required", /not been set up/]]) {
     const h = harness({ post: { status: 403, ok: false, data: { error: err } } });
+    await h.g.init();
+    await h.g.click();
+    assert.match(h.events.find((e) => e[0] === "flash")[1], re);
+  }
+});
+
+test("signup_disabled names the caller's masked Google address and explains the invitation route", async () => {
+  const h = harness({ post: { status: 403, ok: false, data: { error: "signup_disabled", google_email: "g***@gmail.com" } } });
+  await h.g.init();
+  await h.g.click();
+  const m = h.events.find((e) => e[0] === "flash")[1];
+  assert.strictEqual(m, "You signed in as g***@gmail.com. Signups are closed and this Google account has no invitation. " +
+    "Open your invitation link and choose Continue with Google, or ask an admin to invite this address.");
+});
+
+test("signup_disabled without an address still explains the invitation route", async () => {
+  const h = harness({ post: { status: 403, ok: false, data: { error: "signup_disabled" } } });
+  await h.g.init();
+  await h.g.click();
+  assert.match(h.events.find((e) => e[0] === "flash")[1], /Open your invitation link and choose Continue with Google/);
+});
+
+test("google_email_unverified and invitation_expired have their own messages", async () => {
+  for (const [code, re] of [["google_email_unverified", /has not verified the email/], ["invitation_expired", /no longer valid/]]) {
+    const h = harness({ post: { status: 403, ok: false, data: { error: code } } });
     await h.g.init();
     await h.g.click();
     assert.match(h.events.find((e) => e[0] === "flash")[1], re);

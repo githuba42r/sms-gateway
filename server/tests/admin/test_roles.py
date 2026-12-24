@@ -19,6 +19,7 @@ ROUTES = {
     ("GET", "/api/v1/auth/firebase-config"): "public",
     ("POST", "/api/v1/auth/login/totp"): "public", ("POST", "/api/v1/auth/login/totp/email-recovery"): "public",
     ("POST", "/api/v1/auth/signup"): "public", ("POST", "/api/v1/auth/invite/accept"): "public",
+    ("POST", "/api/v1/auth/invite/claim"): "public", ("DELETE", "/api/v1/auth/invite/claim"): "public",
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
     ("GET", "/static/<path:filename>"): "public",
     # ---- device (signature auth) ----

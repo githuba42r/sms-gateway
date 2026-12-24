@@ -64,7 +64,8 @@
 </form>
 {% call more() %}
 <ul>
-  <li><strong>Signup off:</strong> create accounts yourself with <em>Create / invite user</em> on <a href="/admin/users">Users</a> (username, email, role) and <em>Create invitation</em>. The person opens the one-time invitation link and sets a password (or continues with Google when step 4 is on).</li>
+  <li><strong>Signup off:</strong> create accounts yourself with <em>Create / invite user</em> on <a href="/admin/users">Users</a> (username, email, role) and <em>Create invitation</em>. The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses <strong>Continue with Google</strong> and signs in with <strong>any</strong> Google account.</li>
+  <li><strong>Closed signup blocks anonymous signups only.</strong> An invitation link authorises exactly <em>one</em> claim, by a password or by any Google account (its email need not match the invited address). Accepted risk: anyone who obtains the unused link before the invitee can claim the account, the same trust as setting a password through the link. Revoke or <em>Resend</em> on Users to kill a link; the account owner is emailed (masked Google address) when a Google account accepts.</li>
   <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; <em>Resend</em> replaces it.</li>
   <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press <em>Approve</em>. Until then they cannot sign in.</li>
 </ul>
@@ -102,8 +103,8 @@
 </div>
 <h3>How Google users get an account</h3>
 <ul>
-  <li>A first-time Google user is created as a new account under the signup policy of step 3 (closed signup: refused with &ldquo;signups are closed&rdquo;; approval on: waits for you).</li>
-  <li>A Google email <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, and only through its verified email.</li>
+  <li>A first-time Google user with <strong>no invitation</strong> is created as a new account under the signup policy of step 3 (closed signup: refused with &ldquo;signups are closed&rdquo;, naming their masked Google address; approval on: waits for you).</li>
+  <li>A Google account <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, either through the invitation link (<strong>Continue with Google</strong> on the invitation page, then <em>any</em> verified Google account on the login page, single use, 10-minute claim) or because the Google account&rsquo;s verified email equals the invited address.</li>
   <li>The Firebase project must match the one saved here: a token from another project is rejected.</li>
 </ul>
 {% endcall %}

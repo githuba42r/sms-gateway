@@ -204,6 +204,27 @@ class AccountLifecycle:
         return fresh
 
 
+    def claim_target(self, raw: object) -> Optional[tuple[Account, AccountToken]]:
+        """Read-only: the invited account and live invitation token behind an invitation link, else None.
+        Nothing is consumed; the token is only consumed when the Google login that follows completes."""
+        if not isinstance(raw, str) or not 20 <= len(raw) <= 200:
+            return None
+        tok = self._repos.account_tokens.live_by_hash(hash_token(raw), ("invite",), int(self._now()))
+        acct = self._repos.accounts.get(tok.account_id) if tok else None
+        if tok is None or acct is None or acct.status != "invited":
+            return None
+        return acct, tok
+
+    def claim_account(self, claim) -> Optional[Account]:
+        """The invited account a claim cookie still points at (same live token, account still invited), else None."""
+        if claim is None:
+            return None
+        tok = self._repos.account_tokens.live_by_id(claim.token_id, "invite", int(self._now()))
+        acct = self._repos.accounts.get(claim.account_id)
+        if tok is None or tok.account_id != claim.account_id or acct is None or acct.status != "invited":
+            return None
+        return acct
+
     # ---- email change ----
     def request_email_change(self, acct: Account, new_email: str) -> bool:
         """Mails a verification link to the NEW address. True if a link was sent. An address that belongs to

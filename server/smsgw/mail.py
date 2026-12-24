@@ -52,6 +52,17 @@ def normalise_email(value: object) -> str:
     return v.lower()
 
 
+def mask_email(value: object) -> Optional[str]:
+    """``philg@a42r.com`` -> ``ph***@a42r.com`` (``g***@gmail.com`` for a short local part), or None when the value
+    is not an email address. Used where a person is told about THEIR OWN address without spelling it out."""
+    try:
+        norm = normalise_email(value)
+    except ValueError:
+        return None
+    local, _, domain = norm.partition("@")
+    return f"{local[:1 if len(local) < 4 else 2]}***@{domain}"
+
+
 def check_header(name: str, value: str) -> str:
     if not isinstance(value, str) or "\r" in value or "\n" in value or "\0" in value:
         raise ValueError(f"illegal characters in {name}")

@@ -76,8 +76,31 @@ finish with [`POST /api/v1/auth/login/totp`](#post-apiv1authlogintotp).
 
 **public.** Body `{"id_token":"<Firebase ID token>"}`. The token is verified server-side with the *current* Firebase
 project id as audience (editable at run time, no restart). Rate limit as for login. `200` as a normal login;
-`401 invalid credentials` (Google sign-in off, bad token, blocked user); `403 pending_approval | signup_disabled`;
-`409 setup_required` (no administrator yet: Google can never create the first account).
+`401 invalid credentials` (Google sign-in off, bad token, blocked user); `403 pending_approval | signup_disabled |
+google_email_unverified | invitation_expired`; `409 setup_required` (no administrator yet: Google can never create the first account).
+
+`403 signup_disabled` also carries `"google_email": "g***@gmail.com"` (the caller's OWN Google address, masked) when the token has one.
+An **invitation claim** (cookie `smsgw_invite_claim`, see [`POST /api/v1/auth/invite/claim`](#post-apiv1authinviteclaim)) changes the
+evaluation order: (a) a Google uid already linked to an account logs in normally; (b) else a valid claim links THAT invited account to
+this Google user (needs `email_verified: true`, else `403 google_email_unverified`; the Google email need not equal the invited one;
+the invitation is consumed atomically, so concurrent claims have one winner; a replaced, revoked, used or expired invitation or an
+account no longer `invited` gives `403 invitation_expired`); (c) else an invited account whose address equals the verified Google
+email links; (d) else the signup rules (`signup_disabled`). The claim is single use: the response clears the cookie on every
+terminal outcome.
+
+### `POST /api/v1/auth/invite/claim`
+
+**public**, JSON only, no CSRF token (the invitation token is the credential). Rate limit 20/hour per client IP. Body `{"token": "<invitation token>"}`.
+Checks that the invitation is live and its account is still `invited` **without consuming it**, then sets the claim cookie
+`smsgw_invite_claim` (signed with its own key and purpose, payload account id + token row id + expiry, never the raw token;
+`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=600`, `Secure` when `PUBLIC_URL` is https; a new claim replaces an older one) and answers
+`200 {"ok": true, "masked_email": "ph***@example.com", "next": "/login"}`. A dead token (unknown, used, expired, revoked, replaced, account
+not invited) answers the same `400 {"error":"invalid_or_expired", ...}` as [`invite/accept`](#post-apiv1authinviteaccept). The login page then
+shows a banner and [`POST /api/v1/auth/login/firebase`](#post-apiv1authloginfirebase) consumes the claim. While no administrator exists: `409 setup_required`.
+
+### `DELETE /api/v1/auth/invite/claim`
+
+**public**, no CSRF. Clears the claim cookie: `200 {"ok": true}` (used by the login page's Cancel).
 
 ### `GET /api/v1/auth/firebase-config`
 

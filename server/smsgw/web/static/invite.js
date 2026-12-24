@@ -11,6 +11,16 @@
     byId("invite-done").hidden = false;
   }
 
+  var gbtn = byId("invite-google");
+  if (gbtn) {
+    var claimer = window.SGInviteClaim.create({
+      api: SG.api,
+      ui: { flash: function (m) { SG.flash(m); }, busy: function (b) { gbtn.disabled = !!b; },
+            redirect: function (url) { window.location.assign(url); } }
+    });
+    gbtn.addEventListener("click", function () { claimer.claim(token); });
+  }
+
   byId("invite-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target;

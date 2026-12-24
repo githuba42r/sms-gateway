@@ -21,6 +21,11 @@ _NOTICES = {
                        "invalidated. A new authenticator must be set up."),
     "invitation_accepted": ("Your invitation was accepted",
                             "The invitation for the account {name} was accepted and the account is now active."),
+    "invitation_accepted_google": ("Your invitation was accepted with a Google account",
+                                   "The invitation for the account {name} was accepted by the Google account "
+                                   "{google_email} and the account is now active, signed in with Google. If that "
+                                   "was not you or someone you trust, contact the administrator of this server "
+                                   "straight away so the account can be reviewed."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
 }
@@ -39,6 +44,8 @@ class SecurityNotifier:
             log.warning("notify: %s notice not queued: %s", kind, type(e).__name__)
 
     def _send(self, kind: str, acct, info: dict) -> None:
+        if kind == "invitation_accepted" and info.get("via") == "google_claim" and info.get("google_email"):
+            kind = "invitation_accepted_google"
         notice = _NOTICES.get(kind)
         if notice is None or acct is None:
             return
@@ -48,7 +55,8 @@ class SecurityNotifier:
         if kind == "email_changed" and new and new.strip().lower() != (acct.email or "").strip().lower():
             to.append(new)                                 # the new address is told even if the old was unverified
         subject, body = notice
-        text = body.format(name=acct.username, new_email=new or "") + \
+        text = body.format(name=acct.username, new_email=new or "",
+                                                    google_email=info.get("google_email") or "") + \
             _FOOTER.format(url=self._settings.public_url.rstrip("/"))
         for addr in to:
             self._mail.send(addr, f"[SMS Gateway] {subject}", text)

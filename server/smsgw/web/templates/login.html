@@ -9,6 +9,12 @@
 <p class="notice">This server has not been set up yet. <a href="/setup">Create the first administrator</a> to continue.</p>
 </section>
 {% else %}
+{% if claimed_email %}
+<div id="invite-claim-banner" class="notice">
+  <p>Accepting the invitation for <strong>{{ claimed_email }}</strong> &mdash; sign in with any Google account to finish.</p>
+  <button type="button" id="claim-cancel" class="secondary">Cancel</button>
+</div>
+{% endif %}
 <form id="login-form" autocomplete="on">
   <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>

@@ -4,12 +4,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import time
+from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
 from .db.repos import Account, AccountRepo, Conflict, SettingsRepo
-from .mail import normalise_email
+from .mail import mask_email, normalise_email
 
 PBKDF2_ITERATIONS = 600_000
 MAX_FAILURES = 5
@@ -94,6 +96,23 @@ def _val(v):
     return v() if callable(v) else v
 
 
+@dataclass(frozen=True)
+class FirebaseResult:
+    account: Optional[Account]
+    reason: Optional[str]
+    google_email: Optional[str] = None     # the caller's OWN Google address, masked (only for signup_disabled)
+    via: Optional[str] = None              # "google_claim" when an invitation claim linked the account
+    claim_spent: bool = False              # the claim cookie (if any) reached a terminal outcome: clear it
+
+
+def _emailed(tok) -> bool:
+    try:
+        d = json.loads(tok.meta or "{}")
+    except ValueError:
+        return False
+    return isinstance(d, dict) and d.get("emailed") is True
+
+
 class FirebaseIdentity:
     def __init__(self, project_id, accounts: AccountRepo, *, signup_enabled=False,
                  requires_approval=True,
@@ -108,34 +127,46 @@ class FirebaseIdentity:
         self._verifier = verifier
         self._request = request
 
-    def check(self, credentials: dict) -> tuple[Optional[Account], Optional[str]]:
+    def check(self, credentials: dict, claim=None) -> tuple[Optional[Account], Optional[str]]:
         """(account, None) on success, else (None, reason). reason 'pending_approval' means
         the token is valid but the account awaits an admin."""
+        r = self.check_ex(credentials, claim)
+        return r.account, r.reason
+
+    def check_ex(self, credentials: dict, claim=None) -> FirebaseResult:
+        """Like ``check`` plus the details the login endpoint reports. ``claim`` is a verified invitation claim
+        (``inviteclaim.Claim``): evaluation order is (a) uid already linked -> normal login, (b) valid claim ->
+        link THAT invited account, (c) email-equal invited account, (d) signup rules."""
+        spent = claim is not None
         token = credentials.get("id_token")
         if not isinstance(token, str) or not token:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
         project_id = _val(self._project_id_src)
         if not project_id:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
         try:
             req = self._request if self._request is not None else (
                 _default_request() if self._verifier is _default_verifier else None)
             claims = self._verifier(token, req, audience=project_id)
         except Exception:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
         if not claims or claims.get("aud") != project_id:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
         uid = claims.get("user_id") or claims.get("uid") or claims.get("sub")
         if not uid:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
+        masked = mask_email(claims.get("email")) if isinstance(claims.get("email"), str) else None
         acct = self._accounts.by_external_id(uid)
+        via = None
+        if acct is None and claim is not None:
+            return self._claim_link(claims, uid, claim, masked)
         if acct is None:
             acct = self._link_invited(claims, uid)
         if acct is None:
             if not _val(self._signup_enabled):
-                return None, "signup_disabled"
+                return FirebaseResult(None, "signup_disabled", masked)
             if not any(a.role == "admin" for a in self._accounts.list_all()):
-                return None, "setup_required"   # Google must never create the first account: /setup comes first
+                return FirebaseResult(None, "setup_required")   # Google must never create the first account: /setup comes first
             status = "pending" if _val(self._requires_approval) else "active"
             try:
                 acct = self._accounts.create(f"{FIREBASE_PREFIX}{uid}", status=status,
@@ -143,10 +174,44 @@ class FirebaseIdentity:
             except Conflict:
                 acct = self._accounts.by_external_id(uid)
         if acct is None:
-            return None, "invalid"
+            return FirebaseResult(None, "invalid")
         if acct.status == "pending":
-            return None, "pending_approval"
-        return (acct, None) if acct.status == "active" else (None, "invalid")
+            return FirebaseResult(None, "pending_approval", claim_spent=spent)
+        if acct.status == "active":
+            return FirebaseResult(acct, None, via=via, claim_spent=spent)
+        return FirebaseResult(None, "invalid", claim_spent=spent)
+
+    def _claim_link(self, claims: dict, uid: str, claim, masked: Optional[str]) -> FirebaseResult:
+        """The invitation claim authorises linking THIS Google user to the claimed invited account, whatever the
+        Google email is. Needs a verified Google email, a still-live token (consumed atomically, so concurrent
+        claims have exactly one winner) and an account that is still ``invited``."""
+        if claims.get("email_verified") is not True:
+            return FirebaseResult(None, "google_email_unverified", claim_spent=True)
+        dead = FirebaseResult(None, "invitation_expired", claim_spent=True)
+        if self._tokens is None:
+            return dead
+        tok = self._tokens.consume_by_id(claim.token_id, "invite", int(self._now()))
+        if tok is None or tok.account_id != claim.account_id:
+            if tok is not None:
+                self._tokens.unconsume(tok.id)                  # a token that does not belong to the claim: untouched
+            return dead
+        cand = self._accounts.get(claim.account_id)
+        if cand is None or cand.status != "invited":
+            return dead
+        try:
+            won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid,
+                                                  email_verified=_emailed(tok))
+        except Conflict:
+            self._tokens.unconsume(tok.id)                      # a failed activation must not burn the invitation
+            return FirebaseResult(None, "invalid", claim_spent=True)
+        if not won:
+            return dead
+        fresh = self._accounts.get(cand.id)
+        if fresh is None:
+            return FirebaseResult(None, "invalid", claim_spent=True)
+        if self._on_event is not None:
+            self._on_event("invitation_accepted", fresh, via="google_claim", google_email=masked)
+        return FirebaseResult(fresh, None, masked, via="google_claim", claim_spent=True)
 
     def authenticate(self, credentials: dict) -> Optional[Account]:
         return self.check(credentials)[0]

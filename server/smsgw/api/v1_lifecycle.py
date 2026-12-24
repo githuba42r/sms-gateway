@@ -7,11 +7,11 @@ import hmac
 import logging
 from typing import Any
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, make_response, request
 
 from ..db.repos import Conflict, EmailTaken
 from ..invites import meta_of, user_view
-from ..mail import DEFAULT_PORTS, LOCAL_HOSTS, SECURITIES, check_header, normalise_email
+from ..mail import DEFAULT_PORTS, LOCAL_HOSTS, SECURITIES, check_header, mask_email, normalise_email
 from ..ratelimit import client_key, rate_limit
 from .admin import (Services, abort_json, enforce_csrf, require_admin_session, resolve_principal,
                     start_session)
@@ -21,7 +21,7 @@ audit = logging.getLogger("smsgw.audit")
 
 # Token-authenticated endpoints: the one-time token in the body is the credential, so they need no CSRF token
 # (a signed-in admin opening an invitation link in the same browser must still be able to use it).
-PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "verify_email", "totp_email_recovery", "totp_recover"}
+PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "invite_claim", "invite_claim_clear", "verify_email", "totp_email_recovery", "totp_recover"}
 INVALID_LINK = {"error": "invalid_or_expired", "detail": "this link is invalid, already used or has expired"}
 
 
@@ -137,6 +137,25 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         return jsonify(account={"id": acct.id, "username": acct.username, "role": acct.role,
                                 "status": acct.status, "created_ts": acct.created_ts},
                        csrf_token=start_session(acct))
+
+    @bp.post("/api/v1/auth/invite/claim")
+    def invite_claim():
+        """The invitation link authorises ONE Google sign-in with any Google account: validates the token is live
+        (nothing consumed) and sets the short-lived signed claim cookie the login page and login endpoint use."""
+        rate_limit(services, f"inviteclaim:ip:{client_key()}", 20, 3600)
+        target = services.lifecycle.claim_target(_body().get("token"))
+        if target is None:
+            return jsonify(INVALID_LINK), 400
+        acct, tok = target
+        resp = make_response(jsonify(ok=True, masked_email=mask_email(acct.email), next="/login"))
+        services.claims.set(resp, acct.id, tok.id)
+        return resp
+
+    @bp.delete("/api/v1/auth/invite/claim")
+    def invite_claim_clear():
+        resp = make_response(jsonify(ok=True))
+        services.claims.clear(resp)
+        return resp
 
     @bp.post("/api/v1/auth/verify-email")
     def verify_email():

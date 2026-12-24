@@ -20,6 +20,7 @@ from ..db.repos import Account, Conflict, Repos
 from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LocalIdentity,
                         SetupRequired)
 from ..invites import AccountLifecycle
+from ..inviteclaim import COOKIE as CLAIM_COOKIE, InviteClaims
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
@@ -53,6 +54,7 @@ class Services:
     auth: AuthConfig = None  # type: ignore[assignment]
     audit: AuditLog = None  # type: ignore[assignment]
     useradmin: UserActions = None  # type: ignore[assignment]
+    claims: InviteClaims = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -84,7 +86,8 @@ class Services:
                                     recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),
                                     on_event=notifier),
                    mail, lifecycle, auth, AuditLog(repos.audit, now),
-                   UserActions(repos, mail, AuditLog(repos.audit, now)))
+                   UserActions(repos, mail, AuditLog(repos.audit, now)),
+                   InviteClaims(master_key, now, secure=settings.public_url.lower().startswith("https://")))
 
 
 def start_session(acct: Account) -> str:
@@ -231,17 +234,32 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         return jsonify(account=_public(acct), csrf_token=_login(acct))
 
     def _firebase_login(b):
-        """Google (Firebase) sign-in: the ID token is verified server-side against the CURRENT project id."""
+        """Google (Firebase) sign-in: the ID token is verified server-side against the CURRENT project id.
+        An invitation claim cookie (invite page, "Continue with Google") authorises linking the invited account
+        to ANY verified Google account; it is single use and cleared on every terminal outcome."""
         if not services.auth.firebase_enabled():
             return jsonify(error="invalid credentials"), 401
-        acct, reason = services.firebase.check(b)
-        if reason == "pending_approval":
-            return jsonify(error="pending_approval"), 403
-        if reason == "signup_disabled":
-            return jsonify(error="signup_disabled"), 403
-        if acct is None:
-            return jsonify(error="invalid credentials"), 401
-        return jsonify(account=_public(acct), csrf_token=_login(acct))
+        cookie = request.cookies.get(CLAIM_COOKIE)
+        claim = services.claims.verify(cookie) if cookie else None
+        res = services.firebase.check_ex(b, claim)
+        if res.reason == "pending_approval":
+            resp = make_response(jsonify(error="pending_approval"), 403)
+        elif res.reason == "signup_disabled":
+            resp = make_response(jsonify(error="signup_disabled",
+                                         **({"google_email": res.google_email} if res.google_email else {})), 403)
+        elif res.reason in ("google_email_unverified", "invitation_expired"):
+            resp = make_response(jsonify(error=res.reason), 403)
+        elif res.account is None:
+            resp = make_response(jsonify(error="invalid credentials"), 401)
+        else:
+            if res.via == "google_claim":
+                services.audit.record(res.account.id, "user.invite.accept", "user", res.account.id,
+                                      f"via=google_claim google={res.google_email or '-'}")
+            resp = make_response(jsonify(account=_public(res.account), csrf_token=_login(res.account)))
+        # a bad/expired/forged cookie is cleared too; a rejected ID token (reason invalid) leaves a good claim alone
+        if cookie and (res.claim_spent or claim is None):
+            services.claims.clear(resp)
+        return resp
 
     @bp.post("/api/v1/auth/login/firebase")
     def login_firebase():
