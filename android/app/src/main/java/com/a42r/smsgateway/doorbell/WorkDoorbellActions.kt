@@ -6,9 +6,11 @@ class WorkDoorbellActions(
     private val sync: () -> Unit,
     private val heartbeatNow: () -> Unit,
     private val unpairNow: (String) -> Unit = {},
+    private val contactsNow: () -> Unit = {},
 ) : DoorbellActions {
     override fun enqueueSend() = send()
     override fun requestSync() = sync()
     override fun requestPing() = heartbeatNow()
+    override fun requestContacts() = contactsNow()
     override fun unpair(deviceId: String) = unpairNow(deviceId)
 }

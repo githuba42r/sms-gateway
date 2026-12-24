@@ -6,6 +6,7 @@ import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import com.a42r.smsgateway.contacts.ContactsWorkSpec
 import com.a42r.smsgateway.heartbeat.HeartbeatNowPolicy
 import com.a42r.smsgateway.heartbeat.HeartbeatSettings
 import androidx.work.NetworkType
@@ -83,11 +84,43 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(HEARTBEAT_RETRY, ExistingWorkPolicy.REPLACE, req)
     }
 
+    // ---- contacts sync (Task 42) ----
+
+    /** Daily, flex 2 h, needs network and a not-low battery. KEEP: repeated app starts never reset its timing. */
+    fun scheduleContactsPeriodic(context: Context) {
+        val req = PeriodicWorkRequestBuilder<ContactsSyncWorker>(ContactsWorkSpec.PERIOD_HOURS, TimeUnit.HOURS, ContactsWorkSpec.FLEX_HOURS, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.PERIODIC_POLICY, req)
+    }
+
+    /** Expedited unique `contacts-sync`; KEEP dedupes against a queued or running sync (doorbell, observer, button, grant). */
+    fun enqueueContactsNow(context: Context) {
+        val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.NOW_POLICY, req)
+    }
+
+    /** After a 429: a delayed (not expedited) run once the server's Retry-After has passed. */
+    fun enqueueContactsRetry(context: Context, afterS: Long) {
+        val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.RETRY_NAME, ExistingWorkPolicy.REPLACE, req)
+    }
+
+    fun cancelContactsPeriodic(context: Context) { WorkManager.getInstance(context).cancelUniqueWork(ContactsWorkSpec.PERIODIC_NAME) }
+
+    fun cancelContactsOneTime(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME)
+    }
+
     /** Unpair: no queued work may talk to the old server. */
     fun cancelAll(context: Context) {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(SEND); wm.cancelUniqueWork(REPORT); wm.cancelUniqueWork(TOKEN_SYNC)
         wm.cancelUniqueWork(HEARTBEAT); wm.cancelUniqueWork(HEARTBEAT_NOW); wm.cancelUniqueWork(HEARTBEAT_RETRY)
+        wm.cancelUniqueWork(ContactsWorkSpec.PERIODIC_NAME); cancelContactsOneTime(context)
     }
 }
 

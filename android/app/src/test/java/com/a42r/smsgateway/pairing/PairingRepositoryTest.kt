@@ -220,6 +220,15 @@ class PairingRepositoryTest {
         assertEquals(1, maxActive)
         assertEquals(2, api.requests.size)
     }
+    @Test fun everyWipeForgetsContactsSyncState() = runTest {
+        var forgotten = 0
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, deviceName = "n", model = "m", nowSeconds = { 1000 },
+            forgetContacts = { forgotten++ })
+        r.pair(payload); val afterPair = forgotten     // pairing wipes the old pairing first
+        r.unpair(); assertEquals(afterPair + 1, forgotten)
+        store.current = Pairing("dev", "a", "k", "https://sms.example.com", "PEM", null)
+        r.removedByServer("dev"); assertEquals(afterPair + 2, forgotten)
+    }
 }
 
 /** Task 47: wipe because the server removed this phone. */

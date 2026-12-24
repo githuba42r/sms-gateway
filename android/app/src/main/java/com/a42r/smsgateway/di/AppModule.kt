@@ -42,6 +42,13 @@ import com.a42r.smsgateway.heartbeat.HeartbeatRunner
 import com.a42r.smsgateway.heartbeat.HeartbeatSettings
 import com.a42r.smsgateway.heartbeat.HeartbeatStore
 import com.a42r.smsgateway.work.WorkScheduler
+import com.a42r.smsgateway.contacts.AndroidContactsReader
+import com.a42r.smsgateway.contacts.AndroidContactsWatcher
+import com.a42r.smsgateway.contacts.ContactsCoordinator
+import com.a42r.smsgateway.contacts.ContactsReader
+import com.a42r.smsgateway.contacts.ContactsSyncStore
+import com.a42r.smsgateway.contacts.ContactsUploader
+import com.a42r.smsgateway.contacts.ContactsWork
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -78,12 +85,27 @@ object AppModule {
     @Provides @Singleton fun reporter(api: GatewayApi, ledger: JobLedger, state: GatewayState) = JobReporter(api, ledger, state)
     @Provides @Singleton fun runner(api: GatewayApi, sms: SmsManagerGateway, ledger: JobLedger, reporter: JobReporter, state: GatewayState, limiter: SendLimiter) =
         SendRunner(api, SmsSender(sms, ledger, limiter), ledger, reporter, state)
-    @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>) =
+    @Provides @Singleton fun contactsReader(@ApplicationContext c: Context): ContactsReader = AndroidContactsReader(c)
+    @Provides @Singleton fun contactsStore(@ApplicationContext c: Context) = ContactsSyncStore(PrefsKv(c, "gw_state"))
+    @Provides @Singleton fun contactsCoordinator(@ApplicationContext c: Context, reader: ContactsReader, store: PairingStore, cs: ContactsSyncStore,
+                                                 self: dagger.Lazy<ContactsCoordinator>) = ContactsCoordinator(
+        canRead = { reader.canRead() }, isPaired = { runCatching { store.load() != null }.getOrDefault(false) },
+        work = object : ContactsWork {
+            override fun schedulePeriodic() = WorkScheduler.scheduleContactsPeriodic(c)
+            override fun cancelPeriodic() = WorkScheduler.cancelContactsPeriodic(c)
+            override fun enqueueNow() = WorkScheduler.enqueueContactsNow(c)
+            override fun cancelAll() = WorkScheduler.cancelContactsOneTime(c)
+        },
+        watcher = AndroidContactsWatcher(c) { self.get().onContactsChanged() }, store = cs)
+    @Provides @Singleton fun contactsUploader(api: GatewayApi, reader: ContactsReader, cs: ContactsSyncStore, coordinator: dagger.Lazy<ContactsCoordinator>) =
+        ContactsUploader(api, reader, cs, onPermissionLost = { coordinator.get().onPermissionLost() })
+    @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>, contacts: dagger.Lazy<ContactsCoordinator>) =
         DoorbellProcessor(store, state, WorkDoorbellActions(
             send = { WorkScheduler.enqueueSend(c) },
             sync = { state.count("sync_doorbell_unhandled") },          // Task 17 replaces this stub
             heartbeatNow = { WorkScheduler.enqueueHeartbeatNow(c) },
             unpairNow = { id -> kotlinx.coroutines.runBlocking { repo.get().removedByServer(id) } },
+            contactsNow = { contacts.get().onDoorbell() },
         ))
     @Provides @Singleton fun deviceSources(@ApplicationContext c: Context): DeviceSources = AndroidDeviceSources(c)
     @Provides @Singleton fun heartbeatSettings(@ApplicationContext c: Context) =
@@ -96,13 +118,13 @@ object AppModule {
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     @Provides @Singleton
-    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger, state: GatewayState) =
+    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger, state: GatewayState, cs: ContactsSyncStore) =
         PairingRepository(api, signer, boot, store, sims,
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
             ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
-            hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state)
+            hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state, forgetContacts = { cs.clear() })
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

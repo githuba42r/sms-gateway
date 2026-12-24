@@ -16,6 +16,7 @@ class SmsGatewayApp : Application() {
     @Inject lateinit var store: Lazy<PairingStore>
     @Inject lateinit var bootstrap: Lazy<FirebaseBootstrap>
     @Inject lateinit var heartbeatSettings: Lazy<com.a42r.smsgateway.heartbeat.HeartbeatSettings>
+    @Inject lateinit var contacts: Lazy<com.a42r.smsgateway.contacts.ContactsCoordinator>
     @Inject lateinit var heartbeatStore: Lazy<com.a42r.smsgateway.heartbeat.HeartbeatStore>
 
     override fun onCreate() {
@@ -30,6 +31,7 @@ class SmsGatewayApp : Application() {
             // Once per process: (re)assert the periodic heartbeat with the phone's interval (UPDATE keeps its timing) and report now,
             // unless a heartbeat was attempted in the last few minutes (a doorbell cold start must not double up).
             WorkScheduler.schedulePeriodicHeartbeat(this, heartbeatSettings.get().intervalS)
+            contacts.get().onAppStart()          // periodic schedule + observer if READ_CONTACTS is granted; cancelled if it is not
             val last = heartbeatStore.get().lastAttemptMs()
             if (last == null || System.currentTimeMillis() - last > START_THROTTLE_MS) WorkScheduler.enqueueHeartbeatNow(this)
         } catch (e: Exception) {

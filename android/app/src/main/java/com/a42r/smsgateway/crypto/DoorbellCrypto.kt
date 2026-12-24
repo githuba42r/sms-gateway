@@ -24,7 +24,7 @@ class DoorbellException(val reason: String) : Exception(reason)
  */
 object DoorbellCrypto {
     private const val PAD = 512
-    private val TYPES = setOf("send", "sync", "ping", "unpair")
+    private val TYPES = setOf("send", "sync", "ping", "unpair", "contacts")
 
     fun open(pushKey: ByteArray, p: String, i: String): Doorbell {
         if (pushKey.size != 32) throw DoorbellException("bad_key")

@@ -31,6 +31,7 @@ class DebugDoorbellReceiver : BroadcastReceiver() {
             override fun enqueueSend() { Log.i(TAG, "PROBE would enqueue SendWorker (not enqueued, nothing sent)") }
             override fun requestSync() { Log.i(TAG, "PROBE would request sync") }
             override fun requestPing() { Log.i(TAG, "PROBE would request ping") }
+            override fun requestContacts() { Log.i(TAG, "PROBE would request contacts sync") }
             override fun unpair(deviceId: String) { Log.i(TAG, "PROBE would unpair (nothing wiped)") }
         }
         val r = DoorbellProcessor(store, state, actions).process(mapOf("p" to (intent.getStringExtra("p") ?: ""), "i" to (intent.getStringExtra("i") ?: "")))

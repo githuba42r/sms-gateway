@@ -30,6 +30,8 @@ class PairingRepository(
     private val hardwareId: HardwareIdSource = HardwareIdSource { null },
     /** Plain operational state: cleared on [removedByServer] so the next pairing starts clean, then told why the phone is unpaired. */
     private val state: com.a42r.smsgateway.data.GatewayState? = null,
+    /** Contacts sync state (counts and times) belongs to the old pairing: forgotten on every wipe. */
+    private val forgetContacts: () -> Unit = {},
 ) : com.a42r.smsgateway.net.DeviceGoneHandler {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
@@ -117,6 +119,7 @@ class PairingRepository(
     /** Every wipe path (unpair, re-pair, a failed pairing) forgets the old pairing's work and pending reports too. */
     private suspend fun wipe() {
         runCatching { cancelWork() }
+        runCatching { forgetContacts() }
         runCatching { ledger?.clear() }
         // After a process restart the named app may not be live yet; bring it up so its token can be deleted.
         store.load()?.fcm?.let { runCatching { firebase.ensure(it) } }

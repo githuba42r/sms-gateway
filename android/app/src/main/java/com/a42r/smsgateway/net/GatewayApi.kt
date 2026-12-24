@@ -78,6 +78,19 @@ sealed interface HeartbeatOutcome {
     data class RetryLater(val http: Int?) : HeartbeatOutcome
 }
 
+/** One contacts page, as the server answered (docs/api.md). */
+sealed interface ContactsPageOutcome {
+    object Ok : ContactsPageOutcome
+    /** 429: wait [retryAfterS] (null = header absent) before restarting. */
+    data class RateLimited(val retryAfterS: Long?) : ContactsPageOutcome
+    /** 409 `sync_superseded`: another snapshot of this device took over; restart with a fresh sync_id. */
+    object Superseded : ContactsPageOutcome
+    /** 400/403/404/409(other)/413/422 ...: do not retry. */
+    data class Rejected(val http: Int) : ContactsPageOutcome
+    /** 5xx or network ([http] null). */
+    data class RetryLater(val http: Int?) : ContactsPageOutcome
+}
+
 interface GatewayApi {
     /** `POST /api/v1/device/heartbeat`. 401 throws [PairingInvalidException]. */
     suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): HeartbeatOutcome
@@ -88,6 +101,9 @@ interface GatewayApi {
     /** null = 204, nothing queued. */
     suspend fun pullJob(): SignedJob?
     suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome
+
+    /** `POST /api/v1/device/contacts`, one page of a snapshot. Personal data: never logged. 401 throws [PairingInvalidException]. */
+    suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>): ContactsPageOutcome
 }
 
 class OkHttpGatewayApi(
@@ -149,6 +165,28 @@ class OkHttpGatewayApi(
             }
         }
     }
+
+    override suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>): ContactsPageOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val body = com.a42r.smsgateway.contacts.ContactsJson.page(syncId, seq, final, contacts)
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", CONTACTS_PATH, body) }
+        catch (e: GatewayIoException) { return@withContext ContactsPageOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> ContactsPageOutcome.Ok
+                it.code == 429 -> ContactsPageOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code == 409 && errorCode(it) == "sync_superseded" -> ContactsPageOutcome.Superseded
+                it.code >= 500 -> ContactsPageOutcome.RetryLater(it.code)
+                else -> ContactsPageOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    private fun errorCode(resp: okhttp3.Response): String? = try {
+        val text = resp.peekBody(MAX_ERROR_BODY + 1).string()
+        if (text.length > MAX_ERROR_BODY) null else ((Json.parseToJsonElement(text) as? JsonObject)?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    } catch (e: Exception) { null }
 
     override suspend fun updateFcmToken(token: String): TokenUpdateOutcome = withContext(Dispatchers.IO) {
         val pairing = store.load() ?: throw NotPairedException()
@@ -249,6 +287,7 @@ class OkHttpGatewayApi(
         const val PULL_PATH = "/api/v1/device/jobs/pull"
         const val HEARTBEAT_PATH = "/api/v1/device/heartbeat"
         const val TOKEN_PATH = "/api/v1/device/fcm-token"
+        const val CONTACTS_PATH = "/api/v1/device/contacts"
         private const val MAX_BODY = 64 * 1024L
         private const val MAX_ERROR_BODY = 4 * 1024L
         private const val TAG = "GwApi"

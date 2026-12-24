@@ -54,6 +54,8 @@ class FakeApi : GatewayApi {
     override suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): com.a42r.smsgateway.net.HeartbeatOutcome {
         callLog += "heartbeat"; heartbeats += payload; heartbeatThrow?.let { throw it }; return heartbeatResult
     }
+    override suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>) =
+        com.a42r.smsgateway.net.ContactsPageOutcome.Ok
     override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome {
         reports += listOf(jobId, state, segments, reason); return reportResult
     }

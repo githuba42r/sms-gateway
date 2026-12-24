@@ -22,6 +22,7 @@ class DoorbellProcessorTest {
         override fun enqueueSend() { calls += "send" }
         override fun requestSync() { calls += "sync" }
         override fun requestPing() { calls += "ping" }
+        override fun requestContacts() { calls += "contacts" }
         override fun unpair(deviceId: String) { calls += "unpair:$deviceId"; store.current = null }
     }
     private val p = DoorbellProcessor(store, state, actions)
@@ -91,7 +92,7 @@ class DoorbellProcessorTest {
         val failing = object : DoorbellActions {
             var fail = true
             override fun enqueueSend() { if (fail) throw IllegalStateException("WorkManager not ready") }
-            override fun requestSync() {}; override fun requestPing() {}; override fun unpair(deviceId: String) {}
+            override fun requestSync() {}; override fun requestPing() {}; override fun requestContacts() {}; override fun unpair(deviceId: String) {}
         }
         val proc = DoorbellProcessor(store, state, failing)
         val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "retry-me"))
@@ -197,5 +198,32 @@ class DoorbellProcessorTest {
         val exp = v["expected"] as kotlinx.serialization.json.JsonObject
         val r = p.process(mapOf("p" to str(exp, "p"), "i" to str(exp, "i")))
         assertEquals(DoorbellResult.Accepted("unpair"), r); assertEquals(listOf("unpair:devV"), actions.calls); assertEquals(32, vkey.size)
+    }
+
+    // ---- Task 42: the `contacts` type ----
+    @Test fun contactsDoorbellDispatchesOnce() {
+        assertEquals(DoorbellResult.Accepted("contacts"), ring("contacts", "c1")); assertEquals(listOf("contacts"), actions.calls)
+        assertEquals(DoorbellResult.Ignored("duplicate"), ring("contacts", "c1")); assertEquals(listOf("contacts"), actions.calls)
+    }
+
+    @Test fun contactsDoorbellStillRequiresTheSameServerAndAPairing() {
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring("contacts", "c2", url = "https://evil.example.com"))
+        store.current = null; assertEquals(DoorbellResult.Ignored("not_paired"), ring("contacts", "c3"))
+        assertEquals(emptyList<String>(), actions.calls)
+    }
+
+    @Test fun workActionsRouteContacts() {
+        var n = 0
+        WorkDoorbellActions(send = {}, sync = {}, heartbeatNow = {}, contactsNow = { n++ }).requestContacts(); assertEquals(1, n)
+    }
+
+    @Test fun sharedContactsVectorOpensWithTheVectorKey() {
+        val f = java.io.File("../../docs/test-vectors-contacts.json").takeIf { it.exists() } ?: java.io.File("docs/test-vectors-contacts.json")
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).let { (it as kotlinx.serialization.json.JsonObject)["doorbell"] as kotlinx.serialization.json.JsonArray }.single() as kotlinx.serialization.json.JsonObject
+        fun str(o: kotlinx.serialization.json.JsonObject, k: String) = (o[k] as kotlinx.serialization.json.JsonPrimitive).content
+        store.current = Pairing("devC", "auth", str(v, "push_key_b64"), "https://sms.example.com", "PEM", null)
+        val exp = v["expected"] as kotlinx.serialization.json.JsonObject
+        assertEquals(DoorbellResult.Accepted("contacts"), p.process(mapOf("p" to str(exp, "p"), "i" to str(exp, "i"))))
+        assertEquals(listOf("contacts"), actions.calls)
     }
 }

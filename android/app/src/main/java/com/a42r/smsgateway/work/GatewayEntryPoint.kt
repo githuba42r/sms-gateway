@@ -17,5 +17,6 @@ interface GatewayEntryPoint {
     fun runner(): SendRunner
     fun reporter(): JobReporter
     fun heartbeat(): com.a42r.smsgateway.heartbeat.HeartbeatRunner
+    fun contacts(): com.a42r.smsgateway.contacts.ContactsUploader
     fun tokenSync(): com.a42r.smsgateway.fcm.FcmTokenSync
 }

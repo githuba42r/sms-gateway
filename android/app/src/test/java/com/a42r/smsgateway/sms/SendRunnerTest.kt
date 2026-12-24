@@ -199,6 +199,7 @@ class SendRunnerTest {
             override suspend fun pullJob() = null
             override suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): com.a42r.smsgateway.net.HeartbeatOutcome = com.a42r.smsgateway.net.HeartbeatOutcome.RetryLater(null)
             override suspend fun updateFcmToken(token: String) = com.a42r.smsgateway.net.TokenUpdateOutcome.Ok
+            override suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>) = com.a42r.smsgateway.net.ContactsPageOutcome.Ok
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw PairingInvalidException()
         }
         assertEquals(FlushResult.Done, JobReporter(bad, ledger, state).flush())
