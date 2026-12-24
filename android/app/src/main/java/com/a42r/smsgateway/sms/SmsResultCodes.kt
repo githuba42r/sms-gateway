@@ -7,7 +7,7 @@ object SmsResultCodes {
         2 -> "radio_off"
         3 -> "null_pdu"
         4 -> "no_service"
-        5 -> "limit_exceeded"
+        5 -> "carrier_limit_exceeded"   // the telephony stack's own limit; `limit_exceeded` is reserved for the phone-local limits
         6 -> "fdn_check_failure"
         7 -> "short_code_not_allowed"
         8 -> "short_code_never_allowed"

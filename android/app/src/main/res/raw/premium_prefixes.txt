@@ -1,0 +1,29 @@
+# Premium-rate and shared-cost number prefixes the phone refuses to send to by default (E.164, one per line).
+# Editable here and rebuilt; the list is a resource, not code. Turn the check off in the app's Settings.
++1 900      # North America 900 pay-per-call
++1 976      # North America 976 pay-per-call
++44 9       # United Kingdom 09xx premium rate
++44 84      # United Kingdom 084x shared cost
++44 87      # United Kingdom 087x shared cost
++44 70      # United Kingdom 070 personal numbers (premium)
++61 19      # Australia 19xx premium rate
++61 1900    # Australia 1900 premium rate
++33 89      # France 089x premium rate
++49 900     # Germany 0900 premium rate
++49 137     # Germany 0137 mass-traffic (televoting)
++43 900     # Austria 0900 premium rate
++43 930     # Austria 0930 premium rate
++41 900     # Switzerland 0900 premium rate
++41 901     # Switzerland 0901 premium rate
++41 906     # Switzerland 0906 premium rate
++39 89      # Italy 89x premium rate
++34 80      # Spain 80x premium / shared cost
++31 900     # Netherlands 0900 premium rate
++31 906     # Netherlands 0906 premium rate
++32 90      # Belgium 090x premium rate
++64 900     # New Zealand 0900 premium rate
++65 1900    # Singapore 1900 premium rate
++881        # Global Mobile Satellite System
++882        # International networks
++883        # International networks
++979        # International Premium Rate Service

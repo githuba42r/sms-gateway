@@ -20,6 +20,7 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
         kv.put(SEEN, Json.encodeToString(listSer, (seen + pushId).takeLast(MAX_SEEN)))
         true
     }
+    fun hasSeen(pushId: String): Boolean = synchronized(lock) { pushId in readSeen() }
     fun seenCount(): Int = synchronized(lock) { readSeen().size }
     private fun readSeen(): List<String> = kv.get(SEEN)?.let { runCatching { Json.decodeFromString(listSer, it) }.getOrNull() } ?: emptyList()
 
@@ -35,6 +36,16 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
     var pairingInvalid: Boolean
         get() = kv.get("pairing_invalid") == "1"
         set(v) { if (v) kv.put("pairing_invalid", "1") else kv.remove("pairing_invalid") }
+
+    /** Why the phone last refused a job by its own limits (parts | premium | country | country_unknown | hour | day | store). */
+    var lastLimit: String? get() = kv.get("last_limit"); private set(v) { if (v != null) kv.put("last_limit", v) }
+    var lastLimitMs: Long? get() = kv.get("last_limit_ms")?.toLongOrNull(); private set(v) { if (v != null) kv.put("last_limit_ms", v.toString()) }
+    fun setLimitHit(detail: String) { lastLimit = detail; lastLimitMs = nowMs() }
+
+    /** True once the SMS permission dialog has been shown (tells "never asked" from "permanently denied"). */
+    var smsPermissionAsked: Boolean
+        get() = kv.get("sms_perm_asked") == "1"
+        set(v) { if (v) kv.put("sms_perm_asked", "1") else kv.remove("sms_perm_asked") }
 
     fun count(name: String) { synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) } }
     fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0

@@ -19,7 +19,7 @@ class GatewayMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         // Never log the payload, only the key names.
         Log.d(TAG, "FCM data message keys=${message.data.keys} prio=${message.priority}/${message.originalPriority}")
-        try { processor.process(message.data) } catch (e: Exception) { Log.w(TAG, "doorbell handling failed: ${e.javaClass.simpleName}") }
+        try { processor.process(message.data, message.from) } catch (e: Exception) { Log.w(TAG, "doorbell handling failed: ${e.javaClass.simpleName}") }
     }
 
     /** Never fires for the named app (verified), kept as a bonus: the token sync re-reads the SDK token itself. */

@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.systemBarsPadding
 import com.a42r.smsgateway.R
 import com.a42r.smsgateway.data.Pairing
+import com.a42r.smsgateway.sms.SendLimiter
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.ConnectionResult
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -153,6 +154,7 @@ fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
     Row1("Last doorbell", formatTime(state.lastDoorbellMs))
     Row1("Last job", (state.lastJobState ?: "none") + (state.lastJobMs?.let { " at " + formatTime(it) } ?: ""))
     SmsPermissionRow(state, vm)
+    LimitsSection(state, vm)
     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().testTag("unpair")) { Text("Unpair") }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
@@ -168,17 +170,66 @@ private fun formatTime(ms: Long?): String =
 
 @Composable
 private fun SmsPermissionRow(state: UiState, vm: PairViewModel) {
+    val context = LocalContext.current
+    val activity = context as? android.app.Activity
     var rationale by remember { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshStatus() }
+    var tick by remember { mutableStateOf(0) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.markSmsPermissionAsked(); tick++; vm.refreshStatus() }
+    val advice = PermissionAdvice.of(
+        granted = state.smsPermission, askedBefore = vm.smsPermissionAsked() || tick > 0,
+        canAskAgain = activity?.let { androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.SEND_SMS) } ?: false,
+        sdk = android.os.Build.VERSION.SDK_INT,
+    )
     Row1("Sending SMS", if (state.smsPermission) "allowed" else "not allowed (jobs will fail with permission_denied)")
-    if (!state.smsPermission) OutlinedButton(onClick = { rationale = true }, modifier = Modifier.fillMaxWidth().testTag("allow_sms")) { Text("Allow sending SMS") }
+    if (!state.smsPermission) {
+        if (advice.state == PermissionAdvice.State.PermanentlyDenied) {
+            Text("Android will not show the permission dialog again. Open App info, Permissions, SMS, and allow it there.")
+            OutlinedButton(onClick = { openAppInfo(context) }, modifier = Modifier.fillMaxWidth().testTag("app_info")) { Text("Open App info") }
+        } else {
+            OutlinedButton(onClick = { rationale = true }, modifier = Modifier.fillMaxWidth().testTag("allow_sms")) { Text("Allow sending SMS") }
+        }
+        if (advice.restrictedSettingsHint) Text(PermissionAdvice.RESTRICTED_SETTINGS_TEXT, style = MaterialTheme.typography.bodySmall)
+    }
     if (rationale) AlertDialog(
         onDismissRequest = { rationale = false },
         title = { Text("Allow sending SMS") },
-        text = { Text("When your server asks, this phone sends the text message you (or your API token) queued, from this phone's SIM. Without this permission every send job is reported back as failed. Nothing is sent from this screen. If you denied it twice, enable it in system settings: App info, Permissions, SMS.") },
+        text = { Text("When your server asks, this phone sends the text message you (or your API token) queued, from this phone's SIM. Without this permission every send job is reported back as failed. Nothing is sent from this screen.") },
         confirmButton = { TextButton(onClick = { rationale = false; launcher.launch(Manifest.permission.SEND_SMS) }) { Text("Continue") } },
         dismissButton = { TextButton(onClick = { rationale = false }) { Text("Not now") } },
     )
+}
+
+private fun openAppInfo(context: android.content.Context) {
+    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(android.net.Uri.fromParts("package", context.packageName, null)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** Settings: the phone-local blast limits. The server cannot change them. */
+@Composable
+private fun LimitsSection(state: UiState, vm: PairViewModel) {
+    var hour by remember(state.limits) { mutableStateOf(state.limits.perHour.toString()) }
+    var day by remember(state.limits) { mutableStateOf(state.limits.perDay.toString()) }
+    var premium by remember(state.limits) { mutableStateOf(state.limits.premiumDeny) }
+    var country by remember(state.limits) { mutableStateOf(state.limits.simCountryOnly) }
+    Text("Settings: sending limits", style = MaterialTheme.typography.titleMedium)
+    Text("These limits protect you if the server is ever compromised. Only this phone can change them. Messages over a limit are not sent and are reported as failed (limit_exceeded). Max ${SendLimiter.MAX_PARTS} SMS parts per message (fixed).", style = MaterialTheme.typography.bodySmall)
+    Row1("Used", "${state.usage.hour} in the last hour, ${state.usage.day} in the last 24 hours")
+    OutlinedTextField(hour, { hour = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Max sends per hour") }, modifier = Modifier.fillMaxWidth().testTag("limit_hour"))
+    OutlinedTextField(day, { day = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Max sends per day") }, modifier = Modifier.fillMaxWidth().testTag("limit_day"))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { androidx.compose.material3.Switch(premium, { premium = it }, modifier = Modifier.testTag("limit_premium")); Text("Block premium-rate and shared-cost numbers") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { androidx.compose.material3.Switch(country, { country = it }, modifier = Modifier.testTag("limit_country")); Text("Only numbers in my SIM's country") }
+    Button(onClick = { vm.saveLimits(hour.toIntOrNull(), day.toIntOrNull(), premium, country) }, modifier = Modifier.fillMaxWidth().testTag("limit_save")) { Text("Save limits") }
+    state.lastLimit?.let { Text("Last job refused by a limit: ${limitText(it)}${state.lastLimitMs?.let { t -> " at " + formatTime(t) } ?: ""}", color = MaterialTheme.colorScheme.tertiary) }
+}
+
+private fun limitText(detail: String) = when (detail) {
+    "hour" -> "hourly limit reached"
+    "day" -> "daily limit reached"
+    "parts" -> "message needs more than ${SendLimiter.MAX_PARTS} SMS parts"
+    "premium" -> "premium-rate or shared-cost number"
+    "country" -> "number is outside your SIM's country"
+    "country_unknown" -> "SIM country unknown (the country limit is on)"
+    else -> detail
 }
 
 @Composable

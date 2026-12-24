@@ -84,4 +84,33 @@ class DoorbellProcessorTest {
         assertEquals(DoorbellResult.Ignored("unknown_type"), ring(type = "wipe"))
         assertEquals(emptyList<String>(), actions.calls)
     }
+
+    @Test fun markSeenOnlyAfterTheSendWorkWasEnqueued() {
+        val failing = object : DoorbellActions {
+            var fail = true
+            override fun enqueueSend() { if (fail) throw IllegalStateException("WorkManager not ready") }
+            override fun requestSync() {}; override fun requestPing() {}
+        }
+        val proc = DoorbellProcessor(store, state, failing)
+        val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "retry-me"))
+        assertEquals(DoorbellResult.Ignored("enqueue_failed"), proc.process(bell))
+        assertEquals(0, state.seenCount())
+        failing.fail = false                                   // the server's retry reuses the same push_id and must NOT be deduped
+        assertEquals(DoorbellResult.Accepted("send"), proc.process(bell))
+        assertEquals(DoorbellResult.Ignored("duplicate"), proc.process(bell))
+    }
+
+    private fun withFcm(sender: String) { store.current = store.current!!.copy(fcm = com.a42r.smsgateway.fcm.FcmOptions("p", "a", "k", sender)) }
+    private fun bell() = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "from-check"))
+
+    @Test fun messageFromAnotherSenderIdIsDropped() {
+        withFcm("42")
+        assertEquals(DoorbellResult.Ignored("wrong_sender"), p.process(bell(), from = "999"))
+        assertEquals(DoorbellResult.Ignored("wrong_sender"), p.process(bell(), from = null))
+        assertEquals(emptyList<String>(), actions.calls); assertEquals(2, state.counter("doorbell_wrong_sender"))
+    }
+
+    @Test fun messageFromTheCurrentSenderIdIsAccepted() {
+        withFcm("42"); assertEquals(DoorbellResult.Accepted("send"), p.process(bell(), from = "42"))
+    }
 }

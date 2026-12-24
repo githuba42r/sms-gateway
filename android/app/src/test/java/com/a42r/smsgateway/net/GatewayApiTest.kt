@@ -32,7 +32,7 @@ class GatewayApiTest {
     @Before fun up() {
         server.start()
         store.current = Pairing("dev", "smsgwd_secret", "k", server.url("/").toString().trimEnd('/'), TestServerKey.publicPem, null)
-        api = OkHttpGatewayApi(store, signer, state, now = { now }, allowInsecure = true)
+        api = OkHttpGatewayApi(store, signer, state, now = { now }, allowInsecure = true, elapsedMs = { 5_000L })
     }
     @After fun down() { server.shutdown() }
 
@@ -44,7 +44,8 @@ class GatewayApiTest {
     @Test fun pullSendsSignedEmptyPostAndParsesManifest() = runTest {
         server.enqueue(signed(manifest()))
         val job = api.pullJob()!!
-        assertEquals(SignedJob("job-1", "+61412345678", "hi é", 3, now + 120, "Y2g="), job)
+        assertEquals(SignedJob("job-1", "+61412345678", "hi é", 3, now + 120, "Y2g=", serverDateS = job.serverDateS, receivedAtMs = 5_000L), job)
+        assertEquals(5_000L, job.receivedAtMs); assertNull(job.serverDateS)        // no Date header in this response
         val r = server.takeRequest()
         assertEquals("POST", r.method); assertEquals("/api/v1/device/jobs/pull", r.path)
         assertEquals(0, r.bodySize)
@@ -173,5 +174,41 @@ class GatewayApiTest {
         assertEquals(TokenUpdateOutcome.RetryLater, api.updateFcmToken("t"))
         server.enqueue(MockResponse().setResponseCode(401))
         try { api.updateFcmToken("t"); fail() } catch (e: PairingInvalidException) { assertTrue(state.pairingInvalid) }
+    }
+
+    // ---- B1 ----
+    @Test fun dateHeaderBecomesTheServerClockReference() = runTest {
+        server.enqueue(signed(manifest()).setHeader("Date", "Thu, 24 Dec 2026 10:00:00 GMT"))
+        val job = api.pullJob()!!
+        assertEquals(java.time.Instant.parse("2026-12-24T10:00:00Z").epochSecond, job.serverDateS)
+        assertEquals(5_000L, job.receivedAtMs)
+    }
+
+    // ---- B5 ----
+    @Test fun chunkedBodyOverTheCapIsRefusedWithoutBuffering() = runTest {
+        server.enqueue(MockResponse().setChunkedBody("x".repeat(200_000), 4096).setHeader("X-Manifest-Signature", "AAAA"))
+        try { api.pullJob(); fail() } catch (e: GatewayIoException) { assertEquals("manifest_too_large", e.message) }
+    }
+
+    @Test fun manifestJustUnderTheCapStillParses() = runTest {
+        val text = "x".repeat(60_000)
+        server.enqueue(signed(manifest().replace("hi é", text)).also { })
+        assertEquals(60_000, api.pullJob()!!.text.length)
+    }
+
+    @Test fun pairingInvalidIsClearedByAny2xx() = runTest {
+        state.pairingInvalid = true
+        server.enqueue(MockResponse().setResponseCode(204)); api.pullJob()
+        assertTrue(!state.pairingInvalid)
+        state.pairingInvalid = true
+        server.enqueue(MockResponse().setBody("{}")); api.report("job-1", "sent", null, null)
+        assertTrue(!state.pairingInvalid)
+    }
+
+    @Test fun pairingInvalidSurvivesNon2xx() = runTest {
+        state.pairingInvalid = true
+        server.enqueue(MockResponse().setResponseCode(503))
+        try { api.pullJob() } catch (e: GatewayIoException) {}
+        assertTrue(state.pairingInvalid)
     }
 }

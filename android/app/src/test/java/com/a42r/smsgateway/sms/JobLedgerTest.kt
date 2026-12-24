@@ -12,7 +12,7 @@ import org.junit.Test
 
 class JobLedgerTest {
     private val kv = memKv()
-    private val ledger = JobLedger(kv) { 100L }
+    private val ledger = JobLedger(kv, runId = "run-1") { 100L }
     private val OK = -1
 
     private fun started(parts: Int = 3) { assertTrue(ledger.start("j", parts, 220)); ledger.markDispatched("j") }
@@ -77,7 +77,8 @@ class JobLedgerTest {
     }
 
     @Test fun interruptedIsStartedButNeverDispatched() {
-        ledger.start("a", 1, 9); ledger.start("b", 1, 9); ledger.markDispatched("b")
+        val dead = JobLedger(kv, runId = "run-dead") { 100L }
+        dead.start("a", 1, 9); dead.start("b", 1, 9); dead.markDispatched("b")
         assertEquals(listOf("a"), ledger.interrupted().map { it.jobId })
     }
 
@@ -104,5 +105,55 @@ class JobLedgerTest {
     @Test fun survivesReopen() {
         started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
         assertEquals("sent", JobLedger(kv) { 100L }.get("j")!!.desired)
+    }
+
+    // ---- B2: delivery report status (TP-ST) ----
+    @Test fun deliveredPduStatusDelivers() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        assertEquals("delivered", ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x00)!!.desired)
+    }
+
+    @Test fun pendingPduStatusIsIgnoredEntirely() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        val before = ledger.get("j")
+        val r = ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x22)
+        assertEquals(before, r); assertEquals("sent", ledger.get("j")!!.desired)
+    }
+
+    @Test fun permanentFailurePduStatusFailsTheJobWithDeliveryFailed() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        val r = ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x46)!!
+        assertEquals("failed", r.desired); assertEquals("delivery_failed", r.reason); assertEquals(Segments(1, 0, 0, 1), r.segments())
+    }
+
+    @Test fun withoutAPduTheResultCodeAloneDecidesAsBefore() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        assertEquals("delivered", ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = null)!!.desired)
+    }
+
+    @Test fun mixedPartsRollUp_oneDeliveredOnePendingOneFailed() {
+        started(3)
+        for (i in 0..2) ledger.applyPart("j", PartKind.SENT, i, OK)
+        ledger.applyPart("j", PartKind.DELIVERED, 0, OK, 0x00); ledger.applyPart("j", PartKind.DELIVERED, 1, OK, 0x30)
+        assertEquals("sent", ledger.get("j")!!.desired)
+        assertEquals("failed", ledger.applyPart("j", PartKind.DELIVERED, 2, OK, 0x41)!!.desired)
+    }
+
+    // ---- B3/B5 ----
+    @Test fun markersCarryTheRunIdAndOnlyOtherRunsAreInterrupted() {
+        ledger.start("mine", 1, 5)
+        JobLedger(kv, runId = "run-0") { 100L }.start("theirs", 1, 5)
+        assertEquals(listOf("theirs"), ledger.interrupted().map { it.jobId })
+    }
+
+    @Test fun startReturnsFalseAndLeavesNoSendPermissionWhenTheCommitFails() {
+        val failing = object : com.a42r.smsgateway.data.KeyValueStore by kv { override fun put(key: String, value: String) = false }
+        assertFalse(JobLedger(failing, runId = "r") { 100L }.start("x", 1, 5))
+    }
+
+    @Test fun clearForgetsEverythingIncludingPendingReports() {
+        started(1); ledger.fail("k", "x", 1)
+        ledger.clear()
+        assertEquals(0, ledger.size()); assertTrue(ledger.pendingReports().isEmpty())
     }
 }

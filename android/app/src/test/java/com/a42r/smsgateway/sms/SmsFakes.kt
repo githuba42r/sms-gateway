@@ -6,13 +6,22 @@ import com.a42r.smsgateway.net.ReportOutcome
 import com.a42r.smsgateway.net.Segments
 import com.a42r.smsgateway.net.SignedJob
 
+fun testLimiter(kv: com.a42r.smsgateway.data.KeyValueStore = com.a42r.smsgateway.data.MemoryKv(), now: () -> Long = { 1_800_000_000L }) =
+    SendLimiter(kv, listOf("+1900", "+449", "+6119", "+611900"), mapOf("AU" to "61", "GB" to "44"), now)
+
 class FakeSmsGateway(var permission: Boolean = true, var partsPerText: (String) -> List<String> = { listOf(it) }) : SmsManagerGateway {
+    /** null = every subscription id is valid. */
+    var validSubscriptions: Set<Int>? = null
+    var countryIso: String? = null
+    val divideSubs = mutableListOf<Int?>()
+    override fun isValidSubscription(subscriptionId: Int) = validSubscriptions?.contains(subscriptionId) ?: true
+    override fun simCountryIso(subscriptionId: Int?) = countryIso
     val calls = mutableListOf<List<Any?>>()
     var throwOnSend: Throwable? = null
     /** Set by tests to observe ledger state at the instant SmsManager is called. */
     var onSend: () -> Unit = {}
     override fun hasSendPermission() = permission
-    override fun divide(text: String) = partsPerText(text)
+    override fun divide(subscriptionId: Int?, text: String): List<String> { divideSubs += subscriptionId; return partsPerText(text) }
     override fun sendMultipart(jobId: String, subscriptionId: Int?, to: String, parts: List<String>) {
         onSend(); calls += listOf(jobId, subscriptionId, to, parts)
         throwOnSend?.let { throw it }

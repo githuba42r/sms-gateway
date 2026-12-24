@@ -1,5 +1,6 @@
 package com.a42r.smsgateway.sms
 
+import android.os.SystemClock
 import android.util.Log
 import com.a42r.smsgateway.data.GatewayState
 import com.a42r.smsgateway.data.JobLedger
@@ -10,6 +11,7 @@ import com.a42r.smsgateway.net.ManifestSignatureException
 import com.a42r.smsgateway.net.NotPairedException
 import com.a42r.smsgateway.net.PairingInvalidException
 import com.a42r.smsgateway.net.SignedJob
+import kotlinx.coroutines.CancellationException
 
 enum class RunResult { Done, MoreWork, Retry }
 
@@ -22,10 +24,11 @@ class SendRunner(
     private val state: GatewayState,
     private val maxJobs: Int = MAX_JOBS,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     suspend fun run(): RunResult {
         recoverInterrupted()
-        reporter.flush()
+        safeFlush()
         var pulled = 0
         while (pulled < maxJobs) {
             val job: SignedJob?
@@ -37,23 +40,42 @@ class SendRunner(
             catch (e: GatewayIoException) { Log.d(TAG, "pull failed: ${e.message}"); return RunResult.Retry }
             if (job == null) return RunResult.Done
             pulled++
-            if (job.leaseExpires - now() < MIN_LEASE_S) { state.count("lease_too_short"); continue }
+            if (LeaseClock.remainingS(job, now(), elapsedMs()) < MIN_LEASE_S) {
+                // Definitely unsent: tell the server so it does not wait for the lease to lapse into `unknown`.
+                state.count("lease_too_short")
+                if (!ledger.exists(job.jobId)) { ledger.fail(job.jobId, "lease_too_short", job.leaseExpires); state.setLastJob("failed"); safeFlush() }
+                continue
+            }
             when (val out = sender.send(job)) {
                 is SendOutcome.Dispatched -> state.setLastJob("sending")
                 SendOutcome.AlreadyStarted -> state.count("job_duplicate_pull")
                 is SendOutcome.Rejected -> state.setLastJob("failed")
                 is SendOutcome.Failed -> state.setLastJob("failed")
+                is SendOutcome.LimitExceeded -> { state.count("limit_exceeded"); state.setLimitHit(out.detail); state.setLastJob("failed") }
+                SendOutcome.StorageFailed -> {
+                    // No durable marker, so nothing was sent. The ledger is unusable: report directly, best effort.
+                    state.count("storage_failed"); state.setLastJob("failed")
+                    try { api.report(job.jobId, "failed", null, "storage_failed") } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+                }
             }
-            reporter.flush()
+            safeFlush()
         }
         return RunResult.MoreWork
     }
 
-    /** A STARTED marker after a restart: unknown whether SMS left. Never re-send. Failed:interrupted while the lease lives. */
+    /** A report failure of any kind must never kill the run (pending states stay in the ledger for the report worker). */
+    private suspend fun safeFlush() {
+        try { reporter.flush() } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.w(TAG, "report flush failed: ${e.javaClass.simpleName}"); state.count("report_error") }
+    }
+
+    /**
+     * STARTED markers written by a DEAD process run: the SMS may or may not have left, so it is never re-sent and nothing is
+     * reported. The server's expire sweep turns the lapsed lease into `unknown` within lease_s (spec 14a: "may or may not have been sent").
+     * Markers of the current run belong to a live worker and are left alone.
+     */
     private fun recoverInterrupted() {
-        for (rec in ledger.interrupted()) {
-            if (rec.leaseExpires - now() > 0) ledger.fail(rec.jobId, "interrupted", rec.leaseExpires) else ledger.abandon(rec.jobId)
-        }
+        for (rec in ledger.interrupted()) { ledger.abandon(rec.jobId); state.count("interrupted_abandoned") }
     }
 
     companion object { const val MAX_JOBS = 5; const val MIN_LEASE_S = 10; private const val TAG = "GwSend" }

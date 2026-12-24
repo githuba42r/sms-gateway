@@ -4,6 +4,7 @@ import com.a42r.smsgateway.data.GatewayState
 import com.a42r.smsgateway.data.JobLedger
 import com.a42r.smsgateway.data.JobRecord
 import com.a42r.smsgateway.net.GatewayApi
+import com.a42r.smsgateway.net.InsecureServerException
 import com.a42r.smsgateway.net.NotPairedException
 import com.a42r.smsgateway.net.PairingInvalidException
 import com.a42r.smsgateway.net.ReportOutcome
@@ -22,6 +23,7 @@ class JobReporter(private val api: GatewayApi, private val ledger: JobLedger, pr
                 val out = try { api.report(rec.jobId, step, segmentsFor(rec, step), if (step == "failed") rec.reason else null) }
                 catch (e: PairingInvalidException) { return FlushResult.Done }
                 catch (e: NotPairedException) { return FlushResult.Done }
+                catch (e: InsecureServerException) { return FlushResult.Done }
                 when (out) {
                     ReportOutcome.RetryLater -> return FlushResult.Retry
                     else -> { ledger.markReported(rec.jobId, step); state.setLastJob(step) }

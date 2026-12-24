@@ -17,12 +17,14 @@ import org.junit.Test
 class SendRunnerTest {
     private val now = 1_800_000_000L
     private val kv = memKv()
-    private val ledger = JobLedger(kv) { now }
+    private var elapsed = 1_000_000L
+    private var wall = now
+    private val ledger = JobLedger(kv, runId = "run-A") { now }
     private val state = GatewayState(kv) { now * 1000 }
     private val api = FakeApi()
     private val gw = FakeSmsGateway()
     private val reporter = JobReporter(api, ledger, state)
-    private val runner = SendRunner(api, SmsSender(gw, ledger), ledger, reporter, state) { now }
+    private val runner = SendRunner(api, SmsSender(gw, ledger, testLimiter()), ledger, reporter, state, now = { wall }, elapsedMs = { elapsed })
 
     @Test fun noJobIsDone() = runTest {
         assertEquals(RunResult.Done, runner.run()); assertEquals(1, api.pullCount)
@@ -58,15 +60,44 @@ class SendRunnerTest {
         assertEquals(RunResult.Retry, runner.run())
     }
 
-    @Test fun nearlyExpiredLeaseIsNotSent() = runTest {
-        api.pulls += job("late", lease = now + 9)
+    // ---- B1: the lease is measured against the SERVER clock (Date header + elapsed time), not the phone's wall clock ----
+    private fun pulled(lease: Long, serverDate: Long?, at: Long = elapsed, id: String = "late") = job(id, lease = lease).copy(serverDateS = serverDate, receivedAtMs = at)
+
+    @Test fun nearlyExpiredLeaseIsNotSentAndReportedFailedLeaseTooShort() = runTest {
+        api.pulls += pulled(now + 9, now)
         assertEquals(RunResult.Done, runner.run())
-        assertTrue(gw.calls.isEmpty()); assertTrue(api.reports.isEmpty())
+        assertTrue(gw.calls.isEmpty())
+        assertEquals(listOf<Any?>("late", "failed", null, "lease_too_short"), api.reports.single())
         assertEquals(1, state.counter("lease_too_short"))
     }
 
     @Test fun leaseWithTenSecondsLeftIsSent() = runTest {
-        api.pulls += job("ok", lease = now + 10); runner.run(); assertEquals(1, gw.calls.size)
+        api.pulls += pulled(now + 10, now, id = "ok"); runner.run(); assertEquals(1, gw.calls.size)
+    }
+
+    @Test fun aFastPhoneClockDoesNotSkipJobsAnymore() = runTest {
+        wall = now + 250                                  // phone 250 s fast: still inside the server's +-300 s auth window
+        api.pulls += pulled(now + 120, now, id = "fast")
+        runner.run()
+        assertEquals(1, gw.calls.size); assertTrue(api.reports.isEmpty())
+    }
+
+    @Test fun aSlowPhoneClockDoesNotSendWithAnExpiredLease() = runTest {
+        wall = now - 250
+        api.pulls += pulled(now + 5, now, id = "slow")
+        runner.run()
+        assertTrue(gw.calls.isEmpty()); assertEquals("lease_too_short", api.reports.single()[3])
+    }
+
+    @Test fun elapsedTimeSincePullIsCounted() = runTest {
+        api.pulls += pulled(now + 120, now, at = elapsed - 115_000, id = "aged")      // pulled 115 s ago: 5 s left
+        runner.run()
+        assertTrue(gw.calls.isEmpty()); assertEquals("lease_too_short", api.reports.single()[3])
+    }
+
+    @Test fun missingDateHeaderFallsBackToTheWallClock() = runTest {
+        api.pulls += pulled(now + 5, null, id = "nodate"); runner.run()
+        assertTrue(gw.calls.isEmpty()); assertEquals("lease_too_short", api.reports.single()[3])
     }
 
     @Test fun rejectedJobsAreReportedFailedWithReason() = runTest {
@@ -88,18 +119,48 @@ class SendRunnerTest {
         assertEquals(1, gw.calls.size)
     }
 
-    @Test fun interruptedMarkerWithValidLeaseReportedFailedInterruptedAndNotResent() = runTest {
-        ledger.start("dead", 1, now + 60)         // died after the marker, before dispatch
-        api.pulls += job("dead", lease = now + 60)
+    // ---- B3: a STARTED marker left by another process run is ABANDONED and nothing is reported (server: lease expiry -> unknown) ----
+    private fun deadRun(id: String, lease: Long) { JobLedger(kv, runId = "run-DEAD") { now }.start(id, 1, lease) }
+
+    @Test fun startedMarkerFromADeadRunIsAbandonedNotReportedAndNotResent() = runTest {
+        deadRun("dead", now + 60)                              // died after the marker, before/while calling SmsManager
+        api.pulls += pulled(now + 60, now, id = "dead")        // the server (or a retry) hands the same job out again
         runner.run()
-        assertEquals(listOf<Any?>("dead", "failed", null, "interrupted"), api.reports.single())
-        assertTrue(gw.calls.isEmpty())
+        assertTrue(api.reports.isEmpty()); assertTrue(gw.calls.isEmpty())
+        assertTrue(ledger.interrupted().isEmpty()); assertEquals("DONE", ledger.get("dead")!!.phase); assertEquals(null, ledger.get("dead")!!.desired)
+        assertEquals(1, state.counter("interrupted_abandoned"))
     }
 
-    @Test fun interruptedMarkerWithExpiredLeaseReportsNothing() = runTest {
-        ledger.start("old", 1, now - 5)
-        runner.run()
+    @Test fun startedMarkerWithExpiredLeaseIsAlsoAbandonedSilently() = runTest {
+        deadRun("old", now - 5); runner.run()
         assertTrue(api.reports.isEmpty()); assertTrue(gw.calls.isEmpty()); assertTrue(ledger.interrupted().isEmpty())
+    }
+
+    @Test fun aLiveWorkersStartedMarkerIsNeverTreatedAsInterrupted() = runTest {
+        ledger.start("live", 1, now + 60)                      // same process run: another worker is between marker and dispatch
+        runner.run()
+        assertEquals("STARTED", ledger.get("live")!!.phase); assertTrue(api.reports.isEmpty())
+        assertEquals(0, state.counter("interrupted_abandoned"))
+    }
+
+    @Test fun twoRunnersInTheSameProcessDoNotAbandonEachOther() = runTest {
+        val api2 = FakeApi(); val ledger2 = JobLedger(kv, runId = "run-A") { now }
+        val runner2 = SendRunner(api2, SmsSender(gw, ledger2, testLimiter()), ledger2, JobReporter(api2, ledger2, state), state, now = { wall }, elapsedMs = { elapsed })
+        ledger.start("mid", 1, now + 60)
+        runner2.run()
+        assertEquals("STARTED", ledger.get("mid")!!.phase)
+    }
+
+    @Test fun crashAfterDispatchLeavesDispatchedRecordForTheReceiver() = runTest {
+        JobLedger(kv, runId = "run-DEAD") { now }.apply { start("sent-ok", 1, now + 60); markDispatched("sent-ok") }
+        runner.run()
+        assertEquals("DISPATCHED", ledger.get("sent-ok")!!.phase); assertTrue(api.reports.isEmpty())
+    }
+
+    @Test fun recordFromBeforeRunIdsExistedCountsAsAnotherRun() = runTest {
+        kv.put("job.legacy", """{"jobId":"legacy","leaseExpires":${now + 60},"total":1,"parts":"-","phase":"STARTED","startedAt":1}""")
+        runner.run()
+        assertEquals("DONE", ledger.get("legacy")!!.phase); assertTrue(api.reports.isEmpty())
     }
 
     @Test fun dispatchedJobsAreNotTreatedAsInterrupted() = runTest {
@@ -140,5 +201,46 @@ class SendRunnerTest {
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw PairingInvalidException()
         }
         assertEquals(FlushResult.Done, JobReporter(bad, ledger, state).flush())
+    }
+
+    // ---- B5 hardening ----
+    @Test fun reportThatThrowsInsecureServerNeverKillsTheRun() = runTest {
+        ledger.fail("p", "x", now + 5)
+        val bad = object : com.a42r.smsgateway.net.GatewayApi by api {
+            override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw com.a42r.smsgateway.net.InsecureServerException()
+        }
+        val r = SendRunner(bad, SmsSender(gw, ledger, testLimiter()), ledger, JobReporter(bad, ledger, state), state, now = { wall }, elapsedMs = { elapsed })
+        assertEquals(RunResult.Done, r.run())
+    }
+
+    @Test fun anyUnexpectedReportExceptionNeverKillsTheRun() = runTest {
+        ledger.fail("p", "x", now + 5)
+        val bad = object : com.a42r.smsgateway.net.GatewayApi by api {
+            override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw IllegalStateException("boom")
+        }
+        val r = SendRunner(bad, SmsSender(gw, ledger, testLimiter()), ledger, JobReporter(bad, ledger, state), state, now = { wall }, elapsedMs = { elapsed })
+        r.run()      // must not throw
+    }
+
+    @Test fun invalidSubscriptionIsReportedFailed() = runTest {
+        gw.validSubscriptions = setOf(1); api.pulls += pulled(now + 120, now, id = "sim9").copy(simSubscriptionId = 9)
+        runner.run()
+        assertEquals(listOf<Any?>("sim9", "failed", null, "invalid_subscription"), api.reports.single()); assertTrue(gw.calls.isEmpty())
+    }
+
+    @Test fun limitExceededIsReportedFailedAndRecordedForTheUi() = runTest {
+        api.pulls += pulled(now + 120, now, id = "prem").copy(to = "+19005551234")
+        runner.run()
+        assertEquals(listOf<Any?>("prem", "failed", null, "limit_exceeded"), api.reports.single())
+        assertTrue(gw.calls.isEmpty()); assertEquals("premium", state.lastLimit); assertEquals(1, state.counter("limit_exceeded"))
+    }
+
+    @Test fun storageFailureIsReportedFailedBestEffortAndNothingIsSent() = runTest {
+        val failing = object : com.a42r.smsgateway.data.KeyValueStore by kv { override fun put(key: String, value: String) = if (key.startsWith("job.")) false else kv.put(key, value) }
+        val l2 = JobLedger(failing, runId = "run-A") { now }
+        val r = SendRunner(api, SmsSender(gw, l2, testLimiter()), l2, JobReporter(api, l2, state), state, now = { wall }, elapsedMs = { elapsed })
+        api.pulls += pulled(now + 120, now, id = "nodisk")
+        r.run()
+        assertTrue(gw.calls.isEmpty()); assertEquals(listOf<Any?>("nodisk", "failed", null, "storage_failed"), api.reports.single())
     }
 }

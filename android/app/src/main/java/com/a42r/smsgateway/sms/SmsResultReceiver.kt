@@ -3,11 +3,13 @@ package com.a42r.smsgateway.sms
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.telephony.SmsMessage
 import android.util.Log
 import com.a42r.smsgateway.data.PartKind
 import com.a42r.smsgateway.work.GatewayEntryPoint
 import com.a42r.smsgateway.work.WorkScheduler
 import dagger.hilt.android.EntryPointAccessors
+import kotlin.concurrent.thread
 
 /** Per-part sent/delivery callbacks from the telephony stack (non-exported). Records them and queues the aggregate report. */
 class SmsResultReceiver : BroadcastReceiver() {
@@ -15,10 +17,25 @@ class SmsResultReceiver : BroadcastReceiver() {
         val job = intent.getStringExtra(EXTRA_JOB) ?: return
         val kind = when (intent.getStringExtra(EXTRA_KIND)) { "sent" -> PartKind.SENT; "delivered" -> PartKind.DELIVERED; else -> return }
         val index = intent.getIntExtra(EXTRA_INDEX, -1)
-        val ep = EntryPointAccessors.fromApplication(context.applicationContext, GatewayEntryPoint::class.java)
-        val rec = ep.ledger().applyPart(job, kind, index, resultCode)
-        Log.d(TAG, "part $kind#$index code=$resultCode desired=${rec?.desired}")
-        if (rec?.desired != null) WorkScheduler.scheduleReport(context)
+        val code = resultCode
+        val status = if (kind == PartKind.DELIVERED) deliveryStatus(intent) else null
+        val pending = goAsync()
+        thread(name = "sms-result") {                       // ledger commit + WorkManager lookup stay off the main thread
+            try {
+                val ep = EntryPointAccessors.fromApplication(context.applicationContext, GatewayEntryPoint::class.java)
+                val rec = ep.ledger().applyPart(job, kind, index, code, status)
+                Log.d(TAG, "part $kind#$index code=$code tpStatus=$status desired=${rec?.desired}")
+                if (rec?.desired != null) WorkScheduler.scheduleReport(context.applicationContext)
+            } catch (e: Exception) { Log.w(TAG, "result handling failed: ${e.javaClass.simpleName}") } finally { pending.finish() }
+        }
+    }
+
+    /** TP-ST of the status report in the delivery intent's `pdu` extra: the framework first, our own reader as fallback; null = no pdu. */
+    private fun deliveryStatus(intent: Intent): Int? {
+        val pdu = intent.getByteArrayExtra("pdu") ?: return null
+        val format = intent.getStringExtra("format")
+        val fromFramework = try { SmsMessage.createFromPdu(pdu, format)?.status } catch (e: Exception) { null }
+        return fromFramework ?: SmsStatusReport.status(pdu)
     }
 
     companion object {

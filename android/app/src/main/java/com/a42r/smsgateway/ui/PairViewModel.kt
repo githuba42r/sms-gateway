@@ -7,6 +7,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.a42r.smsgateway.data.GatewayState
+import com.a42r.smsgateway.data.JobLedger
+import com.a42r.smsgateway.sms.LimitConfig
+import com.a42r.smsgateway.sms.LimitUsage
+import com.a42r.smsgateway.sms.SendLimiter
+import com.a42r.smsgateway.work.WorkScheduler
 import com.a42r.smsgateway.data.Pairing
 import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
@@ -38,6 +43,10 @@ data class UiState(
     val lastJobMs: Long? = null,
     val pairingInvalid: Boolean = false,
     val smsPermission: Boolean = false,
+    val limits: LimitConfig = LimitConfig(),
+    val usage: LimitUsage = LimitUsage(0, 0),
+    val lastLimit: String? = null,
+    val lastLimitMs: Long? = null,
 )
 
 @HiltViewModel
@@ -47,6 +56,8 @@ class PairViewModel @Inject constructor(
     private val store: PairingStore,
     private val firebase: FirebaseBootstrap,
     private val gw: GatewayState,
+    private val ledger: JobLedger,
+    private val limiter: SendLimiter,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
@@ -57,6 +68,7 @@ class PairViewModel @Inject constructor(
     private fun UiState.withStatus() = copy(
         lastDoorbellMs = gw.lastDoorbellMs, lastJobState = gw.lastJobState, lastJobMs = gw.lastJobMs,
         pairingInvalid = gw.pairingInvalid,
+        limits = limiter.config, usage = limiter.usage(), lastLimit = gw.lastLimit, lastLimitMs = gw.lastLimitMs,
         smsPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED,
     )
 
@@ -94,9 +106,20 @@ class PairViewModel @Inject constructor(
         }
     }
 
+    fun saveLimits(perHour: Int?, perDay: Int?, premiumDeny: Boolean, simCountryOnly: Boolean) {
+        val c = limiter.config
+        limiter.config = LimitConfig(perHour ?: c.perHour, perDay ?: c.perDay, premiumDeny, simCountryOnly)
+        refreshStatus()
+    }
+
+    fun smsPermissionAsked(): Boolean = gw.smsPermissionAsked
+    fun markSmsPermissionAsked() { gw.smsPermissionAsked = true }
+
     fun unpair() {
         viewModelScope.launch {
             repo.unpair()
+            WorkScheduler.cancelAll(context)
+            ledger.clear()          // pending reports must never be flushed to a newly paired server
             gw.clear()
             _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() }
         }

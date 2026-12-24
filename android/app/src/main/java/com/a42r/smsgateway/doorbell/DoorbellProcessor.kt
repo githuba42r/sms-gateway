@@ -25,20 +25,26 @@ sealed interface DoorbellResult {
  */
 class DoorbellProcessor(private val store: PairingStore, private val state: GatewayState, private val actions: DoorbellActions) {
 
-    fun process(data: Map<String, String>): DoorbellResult {
+    /** [from] is the FCM message's sender id: a message from any project but the paired one is dropped. */
+    fun process(data: Map<String, String>, from: String? = null): DoorbellResult {
         val pairing = store.load() ?: return drop("not_paired")
+        pairing.fcm?.gcmSenderId?.let { if (from != it) return drop("wrong_sender") }
         val p = data["p"]; val i = data["i"]
         if (p == null || i == null) return drop("missing_fields")
         val key = decodeKey(pairing.pushKeyB64) ?: return drop("bad_key")
         val bell = try { DoorbellCrypto.open(key, p, i) } catch (e: DoorbellException) { return drop(e.reason) }
         if (bell.serverUrl.trimEnd('/') != pairing.serverUrl.trimEnd('/')) return drop("wrong_server")
-        if (!state.markSeen(bell.pushId)) return drop("duplicate")
+        if (state.hasSeen(bell.pushId)) return drop("duplicate")
+        // Remember the push id only after the work was really enqueued: the server's doorbell retries reuse the push_id.
+        try {
+            when (bell.type) {
+                "send" -> actions.enqueueSend()
+                "sync" -> actions.requestSync()
+                "ping" -> actions.requestPing()
+            }
+        } catch (e: Exception) { return drop("enqueue_failed") }
+        state.markSeen(bell.pushId)
         state.touchDoorbell()
-        when (bell.type) {
-            "send" -> actions.enqueueSend()
-            "sync" -> actions.requestSync()
-            "ping" -> actions.requestPing()
-        }
         Log.d(TAG, "doorbell accepted type=${bell.type}")
         return DoorbellResult.Accepted(bell.type)
     }

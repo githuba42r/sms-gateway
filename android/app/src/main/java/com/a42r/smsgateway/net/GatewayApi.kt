@@ -30,6 +30,10 @@ import java.util.concurrent.TimeUnit
 data class SignedJob(
     val jobId: String, val to: String, val text: String,
     val simSubscriptionId: Int?, val leaseExpires: Long, val challenge: String,
+    /** Server time (epoch s) from the pull response's `Date` header, null if absent. See [com.a42r.smsgateway.sms.LeaseClock]. */
+    val serverDateS: Long? = null,
+    /** `elapsedRealtime` (ms) when that response arrived. */
+    val receivedAtMs: Long = 0,
 )
 
 data class Segments(val total: Int, val sent: Int, val delivered: Int, val failed: Int)
@@ -72,6 +76,7 @@ class OkHttpGatewayApi(
     private val client: OkHttpClient = defaultClient(),
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val allowInsecure: Boolean = false,      // tests only (MockWebServer)
+    private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : GatewayApi {
 
     override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
@@ -81,10 +86,19 @@ class OkHttpGatewayApi(
             when (it.code) {
                 204 -> null
                 200 -> {
+                    val receivedAt = elapsedMs()
+                    val serverDate = it.headers.getDate("Date")?.time?.div(1000)
                     val len = it.body?.contentLength() ?: -1
                     if (len > MAX_BODY) throw GatewayIoException("manifest_too_large")
-                    val body = try { it.body!!.bytes() } catch (e: IOException) { throw GatewayIoException("io", e) }
+                    // Chunked responses have no length: read through the source and stop one byte past the cap.
+                    val body = try {
+                        val src = it.body!!.source()
+                        src.request(MAX_BODY + 1)
+                        if (src.buffer.size > MAX_BODY) throw GatewayIoException("manifest_too_large")
+                        src.readByteArray()
+                    } catch (e: IOException) { throw GatewayIoException("io", e) }
                     verifyAndParse(pairing.serverPublicKeyPem, it.header("X-Manifest-Signature"), body)
+                        .copy(serverDateS = serverDate, receivedAtMs = receivedAt)
                 }
                 401 -> { markInvalid(); throw PairingInvalidException() }
                 else -> throw GatewayIoException("http_${it.code}")
@@ -139,7 +153,9 @@ class OkHttpGatewayApi(
         val req = Request.Builder().url(base + path)
             .method(method, body.toRequestBody("application/json".toMediaType()))
             .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-        return try { client.newCall(req).execute() } catch (e: IOException) { throw GatewayIoException("io", e) }
+        val resp = try { client.newCall(req).execute() } catch (e: IOException) { throw GatewayIoException("io", e) }
+        if (resp.isSuccessful && state.pairingInvalid) state.pairingInvalid = false      // any 2xx proves the server accepts this phone again
+        return resp
     }
 
     private fun verifyAndParse(serverPem: String, sigB64: String?, body: ByteArray): SignedJob {

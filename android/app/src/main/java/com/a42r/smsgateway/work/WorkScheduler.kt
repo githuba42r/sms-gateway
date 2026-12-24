@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 
@@ -35,11 +36,23 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(TOKEN_SYNC, ExistingWorkPolicy.KEEP, req)
     }
 
+    /**
+     * Report flush. Keyed unique work, no append chain: while a flush is RUNNING it is kept (its loop re-checks the ledger before it
+     * ends); otherwise an idle or backing-off one is replaced so a fresh result is not delayed by an old backoff.
+     */
     fun scheduleReport(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        val running = try { wm.getWorkInfosForUniqueWork(REPORT).get(2, TimeUnit.SECONDS).any { it.state == WorkInfo.State.RUNNING } } catch (e: Exception) { true }
         val req = OneTimeWorkRequestBuilder<ReportWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(REPORT, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+        wm.enqueueUniqueWork(REPORT, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** Unpair: no queued work may talk to the old server. */
+    fun cancelAll(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(SEND); wm.cancelUniqueWork(REPORT); wm.cancelUniqueWork(TOKEN_SYNC)
     }
 }
