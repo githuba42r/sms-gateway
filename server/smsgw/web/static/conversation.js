@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var SG = window.SG, number = document.body.dataset.number;
-  var thread = document.getElementById("thread"), seen = {}, cursor = null;
+  var thread = document.getElementById("thread"), seen = {}, cursor = null, pending = [];
   document.getElementById("peer").textContent = SG.clean(number);
 
   function makeCursor(m) {   // mirrors smsgw.messages.encode_cursor: urlsafe base64 of "<ts_ms>:<id>"
@@ -15,16 +15,24 @@
       SG.el("div", { class: "meta", text: (out ? "sent" : "from " + SG.clean(m.address)) + " - " + SG.fmtTime(m.ts_ms, true) }));
   }
 
+  function updateEmpty() { document.getElementById("thread-empty").hidden = thread.children.length > 0; }
+
   function fetchPage(guard) {
     var q = "?conversation=" + encodeURIComponent(number) + "&limit=200" + (cursor ? "&after=" + cursor : "");
     return SG.api("GET", "/api/v1/messages" + q).then(function (res) {
-      if (!res.ok) { return SG.flash("Could not load messages: " + SG.errorText(res)); }
+      if (!res.ok) { return res.status === 0 ? null : SG.flash("Could not load messages: " + SG.errorText(res)); }
       var atBottom = (window.innerHeight + window.scrollY) >= document.body.offsetHeight - 80;
+      var fresh = [];
       res.data.messages.forEach(function (m) {
         cursor = makeCursor(m);
-        if (!seen[m.id]) { seen[m.id] = true; thread.appendChild(bubble(m)); }
+        if (!seen[m.id]) { seen[m.id] = true; fresh.push(m); }
       });
-      document.getElementById("thread-empty").hidden = thread.children.length > 0;
+      // a synced "out" message replaces its pending bubble (matched by body + time, see threadmerge.js)
+      var r = window.SGThreadMerge.reconcile(pending, fresh);
+      pending = r.pending;
+      r.matched.forEach(function (p) { if (p.li.parentNode) { p.li.parentNode.removeChild(p.li); } if (p.stop) { p.stop(); } });
+      fresh.forEach(function (m) { thread.appendChild(bubble(m)); });
+      updateEmpty();
       if (atBottom) { window.scrollTo(0, document.body.scrollHeight); }
       if (res.data.next_cursor && guard < 10) { return fetchPage(guard + 1); }
     });
@@ -34,12 +42,19 @@
     number: number,
     onJob: function (job, text) {
       var state = SG.el("span", { class: "badge pending", text: job.state });
+      var note = SG.el("span", {});
       var li = SG.el("li", { class: "msg out pending" }, SG.el("div", { class: "body", text: SG.clean(text) }),
-                     SG.el("div", { class: "meta" }, "sending: ", state));
+                     SG.el("div", { class: "meta" }, "sending: ", state, note));
       thread.appendChild(li);
-      document.getElementById("thread-empty").hidden = true;
-      window.SGCompose.track(job, function (s) {
-        state.textContent = s; state.className = "badge " + s; fetchPage(0);
+      pending.push({ text: text, createdMs: Date.now(), li: li });
+      updateEmpty();
+      window.SGCompose.track(job, function (s, data) {
+        state.textContent = s; state.className = "badge " + s;
+        if (s === "failed" || s === "expired" || s === "unknown") {
+          li.className = "msg out failed";
+          note.textContent = " - NOT SENT" + (data && data.failure_reason ? ": " + SG.clean(data.failure_reason) : "");
+        } else if (s === "delivered") { li.className = "msg out"; }
+        fetchPage(0);
       });
     }
   });

@@ -25,6 +25,11 @@ class TokenService:
 
     def issue_token(self, account_id: str, scopes: set[str], device_id: Optional[str],
                     label: str) -> str:
+        return self.issue_token_ex(account_id, scopes, device_id, label)[0]
+
+    def issue_token_ex(self, account_id: str, scopes: set[str], device_id: Optional[str],
+                       label: str) -> "tuple[str, ApiToken]":
+        """Returns (plaintext, stored row)."""
         scopes = set(scopes)
         if not scopes or not scopes <= SCOPES:
             raise ValueError(f"scopes must be a non-empty subset of {sorted(SCOPES)}")
@@ -33,11 +38,11 @@ class TokenService:
             if dev is None or dev.account_id != account_id:
                 raise ValueError("device not found for this account")
         raw = PREFIX + secrets.token_urlsafe(32)
-        self._tokens.create(ApiToken(id=new_id(), account_id=account_id,
-                                     token_hash=hash_token(raw), scopes=tuple(sorted(scopes)),
-                                     device_id=device_id, label=label,
-                                     created_ts=int(self._now())))
-        return raw
+        row = self._tokens.create(ApiToken(id=new_id(), account_id=account_id,
+                                           token_hash=hash_token(raw), scopes=tuple(sorted(scopes)),
+                                           device_id=device_id, label=label,
+                                           created_ts=int(self._now())))
+        return raw, row
 
     def verify_token(self, raw: str) -> Optional[ApiToken]:
         if not raw or not raw.startswith(PREFIX):

@@ -14,7 +14,7 @@
           SG.el("td", {}, t.revoked ? null : SG.el("button", { type: "button", class: "danger small", text: "Revoke",
             onclick: function () {
               if (window.confirm("Revoke this token? Clients using it stop working immediately.")) {
-                SG.api("DELETE", "/api/v1/tokens/" + t.id).then(load);
+                SG.api("DELETE", "/api/v1/tokens/" + t.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } return load(); });
               }
             } }))));
       });

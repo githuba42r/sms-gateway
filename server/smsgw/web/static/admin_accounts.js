@@ -20,7 +20,7 @@
           SG.el("td", { class: "actions" },
             SG.el("button", { type: "button", class: "small", text: "Approve", onclick: function () { decide(a, "approve"); } }),
             SG.el("button", { type: "button", class: "danger small", text: "Reject", onclick: function () {
-              if (window.confirm("Reject " + a.username + "?")) { decide(a, "reject"); } } }))));
+              if (window.confirm("Reject " + SG.clean(a.username) + "?")) { decide(a, "reject"); } } }))));
       });
     });
   }

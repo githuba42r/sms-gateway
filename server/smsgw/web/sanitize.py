@@ -1,20 +1,50 @@
 """Display-spoofing guard: make invisible/format characters visible.
 
-Mirrored line-for-line by static/sanitize.js; both are tested against docs/test-vectors-sanitize.json.
-Unicode category Cf (bidi overrides, zero-width, BOM, tags...) and Cc controls other than
-newline, carriage return and tab are replaced by a visible marker U+27E6 "U+XXXX" U+27E7.
+Mirrored by static/sanitize.js; both use the SAME pinned code point ranges (no dependence on the
+Unicode tables of the Python/JS runtime) and both are tested against docs/test-vectors-sanitize.json.
+Every pinned Cf (format) code point and every Cc control except newline, carriage return and tab is
+replaced by a visible marker U+27E6 "U+XXXX" U+27E7.
 """
-import unicodedata
 
-_KEEP = "\n\r\t"
+# Unicode Cf (format) ranges, pinned from Unicode 16.0 (Python) = 17.0 (node); identical in both.
+CF_RANGES = (
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+)
+# Cc controls: C0 and C1 blocks, minus the whitespace we keep.
+CC_RANGES = ((0x0000, 0x001F), (0x007F, 0x009F))
+KEEP = "\n\r\t"
+
+
+def _in(cp: int, ranges) -> bool:
+    return any(lo <= cp <= hi for lo, hi in ranges)
 
 
 def sanitize_display(text: str) -> str:
     out = []
     for ch in text:
-        cat = unicodedata.category(ch)
-        if cat == "Cf" or (cat == "Cc" and ch not in _KEEP):
-            out.append("⟦U+%04X⟧" % ord(ch))
+        cp = ord(ch)
+        if ch not in KEEP and (_in(cp, CF_RANGES) or _in(cp, CC_RANGES)):
+            out.append("\u27e6U+%04X\u27e7" % cp)
         else:
             out.append(ch)
     return "".join(out)

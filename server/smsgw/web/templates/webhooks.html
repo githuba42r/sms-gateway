@@ -4,16 +4,22 @@
 {% block content %}
 <h1>Webhooks</h1>
 <section class="card">
-<h2>Add a webhook</h2>
+<h2 id="hook-title">Add a webhook</h2>
 <form id="hook-form">
   <label>URL (https) <input name="url" type="url" required placeholder="https://example.com/hook"></label>
   <fieldset><legend>Events</legend><div id="events" class="checks"></div></fieldset>
   <label>Template (optional JSON; placeholders such as {{ '{{' }}text{{ '}}' }}) <textarea name="template" rows="3"></textarea></label>
-  <button type="submit">Create</button>
+  <div class="row">
+    <label>Only for device <select name="device" id="hook-device"><option value="">Any device</option></select></label>
+    <label>Only for SIM number (optional) <input name="sim_number" placeholder="+61400000000" autocomplete="off"></label>
+  </div>
+  <button type="submit" id="hook-submit">Create</button>
+  <button type="button" id="hook-cancel" class="secondary" hidden>Cancel edit</button>
 </form>
 <div id="secret-box" class="notice" hidden>
   <p>Signing secret. It is shown only once: copy it now.</p>
   <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
+  <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
 </div>
 </section>
 <section class="card"><h2>Your webhooks</h2><div id="hooks"></div><p id="hooks-empty" class="muted" hidden>None yet.</p></section>

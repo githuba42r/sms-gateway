@@ -53,16 +53,11 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
                 or (device_id is not None and not isinstance(device_id, str))):
             return jsonify(error="bad_request", detail="scopes: list of strings required"), 422
         try:
-            raw = services.tokens.issue_token(g.account.id, set(scopes), device_id, (label or "").strip())
+            raw, row = services.tokens.issue_token_ex(g.account.id, set(scopes), device_id,
+                                                      (label or "").strip())
         except ValueError as e:
             return jsonify(error="invalid", detail=str(e)), 422
-        row = next(t for t in repos.tokens.list_for_account(g.account.id)
-                   if t.token_hash == _hash(raw))
         return jsonify(**_tview(row), token=raw), 201     # the only time the secret is shown
-
-    def _hash(raw: str) -> str:
-        from ..tokens import hash_token
-        return hash_token(raw)
 
     @bp.get("/api/v1/tokens")
     def list_tokens():

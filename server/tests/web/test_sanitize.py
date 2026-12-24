@@ -30,3 +30,11 @@ def test_js_twin_matches_the_same_vectors():
     r = subprocess.run(["node", "-e", script, str(JS), str(ROOT / "docs" / "test-vectors-sanitize.json")],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_pinned_ranges_cover_this_pythons_unicode_cf():
+    import unicodedata
+    from smsgw.web.sanitize import CF_RANGES
+    missing = [hex(c) for c in range(0x110000)
+               if unicodedata.category(chr(c)) == "Cf" and not any(lo <= c <= hi for lo, hi in CF_RANGES)]
+    assert not missing, f"Unicode table grew new Cf code points; extend CF_RANGES in both twins: {missing}"

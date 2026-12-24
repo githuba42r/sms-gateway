@@ -1,7 +1,6 @@
 // Shared helpers. No innerHTML anywhere: all remote text goes through textContent.
 (function () {
   "use strict";
-  var csrfToken = null;
 
   function el(tag, attrs) {
     var n = document.createElement(tag);
@@ -22,35 +21,16 @@
 
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } return node; }
 
-  function getCsrf(force) {
-    if (csrfToken && !force) { return Promise.resolve(csrfToken); }
-    return fetch("/api/v1/auth/csrf", { credentials: "same-origin" }).then(function (r) {
-      if (r.status === 401) { throw new Error("unauthenticated"); }
-      return r.json();
-    }).then(function (j) { csrfToken = j.csrf_token; return csrfToken; });
-  }
-
-  // api(method, path, body) -> {status, ok, data}; redirects to /login on 401 for page calls.
-  function api(method, path, body, retried) {
-    var write = method !== "GET" && method !== "HEAD";
-    var pre = write ? getCsrf(false) : Promise.resolve(null);
-    return pre.then(function (tok) {
-      var headers = {};
-      if (body !== undefined) { headers["Content-Type"] = "application/json"; }
-      if (tok) { headers["X-CSRF-Token"] = tok; }
-      return fetch(path, { method: method, headers: headers, credentials: "same-origin",
-                           body: body === undefined ? undefined : JSON.stringify(body) });
-    }).then(function (r) {
-      return r.text().then(function (t) {
-        var data = null;
-        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
-        if (r.status === 401 && document.body.dataset.page !== "login") { window.location.href = "/login"; }
-        if (r.status === 403 && write && !retried && data && /CSRF/i.test(data.error || "")) {
-          csrfToken = null;
-          return getCsrf(true).then(function () { return api(method, path, body, true); });
-        }
-        return { status: r.status, ok: r.ok, data: data };
-      });
+  var PUBLIC = { login: 1, setup: 1, signup: 1 };
+  var layer = window.SGApiLayer.create({
+    fetch: function (u, o) { return window.fetch(u, o); },
+    redirect: function (u) { window.location.href = u; },
+    isPublicPage: function () { return !!PUBLIC[document.body.dataset.page]; }
+  });
+  function api(method, path, body) {
+    return layer.api(method, path, body).then(function (res) {
+      if (res.status === 0) { flash("Network error: could not reach the server."); }
+      return res;
     });
   }
 
@@ -73,16 +53,32 @@
     return new Date(isMs ? ts : ts * 1000).toLocaleString();
   }
 
-  // Poll fn every ms; paused while the tab is hidden; runs once immediately on becoming visible.
+  // Poll fn every ms; paused while the tab is hidden. Returns stop(), which removes timer and listener.
   function poll(fn, ms) {
-    var timer = null;
+    var timer = null, stopped = false;
     function tick() { if (!document.hidden) { fn(); } }
-    function start() { if (timer === null) { timer = setInterval(tick, ms); } }
-    function stop() { if (timer !== null) { clearInterval(timer); timer = null; } }
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) { stop(); } else { tick(); start(); } });
+    function start() { if (timer === null && !stopped) { timer = setInterval(tick, ms); } }
+    function halt() { if (timer !== null) { clearInterval(timer); timer = null; } }
+    function onVis() { if (document.hidden) { halt(); } else { tick(); start(); } }
+    document.addEventListener("visibilitychange", onVis);
     if (!document.hidden) { start(); }
+    return function stop() {
+      stopped = true; halt();
+      document.removeEventListener("visibilitychange", onVis);
+    };
   }
+
+  // Secrets shown once: "Done" wipes them from the page.
+  function wireSecret() {
+    var done = document.getElementById("done-secret");
+    if (!done) { return; }
+    done.addEventListener("click", function () {
+      document.getElementById("secret").textContent = "";
+      document.getElementById("secret-box").hidden = true;
+      var c = document.getElementById("copy-secret"); if (c) { c.textContent = "Copy"; }
+    });
+  }
+  wireSecret();
 
   function copyText(text, btn) {
     var done = function () { if (btn) { btn.textContent = "Copied"; } };
@@ -99,5 +95,5 @@
   }
 
   window.SG = { el: el, clear: clear, api: api, flash: flash, errorText: errorText, fmtTime: fmtTime,
-                poll: poll, copyText: copyText, clean: window.smsgwSanitize };
+                poll: poll, copyText: copyText, wireSecret: wireSecret, clean: window.smsgwSanitize };
 })();

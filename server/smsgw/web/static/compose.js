@@ -61,12 +61,17 @@
   // Tracks a job until it reaches a terminal state; cb(state) on every change.
   function track(job, cb) {
     var state = job.state;
-    SG.poll(function () {
-      if (TERMINAL[state]) { return; }
+    var stop = SG.poll(function () {
+      if (TERMINAL[state]) { stop(); return; }
       SG.api("GET", "/api/v1/messages/" + encodeURIComponent(job.id)).then(function (res) {
-        if (res.ok && res.data.state !== state) { state = res.data.state; cb(state, res.data); }
+        if (res.ok && res.data.state !== state) {
+          state = res.data.state;
+          cb(state, res.data);
+          if (TERMINAL[state]) { stop(); }
+        }
       });
     }, 5000);
+    if (TERMINAL[state]) { stop(); }
   }
 
   window.SGCompose = { mount: mount, track: track };

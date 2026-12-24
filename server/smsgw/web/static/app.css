@@ -53,3 +53,4 @@ code { overflow-wrap: anywhere; } .scroll { overflow-x: auto; } table { border-c
 th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .hook { padding: .6rem 0; border-bottom: 1px solid var(--line); } .checks label { display: inline-block; margin-right: 1rem; }
 @media (max-width: 36rem) { main { padding: .6rem; } .msg { max-width: 95%; } }
+.msg.failed { border-color: var(--danger); } .msg.failed .meta { color: var(--danger); }

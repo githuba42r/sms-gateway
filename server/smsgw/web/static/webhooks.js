@@ -9,18 +9,47 @@
       SG.el("input", { type: "checkbox", name: "event", value: e, checked: e !== "device.offline" }), " " + e));
   });
 
-  document.getElementById("hook-form").addEventListener("submit", function (ev) {
+  var form = document.getElementById("hook-form"), editing = null;
+
+  SG.api("GET", "/api/v1/devices").then(function (res) {
+    var sel = document.getElementById("hook-device");
+    ((res.data && res.data.devices) || []).forEach(function (d) {
+      sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) }));
+    });
+  });
+
+  function setEditing(w) {
+    editing = w;
+    document.getElementById("hook-title").textContent = w ? "Edit webhook" : "Add a webhook";
+    document.getElementById("hook-submit").textContent = w ? "Save changes" : "Create";
+    document.getElementById("hook-cancel").hidden = !w;
+    if (!w) { form.reset(); return; }
+    form.url.value = w.url;
+    form.template.value = w.template || "";
+    form.device.value = w.device_id || "";
+    form.sim_number.value = w.sim_number || "";
+    form.querySelectorAll("input[name=event]").forEach(function (i) { i.checked = w.events.indexOf(i.value) >= 0; });
+    form.scrollIntoView();
+  }
+  document.getElementById("hook-cancel").addEventListener("click", function () { setEditing(null); });
+
+  form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target, events = [];
     f.querySelectorAll("input[name=event]:checked").forEach(function (i) { events.push(i.value); });
-    var body = { url: f.url.value.trim(), events: events };
-    if (f.template.value.trim()) { body.template = f.template.value; }
-    SG.api("POST", "/api/v1/webhooks", body).then(function (res) {
-      if (!res.ok) { return SG.flash("Create failed: " + SG.errorText(res)); }
-      SG.flash("Webhook created.", "ok");
-      document.getElementById("secret").textContent = res.data.secret;
-      document.getElementById("secret-box").hidden = false;
-      f.reset();
+    var body = { url: f.url.value.trim(), events: events,
+                 template: f.template.value.trim() ? f.template.value : null,
+                 device_id: f.device.value || null, sim_number: f.sim_number.value.trim() || null };
+    var req = editing ? SG.api("PATCH", "/api/v1/webhooks/" + editing.id, body)
+                      : SG.api("POST", "/api/v1/webhooks", body);
+    req.then(function (res) {
+      if (!res.ok) { return SG.flash((editing ? "Save" : "Create") + " failed: " + SG.errorText(res)); }
+      SG.flash(editing ? "Webhook updated." : "Webhook created.", "ok");
+      if (!editing) {
+        document.getElementById("secret").textContent = res.data.secret;
+        document.getElementById("secret-box").hidden = false;
+      }
+      setEditing(null);
       load();
     });
   });
@@ -42,11 +71,15 @@
           });
         }),
         btn("Deliveries", function () { showLog(w); }),
+        btn("Edit", function () { setEditing(w); }),
         btn(w.enabled ? "Disable" : "Enable", function () {
-          SG.api("PATCH", "/api/v1/webhooks/" + w.id, { enabled: !w.enabled }).then(load);
+          SG.api("PATCH", "/api/v1/webhooks/" + w.id, { enabled: !w.enabled }).then(function (r) {
+            if (!r.ok) { SG.flash(SG.errorText(r)); }
+            load();
+          });
         }),
         btn("Delete", function () {
-          if (window.confirm("Delete this webhook?")) { SG.api("DELETE", "/api/v1/webhooks/" + w.id).then(function () { if (current && current.id === w.id) { current = null; document.getElementById("log-card").hidden = true; } load(); }); }
+          if (window.confirm("Delete this webhook?")) { SG.api("DELETE", "/api/v1/webhooks/" + w.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } if (current && current.id === w.id) { current = null; document.getElementById("log-card").hidden = true; } load(); }); }
         }, "danger small")));
   }
 

@@ -28,6 +28,7 @@
     var left = expires - Math.floor(Date.now() / 1000), cd = document.getElementById("countdown");
     if (left <= 0) {
       cd.textContent = "This code has expired.";
+      document.getElementById("code").textContent = "expired";
       document.getElementById("renew").hidden = false;
       SG.clear(qrBox);
       clearInterval(timer);

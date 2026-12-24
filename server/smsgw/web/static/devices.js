@@ -32,7 +32,7 @@
         })),
       SG.el("div", { class: "actions" },
         act("Rename", function () {
-          var n = window.prompt("New device name", d.name);
+          var n = window.prompt("New device name", SG.clean(d.name));
           if (n && n.trim()) { call("PATCH", "/api/v1/devices/" + d.id, { name: n.trim() }, "Renamed."); }
         }),
         d.is_default ? null : act("Make default device", function () {
@@ -41,7 +41,7 @@
         act("Probe", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
         act("Resync", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
         act("Unpair", function () {
-          if (window.confirm("Unpair " + d.name + "? Queued messages for it will fail.")) {
+          if (window.confirm("Unpair " + SG.clean(d.name) + "? Queued messages for it will fail.")) {
             call("DELETE", "/api/v1/devices/" + d.id, undefined, "Device unpaired.");
           }
         }, "danger small")));
