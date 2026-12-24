@@ -8,7 +8,8 @@ from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
-from ..pairing import PairingError
+from ..pairing import PairingError, normalize_code, sha256_hex
+from ..ratelimit import rate_limit
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
@@ -23,13 +24,20 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
         enforce_csrf()
         if g.auth_via != "session":
             abort_json(401, "authentication required")
+        rate_limit(services, f"pair:acct:{g.account.id}", 10, 60)
         qr = services.pairing.issue(g.account.id)
         return jsonify(token=qr.token, code=qr.code, payload_json=qr.payload_json,
                        expires=qr.expires)
 
     @bp.post("/api/v1/device/register")
     def register():
+        rate_limit(services, f"register:ip:{request.remote_addr}", 10, 60)
         body = request.get_json(silent=True)
+        if isinstance(body, dict):
+            proof = body.get("token") or body.get("code")
+            if isinstance(proof, str) and proof.strip():
+                rate_limit(services, "register:proof:" + sha256_hex(normalize_code(proof.strip()))[:32],
+                           10, 900)
         if not isinstance(body, dict):
             return jsonify(error="JSON object body required"), 400
         try:

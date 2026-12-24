@@ -48,6 +48,10 @@ class Settings:
     heartbeat_default_s: int = 3600
     lease_s: int = 120
     job_ttl_s: int = 86400
+    trust_proxy: bool = False
+    send_rate_per_min: int = 60
+    host: str = "0.0.0.0"
+    port: int = 8080
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -70,4 +74,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         heartbeat_default_s=_int(env, "HEARTBEAT_DEFAULT_S", 3600),
         lease_s=_int(env, "LEASE_S", 120),
         job_ttl_s=_int(env, "JOB_TTL_S", 86400),
+        trust_proxy=_bool(env, "TRUST_PROXY", False),
+        send_rate_per_min=_int(env, "SEND_RATE_PER_MIN", 60),
+        host=env.get("HOST") or "0.0.0.0",
+        port=_int(env, "PORT", 8080),
     )

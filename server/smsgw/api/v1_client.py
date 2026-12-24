@@ -8,6 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
+from ..ratelimit import rate_limit
 from ..tokens import TokenService
 from ..webhooks import WebhookError, WebhookService
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
@@ -36,6 +37,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
 
     @bp.post("/api/v1/messages")
     def send():
+        rate_limit(services, f"send:acct:{g.account.id}", services.settings.send_rate_per_min, 60)
         if g.auth_via == "token" and "send" not in g.api_token.scopes:
             abort_json(403, "token lacks send scope")
         b = request.get_json(silent=True)

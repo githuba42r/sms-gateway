@@ -1,0 +1,114 @@
+"""Application factory: wires repositories, services and blueprints."""
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+from flask import Flask, jsonify
+from sqlalchemy import text
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from .api.admin import Services, make_admin_blueprint
+from .api.v1_client import make_client_blueprint
+from .api.v1_device import make_device_blueprint
+from .config import Settings
+from .crypto.signing import ServerKey
+from .db.engine import make_engine, run_migrations
+from .db.sql_repos import build_repos
+from .devices import DeviceService
+from .doorbell import DoorbellService
+from .events import CompositeEventSink
+from .fcm import FcmProvider, default_transport, google_token_source
+from .identity import PBKDF2_ITERATIONS
+from .jobs import JobService
+from .messages import MessageService
+from .scheduler import Scheduler
+from .webhooks import WebhookService
+
+log = logging.getLogger(__name__)
+_VERSION_FILE = Path(__file__).resolve().parents[2] / "version.properties"
+
+
+def load_master_key(path: Path) -> bytes:
+    """32 random bytes in ``path`` (created with mode 0600 if missing)."""
+    path = Path(path)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "wb") as f:
+                f.write(os.urandom(32))
+    key = path.read_bytes()
+    if len(key) != 32:
+        raise ValueError("master key file must contain exactly 32 bytes")
+    return key
+
+
+def read_version() -> str:
+    try:
+        props = dict(line.strip().split("=", 1) for line in _VERSION_FILE.read_text().splitlines()
+                     if "=" in line)
+        return f"{props['MAJOR']}.{props['MINOR']}.{props['PATCH']}"
+    except Exception:  # noqa: BLE001
+        return "0.0.0"
+
+
+def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
+               start_scheduler: bool = False, fcm_token_source_factory=google_token_source,
+               webhook_transport=None, webhook_resolver=None,
+               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> Flask:
+    master_key = load_master_key(settings.master_key_file)
+    server_key = ServerKey.load_or_create(settings.server_key_file)
+    run_migrations(settings.database_url)
+    engine = make_engine(settings.database_url)
+    repos = build_repos(engine)
+
+    services = Services.build(repos, settings, master_key=master_key, now=clock,
+                              server_key=server_key, firebase_project_id=settings.firebase_project_id,
+                              pbkdf2_iterations=pbkdf2_iterations)
+    fcm = FcmProvider(repos.settings, services.crypto, settings,
+                      fcm_transport or default_transport, fcm_token_source_factory)
+    hook_kw = {}
+    if webhook_transport is not None:
+        hook_kw["transport"] = webhook_transport
+    if webhook_resolver is not None:
+        hook_kw["resolver"] = webhook_resolver
+    webhooks = WebhookService(repos, services.crypto, settings, clock, **hook_kw)
+    events = CompositeEventSink(webhooks)
+    bell = DoorbellService(repos, services.crypto, fcm, settings, events, clock)
+    jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock)
+    messages = MessageService(repos, services.crypto, settings, events, bell, clock)
+    devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock)
+
+    app = Flask("smsgw")
+    app.register_blueprint(make_admin_blueprint(services))
+    app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks))
+    app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
+    version = read_version()
+
+    @app.get("/healthz")
+    def healthz():
+        try:
+            with engine.connect() as c:
+                c.execute(text("SELECT 1"))
+        except Exception as e:  # noqa: BLE001
+            log.error("healthz: db check failed: %s", e.__class__.__name__)
+            return jsonify(ok=False, version=version), 503
+        return jsonify(ok=True, version=version)
+
+    scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock)
+    app.extensions["scheduler"] = scheduler
+    app.extensions["smsgw"] = SimpleNamespace(
+        services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
+        webhooks=webhooks, doorbell=bell, engine=engine)
+    if start_scheduler:
+        scheduler.start()
+    if settings.trust_proxy:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+    return app

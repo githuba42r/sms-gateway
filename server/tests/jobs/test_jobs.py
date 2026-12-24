@@ -359,3 +359,11 @@ def test_http_report_other_device_403_and_unknown_404(client, token, repos, acco
     assert client.post(path, data=body, headers=dsign(path, body)).status_code == 403
     p2 = "/api/v1/device/jobs/nope/report"
     assert client.post(p2, data=body, headers=dsign(p2, body)).status_code == 404
+
+
+def test_pull_never_leases_job_past_ttl(jobs, repos, account, dev, clock, settings):
+    d, _ = dev
+    [j] = jobs.enqueue(account, "+61412345678", "old")
+    clock.t += settings.job_ttl_s + 1
+    assert jobs.pull(d) is None
+    assert repos.jobs.get(j.id).state == "expired"

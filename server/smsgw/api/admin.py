@@ -19,6 +19,7 @@ from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, Las
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
+from ..ratelimit import InProcessRateLimiter, RateLimiter, rate_limit
 from ..tokens import TokenService
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -43,11 +44,12 @@ class Services:
     crypto: EnvelopeCrypto = None  # type: ignore[assignment]
     device_auth: DeviceAuth = None  # type: ignore[assignment]
     pairing: Optional[PairingService] = None
+    limiter: RateLimiter = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
               now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
-              firebase_verifier: Optional[Callable] = None, server_key=None,
+              firebase_verifier: Optional[Callable] = None, server_key=None, limiter: Optional[RateLimiter] = None,
               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> "Services":
         fb = None
         firebase_project_id = firebase_project_id or settings.firebase_project_id
@@ -64,7 +66,8 @@ class Services:
                                   requires_approval=settings.signup_requires_approval,
                                   iterations=pbkdf2_iterations),
                    LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,
-                   crypto, DeviceAuth(repos.devices), pairing)
+                   crypto, DeviceAuth(repos.devices), pairing,
+                   limiter or InProcessRateLimiter(clock=now))
 
 
 def derive_session_key(master_key: bytes) -> bytes:
@@ -183,6 +186,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     # ---- auth ----
     @bp.post("/api/v1/auth/login")
     def login():
+        rate_limit(services, f"login:ip:{request.remote_addr}", 20, 60)
         b = _body()
         if "id_token" in b:
             if services.firebase is None:
@@ -209,6 +213,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
 
     @bp.post("/api/v1/auth/signup")
     def signup():
+        rate_limit(services, f"signup:ip:{request.remote_addr}", 5, 3600)
         if not services.settings.signup_enabled:
             return jsonify(error="signup disabled"), 403
         b = _body()

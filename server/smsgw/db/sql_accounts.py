@@ -156,6 +156,13 @@ class SqlSettingsRepo(Base):
             return False
         return True
 
+    def compare_and_set(self, key, expected, value):
+        """Atomic: set ``value`` only if the current value is ``expected`` (None = absent)."""
+        t = s.settings
+        if expected is None:
+            return self.set_if_absent(key, value)
+        return self._exec(update(t).where(t.c.key == key, t.c.value == expected).values(value=value)) == 1
+
     def delete(self, key):
         self._exec(delete(s.settings).where(s.settings.c.key == key))
 

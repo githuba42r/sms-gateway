@@ -262,6 +262,10 @@ class JobService:
     # ---- pull ----
     def pull(self, device: Device, now: Optional[int] = None) -> Optional[SignedManifest]:
         now = self._ts() if now is None else now
+        # a queued job past its ttl must never be leased, whether or not a sweep has run
+        for j in self._r.jobs.list_stale_queued(now, self._settings.job_ttl_s):
+            if j.device_id == device.id:
+                self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
         job = self._r.jobs.lease_next(device.id, now, self._settings.lease_s)
         if job is None:
             return None
