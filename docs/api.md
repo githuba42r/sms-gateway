@@ -23,6 +23,8 @@ Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | 
 - Timestamps: `*_ts` fields are Unix seconds; `ts_ms` is Unix milliseconds. IDs are opaque strings.
 - Errors are JSON `{"error": "<code or message>"}`, sometimes with `"detail"`. Framework-level 400/401/403/404/405/413
   also return JSON.
+- **Request size**: a body above 1 MiB is refused with `413` before it is read (the device message upload,
+  `POST /api/v1/device/messages`, allows 8 MiB; the contacts upload keeps its own 1 MiB cap).
 - **429**: `{"error":"rate_limited"}` with a `Retry-After` header (seconds). Limits are per server process and are listed
   per endpoint below.
 - Phone numbers are normalised to E.164 using `DEFAULT_REGION`. API responses never return outbound numbers unmasked
@@ -174,6 +176,9 @@ connected (pass that phone's `device_id` to use it, or change the default). With
 at all (none paired, or every phone unreachable) the answer is `409 no_connected_device`; its `detail` says whether no phone
 is paired or none is connected. `409 no_device` remains for a `device_id` that does not exist or belongs to another account.
 An idempotent replay (same `Idempotency-Key`) still returns the earlier jobs, even if the phone has since gone away.
+The connected check is repeated when each job row is written, under the device row lock (a phone blocked, removed or
+flagged `unregistered` between the check and the write gets `409 device_not_connected` and no job is left queued for it;
+in a multi-recipient send the jobs already written stand and a replay with the same `Idempotency-Key` returns them).
 
 `202 {"jobs": [{"id", "to_masked", "state": "queued"}]}` (`200` when everything was an idempotent replay).
 
@@ -215,7 +220,7 @@ the upload is not. Matching is one-to-one (each job absorbs at most one upload, 
 twice within the window need two jobs to be fully collapsed; a third identical text typed on the phone itself is shown. Done at
 ingest (see `POST /api/v1/device/messages`) and, for rows stored before this rule existed, again at read time. Limit: a text that
 the phone sent more than 10 minutes after it was queued is not matched and shows twice (the job entry plus the phone's copy).
-Search (`/api/v1/search`) covers stored messages only, not jobs. Errors: `400` (`bad_cursor`, non-integer `limit`, bad address),
+Search (`/api/v1/search`) covers stored messages and the gateway's own jobs (see below). Errors: `400` (`bad_cursor`, non-integer `limit`, bad address),
 `403 token_device_restricted` / `token lacks read scope`.
 
 ### `GET /api/v1/conversations`
@@ -228,7 +233,10 @@ of gateway-sent texts, see `GET /api/v1/messages`, are not counted). Device-boun
 ### `GET /api/v1/search`
 
 **session or token** (scope `read`). Query `q` (1-200 chars; matches body or address, case-insensitive) over the last 90 days
-(at most 5000 rows scanned, 100 results). `200 {"results": [message...], "window_days": 90, "truncated": bool, "skipped": int}`.
+of stored messages **and** gateway-sent jobs (at most 5000 rows scanned per source, 100 results, newest first; a
+device-restricted token sees only its device). Rate limit 30 per minute per account (`429 rate_limited`). `200 {"results": [message...], "window_days": 90, "truncated": bool, "skipped": int}`.
+A job appears as an outbound entry with the same extra fields as in [`GET /api/v1/messages`](#get-apiv1messages)
+(`job_id`, `state`, segments, `failure_reason`, `updated_ts`); a phone SENT-box copy of a job is not listed twice.
 `400` when `q` is missing or too long.
 
 ## Devices
@@ -270,8 +278,9 @@ account. `Cache-Control: no-store`. Never contains the code or the token.
 
 * `200 {"pairing_id","status":"pending","expires"}`: not used yet (`expires`: unix seconds).
 * `200 {"pairing_id","status":"used","device_id","name","repaired"}`: a phone paired with it (`name` is the device's current
-  name; `repaired`: an existing device re-paired). The device fields come from the server process that registered the phone;
-  another worker process (or the same one after a restart) answers just `{"pairing_id","status":"used"}`.
+  name; `repaired`: an existing device re-paired). The outcome is stored on the pairing code in the registration's own
+  transaction, so every worker process (and a restarted server) answers the same; a device that has since been removed
+  leaves just `{"pairing_id","status":"used"}`.
 * `200 {"pairing_id","status":"expired"}`: ran out unused.
 * `404 {"error":"not found"}`: unknown id, or a code of another account.
 
@@ -296,12 +305,12 @@ Push trouble never blocks the removal. `200 {"ok": true, "phone_notified": true|
 
 Ask the phone to check in (FCM `ping`). **session or token** (scope `send`). `202 {"status":"probing"}`; if the phone does
 not heartbeat within 60 s it becomes `unreachable` and a `device.offline` webhook fires. `409 device_not_pushable`,
-`502 push_failed`, `503 push_unavailable`, `404 not_found`.
+`502 push_failed`, `503 push_unavailable`, `404 not_found`. Rate limit 10 per minute per device (`429 rate_limited`).
 
 ### `POST /api/v1/devices/{device_id}/resync`
 
 Ask the phone to upload SMS it has not synced (FCM `sync`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
-errors as for probe.
+errors as for probe (its own limit of 10 per minute per device).
 
 **Default device and default SIM (automatic).** The first device an account registers (no other device row exists, also true
 after every device was deleted) becomes the account default device, and its default SIM is the first SIM it reports (the app
@@ -466,6 +475,7 @@ Deliveries are pruned after 14 days / 200 per webhook.
 ### `POST /api/v1/webhooks/{webhook_id}/test`
 
 Queue a `webhook.test` delivery. **session or token** (scope `send`). `202 {"delivery_id"}`; sent by the scheduler within about 15 s.
+Rate limit 10 per minute per account (`429 rate_limited`).
 
 ## API tokens
 
@@ -590,11 +600,17 @@ Hard delete with cascade (devices, messages, jobs, webhooks, tokens). Body `{"co
 ### `POST /api/v1/admin/devices/{device_id}/block`
 
 Reversible device status `blocked`: the phone is refused (401), queued jobs fail with `device_blocked`, no doorbell or
-probe is sent. `200`; `404`; `409 invalid_state`. Audit-logged.
+probe is sent. The change is a compare-and-swap from any status except `blocked`/`revoked`, with the job failures in the
+same transaction: a removal, another block or a heartbeat that races it is never overwritten (`409 invalid_state` when the
+device turned `blocked`/`revoked` meanwhile). `200`; `404`; `409 invalid_state`. Audit-logged.
 
 ### `POST /api/v1/admin/devices/{device_id}/unblock`
 
-Restores access (status `active`); failed jobs stay failed. `200`; `404`; `409 invalid_state`. Audit-logged.
+Restores access: `blocked` -> `active` as a compare-and-swap (`409 invalid_state` when it is no longer `blocked`, e.g. the
+owner removed it meanwhile). The device is `active` at once (shown `online`/`stale` from its last heartbeat until the
+next one); it does not go through `unreachable`. A device that was `unregistered` when it was blocked comes back `active`
+with its old FCM token; the first doorbell FCM answers `UNREGISTERED` flags it `unregistered` again and the phone repairs
+itself with `PUT /api/v1/device/fcm-token`. Failed jobs stay failed. `200`; `404`; `409 invalid_state`. Audit-logged.
 
 ### `DELETE /api/v1/admin/devices/{device_id}`
 
@@ -731,7 +747,10 @@ token/code. Body:
 or RSASSA-PKCS1-v1_5-SHA256, made with the private key that matches `device_pubkey`.
 `201 {"device_id","device_auth":"smsgwd_...","push_key_b64":"<32 bytes>","account":{"display":"ph…@aspedia.net"}}`;
 `device_auth` and `push_key_b64` are shown once and must be stored by the phone. Errors: `400` (bad field or signature),
-`404` unknown token, `410` used or expired, `422` invalid `hardware_id`, `403 {"error":"device_blocked"}` (see below).
+`404` unknown token, `410` used or expired, `422` invalid `hardware_id`, `422 {"error":"bad_fcm_token"}` (the same rule as
+[`PUT /api/v1/device/fcm-token`](#put-apiv1devicefcm-token): 20..4096 characters from `A-Za-z0-9_:-`; checked before the
+code is looked up, so it is not spent; the log records only the length and character classes, never the token),
+`403 {"error":"device_blocked"}` (see below).
 
 **`hardware_id` and duplicate-free pairing.** The app sends `hardware_id` = SHA-256 (lowercase hex, exactly 64 chars) of
 `"smsgw-hw-v1:" + ANDROID_ID`; it is an opaque, per-install identifier, not a secret, and is never logged or returned.
@@ -838,7 +857,7 @@ newer SMS when answering a `sync` doorbell.
 
 **device.** Body (all optional): `{"battery": 0-100, "network": "wifi", "app_version": "1.0.0", "unrestricted_battery": true,
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
-the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}}` (the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`. `400 bad_request`.
+the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}}` (the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`; this is the only status change a heartbeat makes, and it is a compare-and-swap (`WHERE status='unreachable'`), so a block, removal or `unregistered` flag that lands while the heartbeat is in flight always stays. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
 
 ### `GET /api/v1/device/account`
@@ -862,10 +881,14 @@ to `active` and its offline notification re-arms (`offline_notified` is reset **
 PUT; heartbeats re-arm it otherwise); queued jobs that were already failed `device_unregistered` stay failed.
 `blocked`, `disabled`, `pending` devices, devices whose owner account is not `active`, a bad signature or a stale timestamp all get
 the generic `401 {"error":"device authentication failed"}`; a revoked device gets `401 device_revoked` and an unknown bearer `401 device_unknown`. An `unreachable` device
-stays `unreachable` until its next heartbeat. The write is one conditional update: if the owner unpairs or blocks the device
-while the request is in flight, the token is **not** written, the device is not reactivated and the reply is the same generic
-`401`. A late FCM `UNREGISTERED` answer for a token the device has since replaced is ignored (the next doorbell retry uses the
-new token). An administrator can block an `unregistered` device; it then stays blocked.
+stays `unreachable` until its next heartbeat. The write is two (rarely three) conditional updates in **one transaction**,
+each re-checking the status: if the owner unpairs or blocks the device while the request is in flight, the token is **not**
+written, the device is not reactivated and the reply is the same generic `401`. The `status` in the reply is the one that
+transaction saw (read before it committed), so it is always `online`, `stale` or `unreachable`, never a status a later
+block or removal set. A late FCM `UNREGISTERED` answer for a token the device has since replaced is ignored (the next doorbell retry uses the
+new token). When FCM does answer `UNREGISTERED` for the current token, the `unregistered` flag (a compare-and-swap on
+that token, from `active`/`unreachable` only) and the failure of the device's queued jobs (`device_unregistered`) are one
+transaction, and the device list gets a live `device.updated`. An administrator can block an `unregistered` device; it then stays blocked.
 
 Errors: `400` body not a JSON object; `422 bad_fcm_token` (missing, not a string, length outside 20..4096, any character
 outside `A-Za-z0-9_:-`); `429 rate_limited` (10 per hour per device, `Retry-After`). Audited as `device.fcm_token.update`

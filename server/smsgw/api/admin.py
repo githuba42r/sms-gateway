@@ -171,6 +171,9 @@ def abort_json(code: int, msg: str, **extra):
     abort(make_response(jsonify(error=msg, **extra), code))
 
 
+MAX_REQUEST_BYTES = 1024 * 1024
+
+
 def make_admin_blueprint(services: Services) -> Blueprint:
     bp = Blueprint("admin", __name__)
 
@@ -180,7 +183,10 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         app.secret_key = derive_session_key(services.master_key)
         app.config.update(
             PERMANENT_SESSION_LIFETIME=timedelta(days=7), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-            SESSION_COOKIE_SECURE=services.settings.public_url.lower().startswith("https://"))
+            SESSION_COOKIE_SECURE=services.settings.public_url.lower().startswith("https://"),
+            # Task 39: no request body above 1 MiB is read into memory (413); the device message upload raises its
+            # own cap (MAX_UPLOAD_BYTES), the contacts upload keeps 1 MiB
+            MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES)
 
     for _code in (400, 401, 403, 404, 405, 413):
         bp.app_errorhandler(_code)(_json_error)

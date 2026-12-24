@@ -54,7 +54,10 @@ _SAMPLE = {"from": "+61400000001", "to": "+61400000002", "text": "sample text",
            "device": "Pixel", "event": "message.received", "sim": "+61400000002"}
 # 64:ff9b:1::/48 (RFC 8215 local-use NAT64) is deliberately absent: its IPv4 sits at bits
 # 48-63/72-87 (RFC 6052), not the low 32, so it is always rejected via the is_global check.
-_EMBEDDED_V4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
+# ::ffff:0:0:0/96 is the SIIT "IPv4-translated" range (RFC 2765/7915): Python calls it global, but a stateless
+# translator on the path maps it onto the embedded IPv4 address, so it is judged by that address too (Task 39).
+_EMBEDDED_V4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"),
+                ipaddress.ip_network("::ffff:0:0:0/96"))
 
 
 @dataclass(frozen=True)

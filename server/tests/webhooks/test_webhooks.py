@@ -699,3 +699,20 @@ def test_batch_deadline_counts_failed_rows(hooks, repos, account, device, jobs, 
     monkeypatch.setattr(hooks, "_deliver", boom)
     hooks.deliver_due(int(clock.t))
     assert 2 <= len(seen) < 4
+
+
+# ---- Task 39 security sweep: SSRF re-test (IPv4-mapped, NAT64, SIIT IPv4-translated, 6to4, Teredo) ----
+@pytest.mark.parametrize("url", [
+    "https://[::ffff:127.0.0.1]/", "https://[::ffff:0:7f00:1]/", "https://[::ffff:0:a9fe:a9fe]/",
+    "https://[::ffff:0:a00:1]/", "https://[64:ff9b::7f00:1]/", "https://[64:ff9b::a9fe:a9fe]/",
+    "https://[2002:7f00:1::]/", "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/", "https://[fe80::1]/",
+    "https://[fd00::1]/", "https://100.64.0.1/", "https://198.18.0.1/", "https://192.0.0.170/",
+])
+def test_ssrf_embedded_and_translated_v4_forms_are_refused(url):
+    with pytest.raises(ValueError, match="not allowed|does not resolve|invalid"):
+        validate_target(url, False)
+
+
+@pytest.mark.parametrize("url", ["https://[::ffff:8.8.8.8]/", "https://[64:ff9b::808:808]/"])
+def test_ssrf_embedded_public_v4_is_allowed(url):
+    validate_target(url, False)

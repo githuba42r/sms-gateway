@@ -10,6 +10,8 @@ from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
 from ..pairing import PairingError, normalize_code, sha256_hex
+
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 from ..ratelimit import client_key, rate_limit
 from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_principal
 
@@ -110,6 +112,12 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
 
     if messages is not None:
         mauth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
+
+        @bp.before_request
+        def _upload_cap():
+            # 100 messages of 5000 characters, JSON-escaped (a non-BMP character is 12 bytes as \uXXXX\uXXXX)
+            if request.path == "/api/v1/device/messages":
+                request.max_content_length = MAX_UPLOAD_BYTES
 
         @bp.post("/api/v1/device/messages")
         @mauth

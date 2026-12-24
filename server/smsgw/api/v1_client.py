@@ -126,6 +126,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
             abort_json(400, "q required")
         if len(q) > MAX_QUERY_CHARS:
             abort_json(400, f"q too long (max {MAX_QUERY_CHARS})")
+        rate_limit(services, f"search:acct:{g.account.id}", 30, 60)     # decrypts up to 10000 rows per call
         res, truncated, skipped = messages.search(g.account.id, q, restrict)
         return jsonify(results=[_pub(m) for m in res], window_days=SEARCH_WINDOW_DAYS,
                        truncated=truncated, skipped=skipped)
@@ -137,6 +138,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
         d = services.repos.devices.get(device_id)
         if d is None or d.account_id != g.account.id or not _allowed(("send",), d.id):
             return jsonify(error="not_found"), 404
+        rate_limit(services, f"resync:dev:{d.id}", 10, 60)         # each call wakes the phone over FCM
         if not messages.push_configured():
             return jsonify(error="push_unavailable"), 503
         res = messages.resync(d)
@@ -174,6 +176,7 @@ def _register_devices(bp: Blueprint, services: Services, devsvc: DeviceService, 
     def probe(device_id):
         _need("send")
         d = _mine(device_id)
+        rate_limit(services, f"probe:dev:{d.id}", 10, 60)          # each call wakes the phone over FCM
         if not devsvc.push_configured():
             return jsonify(error="push_unavailable"), 503
         res = devsvc.probe(d)
@@ -303,5 +306,7 @@ def _register_webhooks(bp: Blueprint, services: Services, hooks: WebhookService,
     @bp.post("/api/v1/webhooks/<webhook_id>/test")
     def test_webhook(webhook_id):
         restrict = _need("send")
-        d = hooks.send_test(_mine(webhook_id, restrict))
+        w = _mine(webhook_id, restrict)
+        rate_limit(services, f"hooktest:acct:{g.account.id}", 10, 60)   # an outbound request to a user-chosen host
+        d = hooks.send_test(w)
         return jsonify(delivery_id=d.id), 202
