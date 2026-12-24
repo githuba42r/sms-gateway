@@ -9,12 +9,14 @@ from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..tokens import TokenService
+from ..webhooks import WebhookError, WebhookService
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
 def make_client_blueprint(services: Services, jobs: JobService,
                           messages: MessageService | None = None,
-                          devsvc: DeviceService | None = None) -> Blueprint:
+                          devsvc: DeviceService | None = None,
+                          webhooks: WebhookService | None = None) -> Blueprint:
     bp = Blueprint("v1_client", __name__)
 
     @bp.before_request
@@ -62,6 +64,9 @@ def make_client_blueprint(services: Services, jobs: JobService,
 
     if devsvc is not None:
         _register_devices(bp, services, devsvc, _allowed)
+
+    if webhooks is not None:
+        _register_webhooks(bp, services, webhooks, _allowed)
 
     if messages is None:
         return bp
@@ -207,3 +212,74 @@ def _register_devices(bp: Blueprint, services: Services, devsvc: DeviceService, 
         _need("send")
         devsvc.unpair(_mine(device_id))
         return jsonify(ok=True)
+
+
+def _register_webhooks(bp: Blueprint, services: Services, hooks: WebhookService, allowed) -> None:
+    def _need(scope: str) -> Optional[str]:
+        """403 unless the token has ``scope``; returns the device a token is restricted to."""
+        if g.auth_via == "token":
+            if scope not in g.api_token.scopes:
+                abort_json(403, f"token lacks {scope} scope")
+            return g.api_token.device_id
+        return None
+
+    def _mine(webhook_id: str, restrict: Optional[str]):
+        w = services.repos.webhooks.get(webhook_id)
+        if w is None or w.account_id != g.account.id or (restrict and w.device_id != restrict):
+            abort_json(404, "not_found")
+        return w
+
+    def _body() -> dict:
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict):
+            abort_json(400, "JSON object body required")
+        return b
+
+    @bp.post("/api/v1/webhooks")
+    def create_webhook():
+        restrict = _need("send")
+        try:
+            w, secret = hooks.create(g.account, restrict, _body())
+        except WebhookError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        return jsonify(**hooks.view(w), secret=secret), 201     # the only time the secret is shown
+
+    @bp.get("/api/v1/webhooks")
+    def list_webhooks():
+        restrict = _need("read")
+        return jsonify(webhooks=[hooks.view(w) for w in
+                                 services.repos.webhooks.list_for_account(g.account.id)
+                                 if not restrict or w.device_id == restrict])
+
+    @bp.patch("/api/v1/webhooks/<webhook_id>")
+    def patch_webhook(webhook_id):
+        restrict = _need("send")
+        w = _mine(webhook_id, restrict)
+        try:
+            return jsonify(hooks.view(hooks.update(w, restrict, _body())))
+        except WebhookError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+
+    @bp.delete("/api/v1/webhooks/<webhook_id>")
+    def delete_webhook(webhook_id):
+        restrict = _need("send")
+        services.repos.webhooks.delete(_mine(webhook_id, restrict).id)
+        return jsonify(ok=True)
+
+    @bp.get("/api/v1/webhooks/<webhook_id>/deliveries")
+    def webhook_deliveries(webhook_id):
+        restrict = _need("read")
+        w = _mine(webhook_id, restrict)
+        try:
+            limit = int(request.args.get("limit", 50))
+        except ValueError:
+            abort_json(400, "limit must be an integer")
+        limit = max(1, min(limit, 200))
+        return jsonify(deliveries=[hooks.delivery_view(d) for d in
+                                   services.repos.webhooks.list_deliveries(w.id, limit)])
+
+    @bp.post("/api/v1/webhooks/<webhook_id>/test")
+    def test_webhook(webhook_id):
+        restrict = _need("send")
+        d = hooks.send_test(_mine(webhook_id, restrict))
+        return jsonify(delivery_id=d.id), 202
