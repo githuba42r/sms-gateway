@@ -43,7 +43,6 @@
   <label>apiKey <input name="apiKey" autocomplete="off"></label>
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
   <button type="submit" id="opts-submit">Save client options</button>
-  <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 </form>
 </div>
 <div id="opts-view" hidden>
@@ -57,6 +56,7 @@
   <p class="muted">These four values are public identifiers (they are also inside every phone app), so they are shown in full. They are read-only so they cannot be changed by accident. To change one: press <em>Reset client options</em>, confirm, then add <code>google-services.json</code> again.</p>
   {{ reset_panel("opts", "Reset client options\u2026") }}
 </div>
+<p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 <p class="done-when" id="step1-done" role="status" aria-live="polite">You're done when: &ldquo;Client options saved &mdash; project &lt;projectId&gt;&rdquo; shows here.</p>
 <p class="inline-status error" id="project-warning" role="status" aria-live="polite" hidden></p>
 </section>
@@ -93,6 +93,7 @@
     <button type="submit" id="sa-submit">Validate and store</button>
   </div>
   <div id="sa-done" hidden>
+    <p class="inline-status error" id="sa-error" role="alert" hidden></p>
     <label>Service account <textarea id="sa-summary" rows="3" readonly spellcheck="false"></textarea></label>
     <div class="row">
       <button type="button" id="sa-reinit">Re-initialise</button>

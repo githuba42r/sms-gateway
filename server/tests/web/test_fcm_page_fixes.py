@@ -27,7 +27,7 @@ def test_reset_is_per_file_with_an_in_page_confirmation(env):
     assert 'id="reset-card"' not in html and 'name="reset-choice"' not in html          # the keep/clear radios are gone
     assert "Keep client options" not in html and "Also clear client options" not in html
     for p in ("sa", "opts"):
-        for part in ("open", "panel", "ack", "confirm", "cancel", "title", "deletes", "consequence", "status"):
+        for part in ("open", "panel", "ack", "confirm", "cancel", "title", "deletes", "consequence"):
             assert f'id="{p}-reset-{part}"' in html, (p, part)
     assert html.count('type="checkbox" id="sa-reset-ack"') == 1
     assert 'id="project-warning"' in html
@@ -50,7 +50,7 @@ def test_guide_describes_reset_correctly(env):
     assert "FCM_SERVICE_ACCOUNT" in g
 
 
-def test_docs_self_hosting_states_file_source_is_read_only_and_db_wins():
+def test_docs_self_hosting_states_file_source_is_read_only_and_never_shadowed():
     sh = (Path(__file__).resolve().parents[3] / "docs" / "self-hosting.md").read_text()
     assert "an uploaded key takes precedence" not in sh
-    assert "read-only in the UI" in sh and "key stored through the UI or API wins" in sh
+    assert "read-only in the UI" in sh and "file_sourced" in sh and "can never shadow the file" in sh

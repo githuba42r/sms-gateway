@@ -5,7 +5,7 @@
   function cardNode(item) {
     var c = SS.card(item), v = c.view;
     var icon = SG.el("span", { class: "setup-icon" });
-    SI.paintIcon(icon, v);
+    SI.paintIcon(icon, v, true);       // the visible label beside it names the state
     return SG.el("section", { class: "card setup-card " + v.cls, "data-setup-id": c.id },
       SG.el("div", { class: "setup-head" }, icon, SG.el("h2", { text: c.title }), SG.el("span", { class: "setup-label", text: v.label })),
       SG.el("p", { class: "muted", text: c.detail }),

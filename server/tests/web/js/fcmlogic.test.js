@@ -154,3 +154,34 @@ test("ticking while the panel is closed is ignored", () => {
   const s = L.confirmStep(L.confirmInitial(), { type: "tick", value: true });
   assert.deepStrictEqual([s.open, s.ticked], [false, false]);
 });
+
+// ---- Task 29: a stored key that cannot be used is still stored (no dead end) ----
+const BROKEN = { configured: false, source: "db", stored: true, stored_unusable: true, project_id: null, stored_ts: 1700000000,
+  stored_error: "the stored service account could not be decrypted or parsed: press Reset service-account key on this page first, then add the key again",
+  client_options: null };
+
+test("stored but unusable: no upload box, Reset and Re-initialise offered, the error is shown", () => {
+  const v = L.viewModel(BROKEN, (ts) => "T" + ts);
+  assert.strictEqual(v.configured, false);
+  assert.strictEqual(v.unusable, true);
+  assert.strictEqual(v.showUpload, false);
+  assert.deepStrictEqual([v.showReset, v.resetDisabled, v.showReinit], [true, false, true]);
+  assert.match(v.summary, /stored/); assert.match(v.summary, /cannot be used/); assert.match(v.summary, /T1700000000/);
+  assert.strictEqual(v.error, BROKEN.stored_error);
+  assert.strictEqual(v.showHowTo, false);
+});
+
+test("file configured but unusable: no upload box, Reset disabled with the file explanation, error shown", () => {
+  const v = L.viewModel({ configured: false, source: "file", stored: false, stored_unusable: false, stored_error: "cannot read service account file: No such file or directory", client_options: null });
+  assert.strictEqual(v.showUpload, false); assert.strictEqual(v.showReset, true); assert.strictEqual(v.resetDisabled, true);
+  assert.match(v.resetNote, /FCM_SERVICE_ACCOUNT/); assert.match(v.error, /No such file/);
+});
+
+test("nothing stored: upload box, how-to, no error", () => {
+  const v = L.viewModel({ configured: false, source: null, stored: false, stored_unusable: false, stored_error: null });
+  assert.deepStrictEqual([v.showUpload, v.showHowTo, v.unusable, v.error], [true, true, false, ""]);
+});
+
+test("reset done text for a stored-unusable key is the plain 'removed' text", () => {
+  assert.match(L.resetDoneText("sa", false), /Service-account key removed/);
+});

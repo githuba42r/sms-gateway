@@ -253,14 +253,16 @@ def validate_service_account(src, token_source_factory: Callable[[dict], TokenSo
     mint_bounded(source, timeout_s)
 
 
-def _describe_load_error(stage: str, e: BaseException) -> str:
-    """Accurate, secret-free wording for a stored/configured key that cannot be turned into a client."""
+def _describe_load_error(stage: str, e: BaseException, source: str = "db") -> str:
+    """Accurate, secret-free wording for a stored/configured key that cannot be turned into a client. The advice
+    depends on where the key lives: a stored key must be Reset before a new one can be added; a file is fixed on disk."""
+    fix = ("press Reset service-account key on this page first, then add the key again" if source == "db"
+           else "fix the file named by FCM_SERVICE_ACCOUNT (or unset it) and restart the server")
     if stage == "decrypt":
         return ("the stored service account could not be decrypted or parsed (was the master key changed or the "
-                "data damaged?): upload the key again")
+                "data damaged?): " + fix)
     if stage == "fields":
-        return ("the service account is missing required fields (" + ", ".join(_REQUIRED) + "): download the key "
-                "again and store it")
+        return ("the service account is missing required fields (" + ", ".join(_REQUIRED) + "): " + fix)
     if stage == "load":
         return str(e) if isinstance(e, ValueError) else "the service account file could not be read"
     return describe_mint_error(e).args[0]
@@ -292,6 +294,14 @@ class FcmProvider:
         self.last_check = {"ok": True, "ts": ts} if ok else {"ok": False, "ts": ts, "error": error or "check failed"}
         if not ok:
             self.invalidate()
+
+    def clear_check(self) -> None:
+        """Forget the last validation result (unknown again); the cached client is left alone."""
+        self.last_check = None
+
+    def has_source(self) -> bool:
+        """True iff a key is stored or a key file is configured, whether or not it can be turned into a client."""
+        return bool(self._repo.get(SETTING_KEY) or self._settings.fcm_service_account)
 
     def check(self, timeout_s: float = 15.0) -> FcmClient:
         """Drop the cache, rebuild the client from the stored key and mint a fresh token (bounded).
@@ -333,7 +343,7 @@ class FcmProvider:
             stage = "key"
             self._client = FcmClient(info, self._transport, self._factory(info))
         except Exception as e:  # noqa: BLE001
-            self.last_error = _describe_load_error(stage, e)
+            self.last_error = _describe_load_error(stage, e, sig[0])
             log.error("fcm: service account unusable (%s source, %s): %s", sig[0], stage, type(e).__name__)
             self._client = None
         return self._client

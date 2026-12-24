@@ -32,9 +32,20 @@ test("the three icon shapes and the four labels are all distinct (never colour o
   vs.forEach((v) => assert.ok(v.aria.includes(v.label)));
 });
 
-test("accessible name names the item and the state", () => {
+test("accessible name is the state label (the unused cardAria is gone)", () => {
   assert.strictEqual(S.view(item("required", "todo")).aria, "Needs setup");
-  assert.match(S.view(item("required", "todo")).cardAria, /Push: Needs setup/);
+  assert.strictEqual(S.view(item("required", "todo")).cardAria, undefined);
+});
+
+test("info items (admin, local sign-in) show as complete and never read optional or required", () => {
+  const v = S.view(item("info", "complete"));
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "✓", "Complete"]);
+});
+
+test("a visible label means the icon is hidden from assistive tech (no 'Complete Complete')", () => {
+  assert.strictEqual(S.iconAria(S.view(item("required", "complete")), true).hidden, true);
+  assert.strictEqual(S.iconAria(S.view(item("required", "complete")), true).label, null);
+  assert.deepStrictEqual(S.iconAria(S.view(item("required", "complete")), false), { hidden: false, label: "Complete" });
 });
 
 test("unknown or malformed input degrades to a neutral, safe view", () => {
@@ -52,7 +63,7 @@ test("byId indexes items and ignores junk", () => {
 
 test("summary counts what is left to do (required only)", () => {
   const items = [item("required", "todo", { id: "a" }), item("required", "complete", { id: "b" }), item("optional", "todo", { id: "c" })];
-  assert.deepStrictEqual(S.summary(items), { requiredTodo: 1, requiredTotal: 2, text: "1 of 2 required setup steps still to do" });
+  assert.deepStrictEqual(S.summary(items), { requiredTodo: 1, requiredTotal: 2, requiredDone: 1, text: "1 of 2 required steps complete" });
   assert.strictEqual(S.summary([item("required", "complete")]).text, "All required setup is complete");
 });
 
@@ -61,4 +72,11 @@ test("cards are described with the item's own page link and plain-text fields on
   assert.strictEqual(c.href, "/admin/fcm"); assert.strictEqual(c.title, "<b>x</b>");   // textContent will be used, never innerHTML
   assert.strictEqual(S.card(item("required", "todo", { href: "javascript:alert(1)" })).href, null);
   assert.strictEqual(S.card(item("required", "todo", { href: "//evil.example" })).href, null);
+});
+
+test("fresh server: informational items are excluded, '0 of 2 required steps complete'", () => {
+  const items = [item("info", "complete", { id: "admin" }), item("required", "todo", { id: "push" }), item("required", "todo", { id: "email" }),
+    item("optional", "todo", { id: "authentication" }), item("info", "complete", { id: "local-signin" })];
+  const s = S.summary(items);
+  assert.deepStrictEqual([s.requiredDone, s.requiredTotal, s.text], [0, 2, "0 of 2 required steps complete"]);
 });

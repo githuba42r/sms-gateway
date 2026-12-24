@@ -9,7 +9,7 @@
 
   function view(item) {
     var kind = item && item.kind, state = item && item.state, v;
-    if (state === "complete" && (kind === "required" || kind === "optional")) {
+    if (state === "complete" && (kind === "required" || kind === "optional" || kind === "info")) {
       v = { cls: "is-complete", icon: TICK, label: kind === "optional" ? "Complete (optional)" : "Complete" };
     } else if (state === "todo" && kind === "required") {
       v = { cls: "is-todo", icon: CROSS, label: "Needs setup" };
@@ -19,9 +19,12 @@
       v = { cls: "is-unknown", icon: "?", label: "Unknown" };
     }
     v.aria = v.label;
-    v.cardAria = (item && item.title ? item.title : "Setup item") + ": " + v.label;
     return v;
   }
+
+  // An icon next to its own visible label is decorative (a screen reader would read "Complete Complete"); on its own
+  // (tabs, chips) it carries the label.
+  function iconAria(v, labelVisible) { return labelVisible ? { hidden: true, label: null } : { hidden: false, label: v.aria }; }
 
   function byId(payload) {
     var out = {};
@@ -37,14 +40,17 @@
     return { id: item.id, title: String(item.title || ""), detail: String(item.detail || ""), href: safeHref(item.href), view: v };
   }
 
+  // Only required items are counted: informational ones (admin, local sign-in) are always complete and optional ones
+  // are never "still to do".
   function summary(items) {
     var req = (items || []).filter(function (i) { return i && i.kind === "required"; });
-    var todo = req.filter(function (i) { return i.state !== "complete"; }).length;
-    return { requiredTodo: todo, requiredTotal: req.length,
-             text: todo ? todo + " of " + req.length + " required setup steps still to do" : "All required setup is complete" };
+    var done = req.filter(function (i) { return i.state === "complete"; }).length;
+    var todo = req.length - done;
+    return { requiredTodo: todo, requiredTotal: req.length, requiredDone: done,
+             text: todo ? done + " of " + req.length + " required steps complete" : "All required setup is complete" };
   }
 
-  var api = { view: view, byId: byId, card: card, summary: summary, safeHref: safeHref };
+  var api = { view: view, iconAria: iconAria, byId: byId, card: card, summary: summary, safeHref: safeHref };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGSetupStatus = api; }
 })(this);

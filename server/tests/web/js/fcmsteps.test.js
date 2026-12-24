@@ -135,3 +135,12 @@ test("Task 27: step 1 is done only when all four client options are saved", () =
   assert.strictEqual(S.stepsView({ configured: false, client_options: { projectId: "example-project-0000" } }).step1.done, false);
   assert.strictEqual(S.stepsView({ configured: false, client_options: Object.assign({}, full, { apiKey: "" }) }).step1.done, false);
 });
+
+test("Task 29: a stored but unusable key makes step 2 failed with the real error and the Reset-first advice", () => {
+  const s = { configured: false, source: "db", stored: true, stored_unusable: true, stored_error: "the stored service account could not be decrypted or parsed: press Reset service-account key on this page first", client_options: null };
+  const v = require(require("node:path").join(__dirname, "../../../smsgw/web/static/fcmsteps.js")).stepsView(s, {});
+  assert.strictEqual(v.step2.done, false); assert.strictEqual(v.step2.failed, true);
+  assert.match(v.step2.text, /could not be decrypted/); assert.match(v.step2.text, /Reset/);
+  assert.doesNotMatch(v.step2.text, /paste or upload the service-account key and press Validate/);
+  assert.match(v.overall, /stored/); assert.doesNotMatch(v.overall, /Complete step 1 and step 2/);
+});

@@ -77,8 +77,10 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
     # ---------------- self-hosted FCM (spec 14a) ----------------
     def _status() -> dict:
         client = fcm.get()
-        source = "db" if repos.settings.get(SETTING_KEY) else ("file" if services.settings.fcm_service_account
-                                                                else None)
+        stored = bool(repos.settings.get(SETTING_KEY))
+        file_cfg = bool(services.settings.fcm_service_account)
+        # "stored" is about the data, independent of whether a client can be built from it (wrong master key, damage)
+        source = "db" if stored else ("file" if file_cfg else None)
         opts = None
         try:
             raw = repos.settings.get(CLIENT_OPTIONS_KEY)
@@ -88,13 +90,15 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         except ValueError:
             opts = None
         stored_ts = None
-        if source == "db":
+        if stored:
             try:
                 stored_ts = int(repos.settings.get(STORED_TS_KEY) or 0) or None
             except ValueError:
                 stored_ts = None
-        return {"configured": client is not None, "source": source if client is not None else None,
-                "stored_ts": stored_ts if client is not None else None,
+        unusable = source is not None and client is None
+        return {"configured": client is not None, "source": source, "stored": stored,
+                "stored_unusable": stored and unusable, "stored_error": fcm.last_error if unusable else None,
+                "stored_ts": stored_ts,
                 "project_id": client.project_id if client is not None else None,
                 "service_account_project_id": client.project_id if client is not None else None,
                 "client_options": opts,
@@ -122,8 +126,14 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         if sa is None and opts is None:
             return jsonify(error="nothing_to_update", detail="send service_account and/or client_options"), 422
         # 'view + Reset': a stored value is never replaced in place (checked first: cheap, and Google is not contacted)
-        taken = [n for n, v, held in (("service_account", sa, bool(repos.settings.get(SETTING_KEY))),
-                                      ("client_options", opts, client_options_complete(repos.settings.get(CLIENT_OPTIONS_KEY))))
+        sa_stored = bool(repos.settings.get(SETTING_KEY))
+        if sa is not None and not sa_stored and services.settings.fcm_service_account:
+            return jsonify(error="file_sourced", detail=(
+                "the service account is configured from the FCM_SERVICE_ACCOUNT file; change the file/env and "
+                "restart the server (a key saved here would silently shadow the file).")), 409
+        opts_raw = repos.settings.get(CLIENT_OPTIONS_KEY)       # kept: the save below is a compare-and-set on it
+        taken = [n for n, v, held in (("service_account", sa, sa_stored),
+                                      ("client_options", opts, client_options_complete(opts_raw)))
                  if v is not None and held]
         if taken:
             return jsonify(error="already_configured", detail=(
@@ -172,7 +182,12 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             fcm.invalidate()
             fcm.record_check(True, int(services.now()))      # the key was just validated with Google
         if clean is not None:
-            repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
+            value = json.dumps(clean, separators=(",", ":"))
+            saved = (repos.settings.set_if_absent(CLIENT_OPTIONS_KEY, value) if opts_raw is None
+                     else repos.settings.compare_and_set(CLIENT_OPTIONS_KEY, opts_raw, value))
+            if not saved:       # another administrator saved between our check and our write: never overwrite it
+                return jsonify(error="already_configured", detail=(
+                    "client options were saved meanwhile. Reset them first (Reset, then add the new file).")), 409
         services.audit.record(g.account.id, "settings.fcm.update", "settings", "fcm",
                               "fields=" + ",".join(n for n, v in (("service_account", info_json), ("client_options", clean)) if v is not None))
         return jsonify(_status())
@@ -208,10 +223,14 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         _admin()
         if not _confirmed():
             return _need_confirmation()
+        if not repos.settings.get(SETTING_KEY) and services.settings.fcm_service_account:
+            return jsonify(error="file_sourced", detail=(
+                "the service account is configured from the FCM_SERVICE_ACCOUNT file, so there is nothing stored to "
+                "reset; change the file/env and restart the server.")), 409
         repos.settings.delete(SETTING_KEY)
         repos.settings.delete(STORED_TS_KEY)
         fcm.invalidate()
-        fcm.last_check = None
+        fcm.clear_check()
         services.audit.record(g.account.id, "settings.fcm.reset", "settings", "fcm", "fields=service_account")
         return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file
 

@@ -116,7 +116,9 @@ def test_reinit_rate_limited(tmp_path, clock):
 def test_reset_on_file_source_keeps_file_config(env):
     _, c, csrf = env
     r = c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
-    assert r.json["configured"] is True and r.json["source"] == "file"
+    assert r.status_code == 409 and r.json["error"] == "file_sourced"      # Task 29: nothing is stored, nothing to reset
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["configured"] is True and j["source"] == "file"
 
 
 def test_bad_key_message_is_specific(tmp_path, clock):
@@ -177,8 +179,8 @@ def test_get_exposes_service_account_project_id_and_nothing_else_secret(tmp_path
     c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
     j = c.get("/api/v1/admin/fcm").json
     assert j["service_account_project_id"] == "proj-1"
-    assert set(j) == {"configured", "source", "stored_ts", "project_id", "service_account_project_id",
-                      "client_options", "last_check"}
+    assert set(j) == {"configured", "source", "stored", "stored_unusable", "stored_error", "stored_ts", "project_id",
+                      "service_account_project_id", "client_options", "last_check"}
     assert "svc@" not in json.dumps(j) and PRIV not in json.dumps(j)
 
 

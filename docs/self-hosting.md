@@ -113,7 +113,9 @@ app: `nginx -t` / `caddy validate` pass; `/login` returns exactly **one** `Conte
 other path keeps the app's strict policy; the app sees `X-Forwarded-Proto: https` and an overwritten `X-Forwarded-For`; the
 one-time-token paths do not appear in the access log. In both, delete the `/login` block if you do not use Google sign-in. The policy
 string contains `<authDomain>`: replace it with the `authDomain` of your Firebase Web app (the app prints it filled in once you
-saved step 4).
+saved step 4). **Two things to remember about this override:** it hard-codes your `authDomain`, so update the proxy whenever
+the `authDomain` changes; and it keeps `/login` loosened even after Google sign-in is switched off, so remove the `/login` block
+(or the header override) then.
 
 For any other proxy (Traefik, Apache, HAProxy, Cloudflare, ...) the syntax differs, the rule does not: exactly **one**
 `Content-Security-Policy` header must reach the browser for `/login`, so the proxy must *replace* the app's header (the *Header-only
@@ -340,10 +342,10 @@ Never commit either file: `.gitignore` excludes `*google-services*.json`, `*fire
 `FCM_SERVICE_ACCOUNT=/path/to/file.json` is an alternative to storing the key through the page. A configuration that comes from
 that file is **read-only in the UI**: the page shows the key as "loaded from the FCM_SERVICE_ACCOUNT file", offers
 *Re-initialise* (re-check with Google) but no upload box and no way to delete the file. To change it, edit the file (or unset the
-variable) and restart the server. If both exist, the key stored through the UI or API wins over the file (the server looks at
-the stored key first and falls back to the file only when none is stored); the UI never creates that situation, because it
-offers upload only while nothing is configured. *Reset service-account key* removes only the stored key, never the file (and
-is disabled for a file-sourced key). The service-account key is a secret: treat it like the master key.
+variable) and restart the server. The UI and API refuse to store a key while the file is the source (`409 file_sourced`) and
+refuse *Reset* of a file-sourced key, so a stored key can never shadow the file. (If a key was stored first and a file configured
+later, the stored key still wins; *Reset service-account key* removes only the stored key, never the file.) A stored key that cannot
+be decrypted (master key changed, data damaged) is shown with its error and can be reset from the page. The service-account key is a secret: treat it like the master key.
 
 ## Running without Firebase
 

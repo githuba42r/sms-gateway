@@ -12,10 +12,14 @@
     return pending;
   }
 
-  function paintIcon(icon, v) {
+  function paintIcon(icon, v, labelVisible) {
+    var a = SS.iconAria(v, !!labelVisible);
     icon.textContent = v.icon;
-    icon.setAttribute("role", "img");
-    icon.setAttribute("aria-label", v.aria);
+    if (a.hidden) {
+      icon.removeAttribute("role"); icon.removeAttribute("aria-label"); icon.setAttribute("aria-hidden", "true");
+    } else {
+      icon.removeAttribute("aria-hidden"); icon.setAttribute("role", "img"); icon.setAttribute("aria-label", a.label);
+    }
   }
 
   function paintHost(host, item) {
@@ -23,8 +27,8 @@
     CLASSES.forEach(function (c) { host.classList.remove(c); });
     host.classList.add(v.cls);
     var icon = host.querySelector(".setup-icon");
-    if (icon) { paintIcon(icon, v); }
     var text = host.querySelector(".setup-text");
+    if (icon) { paintIcon(icon, v, !!text); }
     if (text) { text.textContent = v.label; }
   }
 

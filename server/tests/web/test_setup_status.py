@@ -22,12 +22,12 @@ def test_shape_and_static_facts(tmp_path, clock):
     assert set(items) == {"admin", "push", "email", "authentication", "local-signin"}
     for i in items.values():
         assert set(i) == {"id", "title", "kind", "state", "detail", "href"}
-        assert i["kind"] in ("required", "optional") and i["state"] in ("complete", "todo")
+        assert i["kind"] in ("required", "optional", "info") and i["state"] in ("complete", "todo")
         assert i["href"].startswith("/admin/") and i["title"] and i["detail"]
     assert items["push"]["kind"] == "required" and items["email"]["kind"] == "required"
     assert items["authentication"]["kind"] == "optional"
     assert items["admin"]["state"] == "complete" and items["local-signin"]["state"] == "complete"
-    assert items["local-signin"]["kind"] == "required"
+    assert items["local-signin"]["kind"] == "info" and items["admin"]["kind"] == "info"
     assert "audit" not in items
 
 

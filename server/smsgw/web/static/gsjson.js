@@ -45,7 +45,6 @@
   function parse(text) {
     if (typeof text === "string" && text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
     if (typeof text !== "string" || !text.trim()) { return fail("empty", "Choose a google-services.json file or paste its contents first."); }
-    if (text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
     if (!checkSize(byteLength(text))) { return fail("too_large", TOO_LARGE_MESSAGE); }
     var o;
     try { o = JSON.parse(text); } catch (e) { return fail("invalid_json", "That is not valid JSON. Paste the complete, unmodified google-services.json."); }

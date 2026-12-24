@@ -350,12 +350,12 @@ queued outgoing emails.
 
 ### `GET /api/v1/admin/setup-status`
 
-What still has to be set up, from real server state (no secrets): `200 {"items":[{"id","title","kind":"required"|"optional",
-"state":"complete"|"todo","detail","href"}]}`. Items, in order: `admin` (an active administrator exists), `push` (required;
+What still has to be set up, from real server state (no secrets): `200 {"items":[{"id","title","kind":"required"|"optional"|"info",
+"state":"complete"|"todo","detail","href"}]}`. Items, in order: `admin` (kind `info`: always complete, only an administrator can read this), `push` (required;
 complete only when a service-account key is stored and accepted, or comes from the `FCM_SERVICE_ACCOUNT` file, AND all four client
 options are saved; `detail` names what is missing), `email` (required; SMTP configured through the environment or the admin page),
-`authentication` (optional; complete when Google sign-in via Firebase is switched on and configured), `local-signin` (always
-complete: informational, kind `required` so it never shows as optional). The audit log is not a setup item. Drives the status cards on `/admin/settings`, the settings tabs and
+`authentication` (optional; complete only when Google sign-in via Firebase is switched on, configured AND the Firebase script bundle is vendored on this server; otherwise `todo` with the detail "Firebase script bundle is not vendored on this server (run server/tools/vendor_firebase.sh)"), `local-signin` (kind `info`, always
+complete). Informational (`info`) items are shown but never counted: the hub summary counts only `required` items ("0 of 2 required steps complete" on a fresh server). When a key is stored but unusable, the `push` detail carries the real reason (e.g. "could not be decrypted") instead of "Missing: the service-account key". The audit log is not a setup item. Drives the status cards on `/admin/settings`, the settings tabs and
 the Users page chips.
 
 ### `GET /api/v1/admin/users`
@@ -455,8 +455,8 @@ Body `{"to"}`. Sends synchronously. Rate limit 5 per 10 minutes. `200 {"ok":true
 
 ### `GET /api/v1/admin/fcm`
 
-Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","service_account_project_id" (the service account's `project_id`, same value; the UI warns when it differs from `client_options.projectId`),"stored_ts":<unix seconds the stored key was saved>|null,"client_options":{projectId,applicationId,apiKey,gcmSenderId}|null,"last_check":{"ok","ts","error"?}|null}`.
-`last_check` is the result of the latest validation (a successful `PUT` of a key or `reinit` gives `{"ok":true,"ts"}`, a failed `reinit` gives `{"ok":false,"ts","error"}`; `null` when unknown, after a reset or a server restart). `source` is `db` for a key stored through the UI/API and `file` when it comes from the `FCM_SERVICE_ACCOUNT` file (no `stored_ts`). The key, client email and key id are never returned.
+Push (Firebase) status: `200 {"configured" (a usable client can be built),"stored" (a key is stored in settings, whether or not it is usable),"stored_unusable" (stored but no client can be built from it, e.g. the master key changed or the data is damaged),"stored_error" (a short secret-free reason, or null; set whenever a stored or file-sourced key is unusable),"source":"db"|"file"|null (`db` as soon as a key is stored, even if unusable),"project_id","service_account_project_id" (the service account's `project_id`, same value; the UI warns when it differs from `client_options.projectId`),"stored_ts":<unix seconds the stored key was saved>|null,"client_options":{projectId,applicationId,apiKey,gcmSenderId}|null,"last_check":{"ok","ts","error"?}|null}`.
+`last_check` is the result of the latest validation (a successful `PUT` of a key or `reinit` gives `{"ok":true,"ts"}`, a failed `reinit` gives `{"ok":false,"ts","error"}`; `null` when unknown, after a reset or a server restart). `source` is `db` for a key stored through the UI/API and `file` when it comes from the `FCM_SERVICE_ACCOUNT` file (no `stored_ts`). A stored-but-unusable key is a normal, recoverable state: the UI shows the error and offers *Reset service-account key* and *Re-initialise*; `PUT` stays `409 already_configured` until it is reset. The key, client email and key id are never returned.
 
 ### `PUT /api/v1/admin/fcm`
 
@@ -464,7 +464,7 @@ Body `{"service_account": <JSON object or JSON string>, "client_options": {proje
 (either or both). Rate limit 10 per minute per administrator (`429`). Saved values are never replaced in place:
 `409 already_configured` (`detail` says "Reset it first") when `service_account` is sent while a service account is stored in
 settings, or when `client_options` is sent while all four values are already saved (nothing is stored, Google is not contacted;
-a file-configured key is not "stored in settings"). To change a value, Reset it and add it again. Fewer than four saved client options may still be completed. The service account is validated by minting a token, then stored encrypted. `200` status;
+a file-configured key is not "stored in settings"). `409 file_sourced` when `service_account` is sent while the key comes from the `FCM_SERVICE_ACCOUNT` file ("change the file/env and restart"; nothing is stored, so a key saved here can never shadow the file). Saving client options is a compare-and-set on the value read during the check: a concurrent save by another administrator also gives `409 already_configured` and is never overwritten. To change a value, Reset it and add it again. Fewer than four saved client options may still be completed. The service account is validated by minting a token, then stored encrypted. `200` status;
 `422 invalid_service_account | wrong_file_google_services | wrong_file_oauth_client | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound (each HTTP call to Google also has a 10 s timeout):
 `504 network_timeout` (nothing stored) or `502 network_error` when Google cannot be reached; `detail` is a readable message with no secrets.
 
@@ -484,8 +484,9 @@ Audit action `settings.fcm.reinit` (no values).
 ### `DELETE /api/v1/admin/fcm`
 
 Reset the stored service account (the client options are not touched). Requires confirmation: body `{"confirm":"reset"}` or query
-`?confirm=reset`, otherwise `422 confirmation_required` and nothing is deleted. `200` status (`source: "file"` if
-`FCM_SERVICE_ACCOUNT` still points at a file, which Reset never touches). Audit action `settings.fcm.reset` (no values).
+`?confirm=reset`, otherwise `422 confirmation_required` and nothing is deleted. `409 file_sourced` (no audit entry, nothing
+changed) when the key comes from the `FCM_SERVICE_ACCOUNT` file and none is stored: there is nothing to reset. `200` status
+(`source: "file"` if a key is stored AND `FCM_SERVICE_ACCOUNT` points at a file, which Reset never touches). Audit action `settings.fcm.reset` (no values).
 Sending messages returns `503 push_unavailable` until a key is added again.
 
 ### `DELETE /api/v1/admin/fcm/client-options`

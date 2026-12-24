@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .fcm import CLIENT_OPTIONS_KEY, client_options_complete
 
-REQUIRED, OPTIONAL = "required", "optional"
+REQUIRED, OPTIONAL, INFO = "required", "optional", "info"
 
 
 def _item(id_: str, title: str, kind: str, complete: bool, detail: str, href: str) -> dict:
@@ -12,11 +12,10 @@ def _item(id_: str, title: str, kind: str, complete: bool, detail: str, href: st
             "detail": detail, "href": href}
 
 
-def build(repos, fcm, mail, auth) -> list[dict]:
-    admin = any(a.role == "admin" and a.status == "active" for a in repos.accounts.list_all())
-    items = [_item("admin", "Administrator account", REQUIRED, admin,
-                   "An administrator account exists." if admin else "No administrator yet: open /setup to create one.",
-                   "/admin/users")]
+def build(repos, fcm, mail, auth, sdk_available=lambda: True) -> list[dict]:
+    # `admin` and `local-signin` are informational: this page is only reachable by an administrator and local sign-in
+    # cannot be switched off, so neither is ever a step still to do (kind "info": shown, never counted).
+    items = [_item("admin", "Administrator account", INFO, True, "An administrator account exists.", "/admin/users")]
 
     # push messaging: a usable service-account key AND all four client options
     client = fcm.get()          # a stored (encrypted) key wins; otherwise the FCM_SERVICE_ACCOUNT file
@@ -26,8 +25,12 @@ def build(repos, fcm, mail, auth) -> list[dict]:
     key_ok = client is not None and not rejected
     missing = []
     if not key_ok:
-        missing.append("Google did not accept the stored service-account key: Re-initialise or Reset it" if rejected
-                       else "the service-account key (Step 2)")
+        if rejected:
+            missing.append("Google did not accept the stored service-account key: Re-initialise or Reset it")
+        elif fcm.has_source() and fcm.last_error:       # a key exists but is broken: say what is really wrong
+            missing.append("the service-account key is unusable (" + fcm.last_error + ")")
+        else:
+            missing.append("the service-account key (Step 2)")
     if not options:
         missing.append("the four client options from google-services.json (Step 1)")
     push_done = key_ok and options
@@ -43,8 +46,12 @@ def build(repos, fcm, mail, auth) -> list[dict]:
                        "Without it an admin must copy invitation links by hand (stopgap) and email recovery is unavailable.",
                        "/admin/email"))
 
-    ready = bool(auth.firebase_ready())
-    if ready:
+    configured = bool(auth.firebase_ready())
+    sdk = bool(sdk_available())
+    ready = configured and sdk
+    if configured and not sdk:
+        detail = "Firebase script bundle is not vendored on this server (run server/tools/vendor_firebase.sh)"
+    elif ready:
         detail = "Google sign-in via Firebase is switched on and configured."
     elif auth.firebase_enabled():
         detail = "Google sign-in is switched on but the Firebase web settings are incomplete."
@@ -52,7 +59,7 @@ def build(repos, fcm, mail, auth) -> list[dict]:
         detail = "Optional: lets people sign in with Google. Local username and password sign-in works without it."
     items.append(_item("authentication", "Authentication (Google sign-in)", OPTIONAL, ready, detail, "/admin/auth"))
 
-    items.append(_item("local-signin", "Local sign-in", REQUIRED, True,
+    items.append(_item("local-signin", "Local sign-in", INFO, True,
                        "Username and password sign-in is always on (it cannot be switched off, so the server cannot "
                        "lock itself out).", "/admin/auth"))
     return items

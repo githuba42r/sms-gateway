@@ -59,6 +59,10 @@
       } else {
         step2 = { done: true, text: "✓ Key stored and validated" + DASH + "project " + saProject + ". Use Re-initialise to re-check it." };
       }
+    } else if (s && s.source) {
+      // a key is stored (or a file configured) but no client can be built from it: never ask to upload again
+      step2 = { done: false, failed: true, text: "✗ The " + (s.source === "file" ? "FCM_SERVICE_ACCOUNT file" : "stored key") + " cannot be used: " +
+        (s.stored_error || "unknown error") };
     } else {
       step2 = { done: false, text: "Not done yet: paste or upload the service-account key and press Validate and store." };
     }
@@ -70,6 +74,8 @@
       : s && s.configured
       ? "Configured: yes. Press Re-initialise to confirm Google still accepts the key (a ✓ means setup is complete). " +
         "Pairing a phone to test sending comes later, with the Android app."
+      : s && s.source
+      ? "A service account is " + (s.source === "file" ? "configured" : "stored") + " but cannot be used (see step 2)."
       : "Not configured yet. Complete step 1 and step 2.";
     return { step1: step1, step2: step2, allDone: allDone, overall: overall, projectId: projectId, warning: warning, links: deepLinks(projectId) };
   }

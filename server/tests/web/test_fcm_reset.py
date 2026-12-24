@@ -119,7 +119,9 @@ def test_refused_reset_is_not_audited_as_reset(tmp_path, clock):
 def test_reset_on_file_source_never_touches_the_file_config(env):
     _, c, csrf = env
     r = c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"})
-    assert r.status_code == 200 and r.json["configured"] is True and r.json["source"] == "file"
+    assert r.status_code == 409 and r.json["error"] == "file_sourced"
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["configured"] is True and j["source"] == "file"
 
 
 def test_reset_routes_need_csrf_and_admin(tmp_path, clock):

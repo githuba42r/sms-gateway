@@ -133,6 +133,9 @@
 <strong>Replace the header, do not add a second one.</strong> Browsers enforce <em>all</em> Content-Security-Policy headers of a response together: the page may only do what <em>every</em> policy allows (the intersection). A proxy that merely adds a second header therefore loosens nothing, and the console keeps showing the same refusal. The proxy must hide or remove the header from the app and send its own.
 </div>
 {% include "_proxy_tabs.html" %}
+<div class="note-box" id="proxy-maintenance">
+<strong>Two things to remember about this override:</strong> it hard-codes your <code>authDomain</code> (the <code>frame-src</code> host), so update the proxy whenever the <code>authDomain</code> in step 4 changes; and it keeps <code>/login</code> loosened even after Google sign-in is switched off, so remove the <code>/login</code> block (or the header override) from the proxy at that point.
+</div>
 <h4>Check it</h4>
 {{ copy_bar("check","check commands","conf-check") }}
 <pre class="snippet" id="conf-check"><code>curl -sI https://your-host/login  | grep -i content-security   # exactly ONE line, script-src 'self' https://apis.google.com

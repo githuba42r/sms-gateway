@@ -178,8 +178,9 @@ class AdminOps(UserActions):
                              "smtp": bool(self._mail.configured())}}
 
     def setup_status(self) -> dict:
+        from .api import web
         from .setupstatus import build
-        return {"items": build(self._r, self._fcm, self._mail, self._auth)}
+        return {"items": build(self._r, self._fcm, self._mail, self._auth, lambda: web.firebase_sdk_available())}
 
     # ---- device actions ----
     def _device(self, device_id: str) -> Device:

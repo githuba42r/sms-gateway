@@ -15,20 +15,26 @@
   function viewModel(s, fmt) {
     var f = fmt || function (ts) { return new Date(ts * 1000).toLocaleString(); };
     var complete = optionsComplete(s.client_options);
+    var has = !!s.configured || !!s.source;     // a key exists (stored, or from the file) whether or not it can be used
+    var unusable = has && !s.configured;
     var v = { configured: !!s.configured, source: s.source || null, projectId: s.project_id || null,
-              showUpload: !s.configured, showReinit: !!s.configured,
-              showReset: !!s.configured, resetDisabled: false, resetNote: "", summary: "",
+              unusable: unusable, error: unusable ? (s.stored_error || "the service account cannot be used") : "",
+              showUpload: !has, showHowTo: !has, showReinit: has,
+              showReset: has, resetDisabled: false, resetNote: "", summary: "",
               options: { complete: complete, showEdit: !complete, showView: complete, showReset: complete,
                          rows: complete ? OPT_ORDER.map(function (k) { return { label: k, value: s.client_options[k] }; }) : [] } };
-    if (!s.configured) { return v; }
+    if (!has) { return v; }
+    var stored = s.stored_ts ? ", stored " + f(s.stored_ts) : "";
     if (s.source === "file") {
       // A file-sourced key is read-only here and cannot be reset from the UI.
       v.resetDisabled = true;
       v.resetNote = "The service account comes from the FCM_SERVICE_ACCOUNT file on the server, so it cannot be reset here. To change it, edit the file (or unset FCM_SERVICE_ACCOUNT) and restart the server.";
-      v.summary = "Service account loaded from the server's FCM_SERVICE_ACCOUNT file — project " + v.projectId;
+      v.summary = s.configured ? "Service account loaded from the server's FCM_SERVICE_ACCOUNT file — project " + v.projectId
+        : "The server's FCM_SERVICE_ACCOUNT file cannot be used";
+    } else if (!s.configured) {
+      v.summary = "A service account is stored (encrypted) but cannot be used" + stored + ". Press Reset service-account key, confirm, then add the key again.";
     } else {
-      v.summary = "Service account stored (encrypted) — project " + v.projectId +
-        (s.stored_ts ? ", stored " + f(s.stored_ts) : "");
+      v.summary = "Service account stored (encrypted) — project " + v.projectId + stored;
     }
     return v;
   }

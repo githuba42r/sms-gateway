@@ -2,9 +2,12 @@ name: ci
 on:
   push:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 jobs:
   server:
+    if: ${{ github.event.action != 'labeled' }}      # a label event only triggers the opt-in proxy-docker job
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -40,8 +43,27 @@ jobs:
       - run: pytest
         working-directory: server
 
+  proxy-docker:
+    # OPT-IN: runs the nginx / Caddy snippets from docs/self-hosting.md against a live app in containers
+    # (tests/web/test_csp_proxy_docker.py). Manual (workflow_dispatch) or on a pull request carrying the label
+    # "proxy-docker". It is not part of the required checks and the main jobs do not depend on it.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'proxy-docker')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e 'server[dev]'
+      - run: docker pull nginx:1.27-alpine && docker pull caddy:2-alpine
+      - run: pytest tests/web/test_csp_proxy_docker.py -v
+        working-directory: server
+        env:
+          SMSGW_PROXY_DOCKER: "1"
+
   docs:
     # docs/api.md must list every registered /api/v1 route (also part of the pytest run above).
+    if: ${{ github.event.action != 'labeled' }}      # a label event only triggers the opt-in proxy-docker job
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +75,7 @@ jobs:
         working-directory: server
 
   docker:
+    if: ${{ github.event.action != 'labeled' }}      # a label event only triggers the opt-in proxy-docker job
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +111,7 @@ jobs:
           POSTGRES_PASSWORD=ci docker compose -f docker-compose.postgres.example.yml config -q
 
   android:
+    if: ${{ github.event.action != 'labeled' }}      # a label event only triggers the opt-in proxy-docker job
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

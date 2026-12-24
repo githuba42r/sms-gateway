@@ -22,27 +22,28 @@
     };
   }
   var saStatus = Status("sa", ["sa-submit", "sa-reinit"]);
-  var saResetStatus = Status("sa-reset", ["sa-reset-open"]);
-  var optsResetStatus = Status("opts-reset", ["opts-reset-open"]);
   var optsStatus = Status("opts", ["opts-submit"]);
 
   // Sends the request under a client-side timeout and reports through the status region and the top flash.
-  function run(status, what, request, onOk, onFail) {
+  function run(status, what, request, onOk, onFail, settled) {
     if (status.busy()) { return; }
     status.dispatch({ type: "start", what: what });
     L.withTimeout(request(), CLIENT_TIMEOUT_MS).then(function (res) {
       if (res.timedOut) {
         status.dispatch({ type: "timeout" });
+        if (settled) { settled(); }
         return SG.flash(L.TIMEOUT_TEXT);
       }
       if (!res.ok) {
         var t = SG.errorText(res);
         status.dispatch({ type: "failure", message: t });
         if (onFail) { onFail(res); }
+        if (settled) { settled(); }
         return SG.flash(t);
       }
       var msg = onOk(res.data);
       status.dispatch({ type: "success", message: msg });
+      if (settled) { settled(); }
       SG.flash(msg, "ok");
     });
   }
@@ -72,12 +73,14 @@
   // reason: why the page is refreshing; only "load", "optionsSaved" and "resetCleared" may overwrite the Step 1 fields.
   function render(s, reason) {
     var v = L.viewModel(s, function (ts) { return SG.fmtTime(ts); });
-    $("fcm-configured").textContent = s.configured ? "yes" : "no";
+    $("fcm-configured").textContent = s.configured ? "yes" : (v.unusable ? "no (stored key cannot be used)" : "no");
     $("fcm-project").textContent = s.project_id || "-";
     $("fcm-source").textContent = s.source ? "(from " + s.source + ")" : "";
     $("sa-edit").hidden = !v.showUpload;
-    $("sa-howto").hidden = v.configured;
-    $("sa-done").hidden = !v.configured;
+    $("sa-howto").hidden = !v.showHowTo;
+    $("sa-done").hidden = !v.showReinit;
+    $("sa-error").textContent = v.error;
+    $("sa-error").hidden = !v.error;
     $("sa-summary").value = v.summary;
     $("sa-reinit").hidden = !v.showReinit;
     $("sa-reset-box").hidden = !v.showReset;
@@ -86,7 +89,7 @@
     $("sa-reset-note").hidden = !v.resetNote;
     $("sa-reset-note").textContent = v.resetNote;
     if (v.resetDisabled) { saReset.close(); }
-    if (v.configured) { $("sa-text").value = ""; $("sa-file").value = ""; }   // never keep the secret in the page
+    if (!v.showUpload) { $("sa-text").value = ""; $("sa-file").value = ""; }   // never keep the secret in the page
     // client options: read-only view once all four are saved, otherwise the loader and the inputs
     $("opts-edit").hidden = !v.options.showEdit;
     $("opts-view").hidden = !v.options.showView;
@@ -103,8 +106,6 @@
     }
     renderSteps(s);
     saStatus.refresh();
-    saResetStatus.refresh();
-    optsResetStatus.refresh();
     optsStatus.refresh();
   }
 
@@ -202,7 +203,10 @@
     confirm.textContent = copy.confirmLabel;
     function paint() { panel.hidden = !state.open; ack.checked = state.ticked; confirm.disabled = !L.canConfirm(state); }
     function dispatch(ev) { state = L.confirmStep(state, ev); paint(); return state; }
-    open.addEventListener("click", function () { dispatch({ type: "open" }); panel.focus(); });
+    open.addEventListener("click", function () {
+      resets.forEach(function (r) { if (r !== ctl) { r.close(); } });      // only one Reset panel open at a time
+      dispatch({ type: "open" }); panel.focus();
+    });
     ack.addEventListener("change", function () { dispatch({ type: "tick", value: ack.checked }); });
     cancel.addEventListener("click", function () { dispatch({ type: "cancel" }); open.focus(); });
     document.addEventListener("keydown", function (ev) {
@@ -211,17 +215,24 @@
     confirm.addEventListener("click", function () {
       if (!dispatch({ type: "confirm" }).fire) { return; }
       var req = L.resetRequest(target);
-      run(status, "Resetting", function () { return SG.api(req.method, req.path, req.body); }, onDone);
+      // the button that was just pressed is hidden by a successful reset: when the request has settled (and the page has
+      // been re-rendered) move focus to the always-visible status line so the result is announced and focus is not lost
+      run(status, "Resetting", function () { return SG.api(req.method, req.path, req.body); }, onDone, null, function () {
+        var line = $(prefix + "-status"); line.setAttribute("tabindex", "-1"); line.focus();
+      });
     });
     paint();
-    return { close: function () { if (state.open) { dispatch({ type: "cancel" }); } } };
+    var ctl = { close: function () { if (state.open) { dispatch({ type: "cancel" }); } } };
+    resets.push(ctl);
+    return ctl;
   }
-  var saReset = ResetControl("sa", "sa", saResetStatus, function (data) {
+  var resets = [];
+  var saReset = ResetControl("sa", "sa", saStatus, function (data) {
     validatedNow = false;
     render(data, "keyReset");
     return L.resetDoneText("sa", data.configured);
   });
-  var optsReset = ResetControl("opts", "opts", optsResetStatus, function (data) {
+  var optsReset = ResetControl("opts", "opts", optsStatus, function (data) {
     render(data, "optionsReset");
     return L.resetDoneText("opts", data.configured);
   });

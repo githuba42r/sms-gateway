@@ -29,5 +29,6 @@ def login_policy_with_google(auth_domain: Optional[str] = None) -> str:
 def override_policy(auth_domain: Optional[str] = None) -> str:
     """The replacement a reverse proxy sends for /login only: today's policy plus the Google script host."""
     today = login_policy_with_google(auth_domain)
-    assert "script-src 'self';" in today
+    if "script-src 'self';" not in today:
+        raise RuntimeError("the /login policy no longer contains \"script-src 'self';\": update csp_docs.override_policy")
     return today.replace("script-src 'self';", f"script-src 'self' {GOOGLE_SCRIPT_HOST};", 1)

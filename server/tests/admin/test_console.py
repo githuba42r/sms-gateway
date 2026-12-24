@@ -212,6 +212,8 @@ def test_audit_log_written_for_each_admin_mutation_without_secrets(env):
     c, csrf, dev = env.user_with_device("alice")
     alice, boss = env.account("alice"), env.account("boss")
     a, h = env.admin, env.acsrf
+    object.__setattr__(env.ns.services.settings, "fcm_service_account", None)    # the key is stored via the API here (Task 29: a file source answers 409 file_sourced)
+    env.ns.fcm.invalidate()
     a.post(f"/api/v1/admin/devices/{dev.device_id}/block", headers=h)
     a.post(f"/api/v1/admin/devices/{dev.device_id}/unblock", headers=h)
     a.post(f"/api/v1/admin/users/{alice.id}/block", headers=h)
