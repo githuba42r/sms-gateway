@@ -1,0 +1,51 @@
+package com.a42r.smsgateway.data
+
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+
+/**
+ * Non-secret operational state: recent doorbell push ids (de-dup, bounded), last doorbell/job status for the UI,
+ * metric counters, the "pairing invalid" flag and an FCM token waiting to be uploaded.
+ * Nothing here is a key, token, number or message text.
+ */
+class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long = { System.currentTimeMillis() }) {
+    private val lock = Any()
+    private val listSer = ListSerializer(String.serializer())
+
+    /** True if [pushId] is new (and is now remembered). Keeps the last [MAX_SEEN] ids. */
+    fun markSeen(pushId: String): Boolean = synchronized(lock) {
+        val seen = readSeen()
+        if (pushId in seen) return false
+        kv.put(SEEN, Json.encodeToString(listSer, (seen + pushId).takeLast(MAX_SEEN)))
+        true
+    }
+    fun seenCount(): Int = synchronized(lock) { readSeen().size }
+    private fun readSeen(): List<String> = kv.get(SEEN)?.let { runCatching { Json.decodeFromString(listSer, it) }.getOrNull() } ?: emptyList()
+
+    var lastDoorbellMs: Long?
+        get() = kv.get("last_doorbell_ms")?.toLongOrNull()
+        private set(v) { if (v != null) kv.put("last_doorbell_ms", v.toString()) }
+    fun touchDoorbell() { lastDoorbellMs = nowMs() }
+
+    var lastJobState: String? get() = kv.get("last_job_state"); private set(v) { if (v != null) kv.put("last_job_state", v) }
+    var lastJobMs: Long? get() = kv.get("last_job_ms")?.toLongOrNull(); private set(v) { if (v != null) kv.put("last_job_ms", v.toString()) }
+    fun setLastJob(state: String) { lastJobState = state; lastJobMs = nowMs() }
+
+    var pairingInvalid: Boolean
+        get() = kv.get("pairing_invalid") == "1"
+        set(v) { if (v) kv.put("pairing_invalid", "1") else kv.remove("pairing_invalid") }
+
+    var pendingFcmToken: String?
+        get() = kv.get("pending_fcm_token")
+        set(v) { if (v == null) kv.remove("pending_fcm_token") else kv.put("pending_fcm_token", v) }
+
+    fun count(name: String) = synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) }
+    fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0
+    fun counters(): Map<String, Int> = kv.keys().filter { it.startsWith("ctr.") }.associate { it.removePrefix("ctr.") to counter(it.removePrefix("ctr.")) }
+
+    /** Forget everything (unpair / re-pair). */
+    fun clear() = synchronized(lock) { kv.keys().forEach { kv.remove(it) } }
+
+    private companion object { const val SEEN = "seen_push_ids"; const val MAX_SEEN = 200 }
+}

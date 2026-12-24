@@ -1,0 +1,145 @@
+package com.a42r.smsgateway.net
+
+import android.util.Log
+import com.a42r.smsgateway.data.GatewayState
+import com.a42r.smsgateway.data.PairingStore
+import com.a42r.smsgateway.device.DeviceAuthHeaders
+import com.a42r.smsgateway.device.DeviceSigner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+
+/** A leased send job from a manifest whose server signature has been verified. Contains the message: never log it. */
+data class SignedJob(
+    val jobId: String, val to: String, val text: String,
+    val simSubscriptionId: Int?, val leaseExpires: Long, val challenge: String,
+)
+
+data class Segments(val total: Int, val sent: Int, val delivered: Int, val failed: Int)
+
+sealed interface ReportOutcome {
+    object Accepted : ReportOutcome
+    /** The server answered definitively (400/403/404/409/422): do not retry. */
+    data class Rejected(val http: Int) : ReportOutcome
+    /** 5xx / network: retry later with the same state. */
+    object RetryLater : ReportOutcome
+}
+
+class PairingInvalidException : Exception("pairing_invalid")
+class ManifestSignatureException(val why: String) : Exception(why)
+class GatewayIoException(why: String, cause: Throwable? = null) : Exception(why, cause)
+class NotPairedException : Exception("not_paired")
+class InsecureServerException : Exception("server_url_not_https")
+
+interface GatewayApi {
+    /** null = 204, nothing queued. */
+    suspend fun pullJob(): SignedJob?
+    suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome
+}
+
+class OkHttpGatewayApi(
+    private val store: PairingStore,
+    private val signer: DeviceSigner,
+    private val state: GatewayState,
+    private val client: OkHttpClient = defaultClient(),
+    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val allowInsecure: Boolean = false,      // tests only (MockWebServer)
+) : GatewayApi {
+
+    override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = call(pairing.serverUrl, pairing.deviceAuth, PULL_PATH, ByteArray(0))
+        resp.use {
+            when (it.code) {
+                204 -> null
+                200 -> {
+                    val len = it.body?.contentLength() ?: -1
+                    if (len > MAX_BODY) throw GatewayIoException("manifest_too_large")
+                    val body = try { it.body!!.bytes() } catch (e: IOException) { throw GatewayIoException("io", e) }
+                    verifyAndParse(pairing.serverPublicKeyPem, it.header("X-Manifest-Signature"), body)
+                }
+                401 -> { markInvalid(); throw PairingInvalidException() }
+                else -> throw GatewayIoException("http_${it.code}")
+            }
+        }
+    }
+
+    override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        if (!JOB_ID.matches(jobId)) return@withContext ReportOutcome.Rejected(400)
+        val body = JsonObject(buildMap {
+            put("state", JsonPrimitive(state))
+            segments?.let { s -> put("segments", JsonObject(mapOf(
+                "total" to JsonPrimitive(s.total), "sent" to JsonPrimitive(s.sent),
+                "delivered" to JsonPrimitive(s.delivered), "failed" to JsonPrimitive(s.failed)))) }
+            reason?.let { put("reason", JsonPrimitive(it.take(200))) }
+        }).toString().toByteArray()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "/api/v1/device/jobs/$jobId/report", body) }
+        catch (e: GatewayIoException) { return@withContext ReportOutcome.RetryLater }
+        resp.use {
+            when (it.code) {
+                200 -> ReportOutcome.Accepted
+                401 -> { markInvalid(); throw PairingInvalidException() }
+                400, 403, 404, 409, 422 -> ReportOutcome.Rejected(it.code)
+                else -> ReportOutcome.RetryLater
+            }
+        }
+    }
+
+    private fun markInvalid() { state.pairingInvalid = true; state.count("pairing_invalid") }
+
+    private fun call(serverUrl: String, deviceAuth: String, path: String, body: ByteArray): okhttp3.Response {
+        val base = serverUrl.trimEnd('/')
+        if (!base.startsWith("https://") && !allowInsecure) throw InsecureServerException()
+        val headers = try { DeviceAuthHeaders.build(deviceAuth, signer, "POST", path, body, now()) }
+        catch (e: Exception) { throw GatewayIoException("sign_failed", e) }
+        val req = Request.Builder().url(base + path)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        return try { client.newCall(req).execute() } catch (e: IOException) { throw GatewayIoException("io", e) }
+    }
+
+    private fun verifyAndParse(serverPem: String, sigB64: String?, body: ByteArray): SignedJob {
+        fun bad(why: String): Nothing { state.count("manifest_bad_signature"); Log.w(TAG, "manifest discarded: $why"); throw ManifestSignatureException(why) }
+        if (sigB64 == null) bad("missing_signature")
+        val ok = try {
+            val der = Base64.getMimeDecoder().decode(serverPem.lines().filter { !it.startsWith("-----") }.joinToString(""))
+            val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(der))
+            Signature.getInstance("SHA256withRSA").run { initVerify(key); update(body); verify(Base64.getDecoder().decode(sigB64)) }
+        } catch (e: Exception) { false }
+        if (!ok) bad("signature_mismatch")
+        return try {
+            val o = Json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
+            fun s(k: String) = o[k]!!.jsonPrimitive.also { check(it.isString) }.content
+            val sim = o["sim_subscription_id"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.int
+            SignedJob(s("job_id"), s("to"), s("text"), sim, o["lease_expires"]!!.jsonPrimitive.long, s("challenge"))
+        } catch (e: Exception) { bad("bad_manifest") }
+    }
+
+    companion object {
+        const val PULL_PATH = "/api/v1/device/jobs/pull"
+        private const val MAX_BODY = 64 * 1024L
+        private const val TAG = "GwApi"
+        private val JOB_ID = Regex("[A-Za-z0-9_-]{1,64}")
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).writeTimeout(20, TimeUnit.SECONDS).build()
+    }
+}
