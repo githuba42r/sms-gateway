@@ -139,6 +139,60 @@ class SqlAccountRepo(Base):
         else:
             self._set(account_id, status=status)
     def set_role(self, account_id, role): self._set(account_id, role=role)
+
+    ADMIN_LOCK_KEY = "admin_mutation_lock"
+
+    def _ensure_admin_lock(self) -> None:
+        t = s.settings
+        with self.engine.connect() as c:
+            if c.execute(select(t.c.key).where(t.c.key == self.ADMIN_LOCK_KEY)).first() is not None:
+                return
+        try:
+            self._insert(insert(t).values(key=self.ADMIN_LOCK_KEY, value="0"),
+                         select(t.c.key).where(t.c.key == self.ADMIN_LOCK_KEY))
+        except Conflict:
+            pass
+
+    def guarded_change(self, account_id, *, action, new_status=None, new_role=None, expected_status=None,
+                       audit=None) -> str:
+        """Serialised on a lock ROW (a conditional UPDATE alone is not enough: under READ COMMITTED / snapshot
+        isolation two admins changing two DIFFERENT admin rows both see the other as active - write skew). The first
+        statement of the transaction writes the lock row, which holds the row (SQLite: database) write lock until
+        commit, so the count below always sees every earlier committed mutation."""
+        t = s.accounts
+        self._ensure_admin_lock()
+        with self.engine.begin() as c:
+            c.execute(update(s.settings).where(s.settings.c.key == self.ADMIN_LOCK_KEY).values(value=new_id()))
+            row = c.execute(select(t.c.role, t.c.status).where(t.c.id == account_id)).first()
+            if row is None:
+                return "not_found"
+            role, status = row
+            if expected_status is not None and status != expected_status:
+                return "state"
+            after_role = new_role if action == "set_role" else role
+            after_status = new_status if action == "set_status" else status
+            gone = action == "delete"
+            if role == "admin" and status == "active" and (gone or after_role != "admin" or after_status != "active"):
+                others = c.execute(select(func.count()).select_from(t).where(
+                    t.c.role == "admin", t.c.status == "active", t.c.id != account_id)).scalar_one()
+                if others == 0:
+                    return "last_admin"
+            if action == "delete":
+                n = c.execute(delete(t).where(t.c.id == account_id)).rowcount
+            else:
+                vals: dict = {}
+                if action == "set_status":
+                    vals["status"] = new_status
+                    if new_status == "active":
+                        vals["activated_ts"] = func.coalesce(t.c.activated_ts, now_s())
+                else:
+                    vals["role"] = new_role
+                n = c.execute(update(t).where(t.c.id == account_id).values(**vals)).rowcount
+            if n != 1:
+                return "not_found"
+            if audit is not None:
+                c.execute(insert(s.audit_log).values(**to_values(audit, s.audit_log)))
+        return "ok"
     def set_password_hash(self, account_id, password_hash): self._set(account_id, password_hash=password_hash)
     def set_default_device(self, account_id, device_id): self._set(account_id, default_device_id=device_id)
     def set_locked_until(self, account_id, ts): self._set(account_id, locked_until=ts)

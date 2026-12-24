@@ -52,6 +52,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("list", parents=[migrate], help="list accounts")
     dt = sub.add_parser("disable-totp", parents=[migrate], help="remove two-factor authentication from an account")
     dt.add_argument("username")
+    en = sub.add_parser("enable", parents=[migrate],
+                        help="re-activate a blocked/disabled/rejected administrator (recovery from a lock-out)")
+    en.add_argument("username")
     return p
 
 
@@ -73,7 +76,7 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
         args = _parser().parse_args(argv[1:])
     except _Usage as e:
         err(f"{e}\nusage: python -m smsgw admin {{reset-password <username> [--stdin] | create <username> [--stdin]"
-            f" | list | disable-totp <username>}}")
+            f" | list | disable-totp <username> | enable <username>}}")
         return USAGE
 
     try:
@@ -144,6 +147,26 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
         tf.reset(acct.id)                  # same path as the web UI, so Task 21's notification hook sees it
         out(f"two-factor authentication removed for {acct.username}" if was
             else f"{acct.username} had no two-factor authentication enabled")
+        return OK
+
+    if args.cmd == "enable":
+        if acct.role != "admin":
+            err(f"{acct.username} is not an administrator; use the admin console to unblock ordinary users")
+            return REFUSED
+        if acct.status == "active":
+            out(f"{acct.username} is already active")
+            return OK
+        if acct.status == "invited":
+            err(f"{acct.username} has not accepted an invitation yet; it cannot be enabled here")
+            return REFUSED
+        from .audit import AuditLog
+        audit = AuditLog(repos.audit)
+        res = accounts.guarded_change(acct.id, action="set_status", new_status="active", expected_status=acct.status,
+                                      audit=audit.prepare(None, "user.enable", "user", acct.id, "via=cli"))
+        if res != "ok":
+            err(f"could not enable {acct.username}: {res}")
+            return REFUSED
+        out(f"{acct.username} is active again")
         return OK
 
     # reset-password

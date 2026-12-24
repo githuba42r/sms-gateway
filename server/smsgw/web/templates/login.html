@@ -48,6 +48,7 @@
 {% if not needs_setup %}
 {% if google %}<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth.bundle.js') }}"></script>{% endif %}
 <script src="{{ url_for('web.static', filename='loginflow.js') }}"></script>
+{% if google %}<script src="{{ url_for('web.static', filename='googlelogin.js') }}"></script>{% endif %}
 <script src="{{ url_for('web.static', filename='login.js') }}"></script>
 {% endif %}
 {% endblock %}

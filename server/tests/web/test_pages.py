@@ -53,6 +53,17 @@ def test_all_pages_render_clean_with_security_headers(env, user_client):
         _assert_clean(r)
 
 
+def test_user_detail_page_renders_clean(env, user_client):
+    app, admin, _ = env
+    uc, _ = user_client
+    for a in app.extensions["smsgw"].repos.accounts.list_all():
+        r = admin.get(f"/admin/users/{a.id}")
+        assert r.status_code == 200, a.username
+        _assert_clean(r)
+        assert r.headers["Cache-Control"] == "no-store"
+    assert uc.get("/admin/users/" + "0" * 32).status_code in (302, 403)
+
+
 def test_setup_page_only_before_first_admin(tmp_path, clock):
     from e2e_helpers import make_app
     app, *_ = make_app(tmp_path, clock)
@@ -144,6 +155,18 @@ def test_firebase_login_only_when_configured(env, monkeypatch):
     html = app.test_client().get("/login").get_data(as_text=True)
     assert 'id="google-signin"' in html and "vendor/firebase/firebase-auth.bundle.js" in html
     assert 'name="password"' in html     # local login stays available
+    # config fetch + SDK init happen on page load (googlelogin.js is loaded before login.js), not in the click handler
+    assert html.index("googlelogin.js") < html.index("/static/login.js")
+
+
+def test_login_js_does_not_fetch_config_in_the_click_handler():
+    from pathlib import Path
+    st = Path(__file__).parents[2] / "smsgw" / "web" / "static"
+    assert "firebase-config" not in (st / "login.js").read_text()
+    g = (st / "googlelogin.js").read_text()
+    assert "firebase-config" in g and "env.sdk.signIn()" in g
+    entry = (Path(__file__).parents[2] / "tools" / "firebase_entry.js").read_text()
+    assert "SGFirebase" in entry and "signInWithPopup" in entry and "init:" in entry
 
 
 def test_signup_redirects_when_already_signed_in(env):

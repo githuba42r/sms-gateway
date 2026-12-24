@@ -13,6 +13,7 @@ from .config import Settings
 from .db.repos import SettingsRepo
 
 KEY = "auth_settings"
+LEGACY_WEB_CONFIG_KEY = "firebase_web_config"      # pre-Task-23 settings key (JSON web config), read as a fallback
 WEB_CONFIG_FIELDS = ("apiKey", "authDomain", "appId", "projectId", "messagingSenderId")
 REQUIRED_WEB_FIELDS = ("apiKey", "authDomain", "appId", "projectId")
 _PROJECT_RE = re.compile(r"^[a-z][a-z0-9-]{4,29}$")
@@ -49,8 +50,18 @@ class AuthConfig:
         return self._stored().get("project_id") or self._env_project or None
 
     def firebase_enabled(self) -> bool:
+        """An explicit admin choice wins. Never chosen: the environment decides, and only
+        ``IDENTITY_PROVIDER=firebase`` (with ``FIREBASE_PROJECT_ID`` or a saved project id) turns Google sign-in on."""
         v = self._stored().get("firebase_enabled")
-        return bool(self.project_id()) if v is None else bool(v) and bool(self.project_id())
+        default = self._env.identity_provider == "firebase"
+        return (default if v is None else bool(v)) and bool(self.project_id())
+
+    def _legacy_web_config(self) -> Optional[dict]:
+        try:
+            d = json.loads(self._repo.get(LEGACY_WEB_CONFIG_KEY) or "null")
+        except ValueError:
+            return None
+        return d if isinstance(d, dict) else None
 
     def signup_enabled(self) -> bool:
         v = self._stored().get("signup_enabled")
@@ -63,12 +74,18 @@ class AuthConfig:
     def web_config(self) -> Optional[dict]:
         """The public web config iff complete and consistent with the project id, else None."""
         cfg = self._stored().get("web_config")
+        if not isinstance(cfg, dict):
+            cfg = self._legacy_web_config()           # fallback: the pre-Task-23 settings key
         pid = self.project_id()
         if not isinstance(cfg, dict) or not pid or any(not cfg.get(k) for k in REQUIRED_WEB_FIELDS):
             return None
         if cfg["projectId"] != pid:
             return None
-        return {k: cfg[k] for k in WEB_CONFIG_FIELDS if cfg.get(k)}
+        out = {k: cfg[k] for k in WEB_CONFIG_FIELDS if cfg.get(k)}
+        # the config ends up in a page and in the CSP: the legacy key was never validated, so validate it here
+        if any(not isinstance(v, str) or not _PATTERNS[k].match(v) for k, v in out.items()):
+            return None
+        return out
 
     def firebase_ready(self) -> bool:
         """Enabled AND configured: the only state in which /login offers Google sign-in."""
@@ -80,7 +97,7 @@ class AuthConfig:
 
     def describe(self) -> dict:
         return {"firebase_enabled": self.firebase_enabled(), "project_id": self.project_id(),
-                "web_config": self.web_config() or (self._stored().get("web_config") or None),
+                "web_config": self.web_config() or (self._stored().get("web_config") or self._legacy_web_config() or None),
                 "firebase_configured": self.web_config() is not None,
                 "local_login_enabled": True,
                 "signup_enabled": self.signup_enabled(), "signup_requires_approval": self.requires_approval()}

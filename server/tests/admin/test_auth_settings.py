@@ -172,3 +172,49 @@ def test_admin_auth_page_warns_when_sdk_not_vendored(env, monkeypatch):
     monkeypatch.setattr(web, "firebase_sdk_available", lambda: False)
     html = env.admin.get("/admin/auth").get_data(as_text=True)
     assert "Firebase JS SDK not vendored" in html and "vendor_firebase.sh" in html
+
+
+# ---- IDENTITY_PROVIDER / legacy key are live config, not dead ----
+def _cfgobj(tmp_path, **env):
+    import dataclasses
+    from e2e_helpers import make_settings
+    from smsgw.authconfig import AuthConfig
+    from smsgw.db.engine import make_engine, run_migrations
+    from smsgw.db.sql_repos import build_repos
+    st = dataclasses.replace(make_settings(tmp_path), **env)
+    run_migrations(st.database_url)
+    repos = build_repos(make_engine(st.database_url))
+    return AuthConfig(repos.settings, st, st.firebase_project_id), repos
+
+
+WEB = '{"apiKey":"AIzaSyDUMMYKEY-12345","authDomain":"p-proj1.firebaseapp.com","appId":"1:123456:web:abcdef","projectId":"p-proj1"}'
+
+
+def test_env_defaults_enable_firebase_only_with_identity_provider_firebase(tmp_path):
+    a, repos = _cfgobj(tmp_path, firebase_project_id="p-proj1")                       # provider local (default)
+    assert not a.firebase_enabled()
+
+
+def test_identity_provider_firebase_enables_it_by_default(tmp_path):
+    b, _ = _cfgobj(tmp_path, identity_provider="firebase", firebase_project_id="p-proj1")
+    assert b.firebase_enabled() and not b.firebase_ready()                              # enabled, no web config yet
+
+
+def test_legacy_firebase_web_config_key_is_a_fallback(tmp_path):
+    a, repos = _cfgobj(tmp_path, identity_provider="firebase", firebase_project_id="p-proj1")
+    repos.settings.set("firebase_web_config", WEB)
+    assert a.firebase_ready() and a.public_config()["config"]["projectId"] == "p-proj1"
+    repos.settings.set("firebase_web_config", WEB.replace("p-proj1.firebaseapp.com", "bad host;x"))
+    assert not a.firebase_ready()                                                        # unvalidated legacy value refused
+    repos.settings.set("firebase_web_config", WEB)
+    a.update({"web_config": {"apiKey": "AIzaSyOTHER-123456", "authDomain": "p-proj1.firebaseapp.com",
+                             "appId": "1:1:web:abc", "projectId": "p-proj1"}})
+    assert a.public_config()["config"]["apiKey"] == "AIzaSyOTHER-123456"                 # saved settings win
+
+
+def test_saved_settings_override_the_env_default(tmp_path):
+    a, repos = _cfgobj(tmp_path, identity_provider="firebase", firebase_project_id="p-proj1")
+    a.update({"signup_enabled": True})                       # other settings saved: firebase default still the env's
+    assert a.firebase_enabled()
+    a.update({"firebase_enabled": False})
+    assert not a.firebase_enabled()

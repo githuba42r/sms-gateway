@@ -155,7 +155,8 @@ def test_logout_clears_session(app):
 
 
 def test_login_firebase_when_configured(make_services, settings):
-    fb_services = make_services(settings, firebase_project_id="p",
+    import dataclasses
+    fb_services = make_services(dataclasses.replace(settings, identity_provider="firebase"), firebase_project_id="p",
                                 firebase_verifier=lambda t, r, audience: {"aud": audience, "user_id": "u7"})
     c = build_app(fb_services).test_client()
     assert c.post("/api/v1/auth/login", json={"id_token": "tok"}).status_code == 409    # no admin yet: /setup first

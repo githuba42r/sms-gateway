@@ -370,7 +370,7 @@ def test_google_never_links_an_existing_active_local_account(repos):
 
 def test_login_endpoint_answers_403_signup_disabled_for_unknown_google_user(tmp_path):
     clock = Clock()
-    app, *_ = make_app(tmp_path, clock, settings={"signup_enabled": False, "firebase_project_id": "p"},
+    app, *_ = make_app(tmp_path, clock, settings={"signup_enabled": False, "firebase_project_id": "p", "identity_provider": "firebase"},
                        firebase_verifier=lambda t, r, audience: {"aud": audience, "user_id": "u9", "email": "n@example.com",
                                                                  "email_verified": True})
     c = app.test_client()
@@ -383,7 +383,7 @@ def test_login_endpoint_answers_403_signup_disabled_for_unknown_google_user(tmp_
 def test_google_link_through_the_login_endpoint_activates_the_invitation(tmp_path):
     clock = Clock()
     app, *_ = make_app(tmp_path, clock, mailer=FakeMailer(),
-                       settings={"signup_enabled": False, "firebase_project_id": "p"},
+                       settings={"signup_enabled": False, "firebase_project_id": "p", "identity_provider": "firebase"},
                        firebase_verifier=lambda t, r, audience: {"aud": audience, "user_id": "u9", "email": "ivy@example.com",
                                                                  "email_verified": True})
     admin = app.test_client()

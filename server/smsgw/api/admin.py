@@ -12,6 +12,7 @@ from datetime import timedelta
 
 from flask import Blueprint, abort, g, jsonify, make_response, request, session
 
+from ..adminops import AdminError, UserActions
 from ..audit import AuditLog
 from ..authconfig import AuthConfig
 from ..config import Settings
@@ -51,6 +52,7 @@ class Services:
     lifecycle: AccountLifecycle = None  # type: ignore[assignment]
     auth: AuthConfig = None  # type: ignore[assignment]
     audit: AuditLog = None  # type: ignore[assignment]
+    useradmin: UserActions = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -81,7 +83,8 @@ class Services:
                    TwoFactorService(repos.accounts, crypto, master_key, now,
                                     recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),
                                     on_event=notifier),
-                   mail, lifecycle, auth, AuditLog(repos.audit, now))
+                   mail, lifecycle, auth, AuditLog(repos.audit, now),
+                   UserActions(repos, mail, AuditLog(repos.audit, now)))
 
 
 def start_session(acct: Account) -> str:
@@ -313,30 +316,27 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             accts = [a for a in accts if a.status == status]
         return jsonify(accounts=[_public(a) for a in accts])
 
-    @bp.post("/api/v1/admin/accounts/<account_id>/approve")
-    def approve(account_id):
+    # legacy routes (kept at these paths): approve/reject share the guards of the console's block/delete
+    # (not yourself, never the last active administrator, audit incl. denied attempts, one transaction)
+    def _user_action(name, fn):
         _require_admin()
         try:
-            found = services.accounts.approve(account_id)
-        except InvalidState:
-            return jsonify(error="invalid_state", detail="invited accounts are activated by their invitation link"), 409
-        if not found:
-            return jsonify(error="not found"), 404
-        services.audit.record(g.account.id, "user.approve", "user", account_id)
+            fn()
+        except AdminError as e:
+            if e.code != "not_found":
+                services.audit.record(g.account.id, f"user.{name}.denied", "user", account_id_of(), f"reason={e.code}")
+            return jsonify(error=e.code, **({"detail": e.detail} if e.detail else {})), e.status
         return jsonify(ok=True)
+
+    def account_id_of():
+        return request.view_args["account_id"]
+
+    @bp.post("/api/v1/admin/accounts/<account_id>/approve")
+    def approve(account_id):
+        return _user_action("approve", lambda: services.useradmin.approve_user(g.account, account_id))
 
     @bp.post("/api/v1/admin/accounts/<account_id>/reject")
     def reject(account_id):
-        _require_admin()
-        try:
-            found = services.accounts.reject(account_id)
-        except LastAdmin:
-            return jsonify(error="cannot reject the last active admin"), 409
-        except InvalidState:
-            return jsonify(error="invalid_state", detail="revoke the invitation instead"), 409
-        if not found:
-            return jsonify(error="not found"), 404
-        services.audit.record(g.account.id, "user.reject", "user", account_id)
-        return jsonify(ok=True)
+        return _user_action("reject", lambda: services.useradmin.reject_user(g.account, account_id))
 
     return bp

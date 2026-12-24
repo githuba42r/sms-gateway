@@ -1,0 +1,10 @@
+{
+  "name": "smsgw-vendor-firebase",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pinned inputs of tools/vendor_firebase.sh (the bundle served from our own origin).",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "firebase": "13.4.0"
+  }
+}

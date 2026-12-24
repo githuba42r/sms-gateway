@@ -122,8 +122,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
-    app.register_blueprint(make_admin_console_blueprint(
-        services, AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock)))
+    ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit)
+    app.register_blueprint(make_admin_console_blueprint(services, ops))
     app.register_blueprint(make_web_blueprint(services, fcm))
     version = read_version()
 
@@ -142,7 +142,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, engine=engine, fcm=fcm)
+        webhooks=webhooks, doorbell=bell, engine=engine, fcm=fcm, adminops=ops)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

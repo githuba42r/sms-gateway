@@ -54,12 +54,18 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint
         d = ops.detail(account_id)
         return (jsonify(d), 200) if d else (jsonify(error="not_found"), 404)
 
+    def _denied(kind: str, name: str, target_id: str, e: AdminError) -> None:
+        """A refused destructive attempt is audited too (reason code only: never the typed confirmation)."""
+        if e.code != "not_found":
+            audit.record(g.account.id, f"{kind}.{name}.denied", kind, target_id, f"reason={e.code}")
+
     def _user_action(name, fn):
+        # success is audited by AdminOps in the same transaction as the change
         try:
             fn()
         except AdminError as e:
+            _denied("user", name, request.view_args["account_id"], e)
             return _err(e)
-        audit.record(g.account.id, f"user.{name}", "user", request.view_args["account_id"])
         return jsonify(ok=True)
 
     @bp.post("/api/v1/admin/users/<account_id>/block")
@@ -78,6 +84,7 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint
         try:
             fn()
         except AdminError as e:
+            _denied("device", name, request.view_args["device_id"], e)
             return _err(e)
         audit.record(g.account.id, f"device.{name}", "device", request.view_args["device_id"])
         return jsonify(ok=True)

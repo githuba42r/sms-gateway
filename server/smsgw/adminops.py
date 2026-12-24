@@ -23,9 +23,91 @@ def account_type(a: Account) -> str:
     return "cloud" if a.external_id else "local"
 
 
-class AdminOps:
-    def __init__(self, repos, devsvc: DeviceService, mail, fcm, auth, now):
-        self._r, self._dev, self._mail, self._fcm, self._auth, self._now = repos, devsvc, mail, fcm, auth, now
+class UserActions:
+    """Account mutations an administrator may perform. Shared by the admin console and the legacy
+    approve/reject routes, so every path has the same guards (not yourself, never the last active admin, audit)."""
+
+    def __init__(self, repos, mail, audit=None):
+        self._r, self._mail, self._audit = repos, mail, audit
+
+    # ---- user actions ----
+    # Every account mutation that could remove an active administrator goes through ONE repository transaction
+    # (AccountRepo.guarded_change: serialised on a lock row, last-admin check, write and audit entry together), so
+    # two administrators acting on each other at the same instant can never leave zero active admins.
+    def _target(self, actor: Account, account_id: str) -> Account:
+        a = self._r.accounts.get(account_id)
+        if a is None:
+            raise AdminError("not_found", 404)
+        if a.id == actor.id:
+            raise AdminError("cannot_modify_self", 409, "administrators cannot modify their own account here")
+        return a
+
+    def _change(self, actor: Account, a: Account, audit_action: str, detail: Optional[str] = None, **kw) -> None:
+        entry = self._audit.prepare(actor.id, audit_action, "user", a.id, detail) if self._audit else None
+        res = self._r.accounts.guarded_change(a.id, audit=entry, **kw)
+        if res == "ok":
+            if self._audit:
+                self._audit.note(entry)
+            return
+        if res == "last_admin":
+            raise AdminError("last_admin", 409, "cannot remove the last active administrator")
+        if res == "not_found":
+            raise AdminError("not_found", 404)
+        raise AdminError("invalid_state", 409, "the account changed state; reload and try again")
+
+    def block_user(self, actor: Account, account_id: str) -> None:
+        a = self._target(actor, account_id)
+        if a.status != "active":
+            raise AdminError("invalid_state", 409, "only active accounts can be blocked")
+        self._change(actor, a, "user.block", action="set_status", new_status="disabled", expected_status="active")
+
+    def unblock_user(self, actor: Account, account_id: str) -> None:
+        a = self._target(actor, account_id)
+        if a.status != "disabled":
+            raise AdminError("invalid_state", 409, "only blocked accounts can be unblocked")
+        self._change(actor, a, "user.unblock", action="set_status", new_status="active", expected_status="disabled")
+
+    def approve_user(self, actor: Account, account_id: str) -> None:
+        """Approves a pending/unverified signup or re-enables a disabled/rejected account (never an invited one)."""
+        a = self._target(actor, account_id)
+        if a.status == "invited":
+            raise AdminError("invalid_state", 409, "invited accounts are activated by their invitation link")
+        self._change(actor, a, "user.approve", action="set_status", new_status="active", expected_status=a.status)
+
+    def reject_user(self, actor: Account, account_id: str) -> None:
+        a = self._target(actor, account_id)
+        if a.status == "invited":
+            raise AdminError("invalid_state", 409, "revoke the invitation instead")
+        # never-active accounts are "rejected"; one that was active is "disabled" (its data is real: only
+        # "unverified"/never-used "rejected" accounts may ever be displaced or purged)
+        was_active = a.status in ("active", "disabled") or a.activated_ts is not None
+        self._change(actor, a, "user.reject", action="set_status", new_status="disabled" if was_active else "rejected",
+                     expected_status=a.status)
+
+    def set_role(self, actor: Account, account_id: str, role: str) -> None:
+        if role not in ("admin", "user"):
+            raise AdminError("bad_role", 400)
+        a = self._target(actor, account_id)
+        self._change(actor, a, "user.role", f"role={role}", action="set_role", new_role=role)
+
+    def delete_user(self, actor: Account, account_id: str, confirm: object) -> Account:
+        a = self._target(actor, account_id)
+        names = {a.username, a.email} - {None, ""}
+        if not isinstance(confirm, str) or confirm not in names:
+            raise AdminError("confirmation_required", 422, "type the username (or email) of the account to delete")
+        self._change(actor, a, "user.delete", f"username={a.username}", action="delete")
+        # FK cascade removed devices, jobs, messages, webhooks, tokens; queued emails to the address go too
+        try:
+            self._mail.discard_pending_for(a.email)
+        except Exception:  # noqa: BLE001  (housekeeping only: the delete itself is done)
+            pass
+        return a
+
+
+class AdminOps(UserActions):
+    def __init__(self, repos, devsvc: DeviceService, mail, fcm, auth, now, audit=None):
+        super().__init__(repos, mail, audit)
+        self._dev, self._fcm, self._auth, self._now = devsvc, fcm, auth, now
 
     # ---- views ----
     def _stats(self, accts: list[Account]) -> dict[str, tuple[int, Optional[int]]]:
@@ -94,42 +176,6 @@ class AdminOps:
         return {"users": users, "devices": devices, "queued_jobs": self._r.jobs.count_queued(),
                 "services": {"fcm": self._fcm.get() is not None, "firebase_auth": self._auth.firebase_ready(),
                              "smtp": bool(self._mail.configured())}}
-
-    # ---- user actions ----
-    def _target(self, actor: Account, account_id: str) -> Account:
-        a = self._r.accounts.get(account_id)
-        if a is None:
-            raise AdminError("not_found", 404)
-        if a.id == actor.id:
-            raise AdminError("cannot_modify_self", 409, "administrators cannot block or delete themselves")
-        return a
-
-    def _guard_last_admin(self, a: Account) -> None:
-        if a.role == "admin" and a.status == "active" and not any(
-                o.role == "admin" and o.status == "active" and o.id != a.id for o in self._r.accounts.list_all()):
-            raise AdminError("last_admin", 409, "cannot remove the last active administrator")
-
-    def block_user(self, actor: Account, account_id: str) -> None:
-        a = self._target(actor, account_id)
-        if a.status != "active":
-            raise AdminError("invalid_state", 409, "only active accounts can be blocked")
-        self._guard_last_admin(a)
-        self._r.accounts.set_status(a.id, "disabled")
-
-    def unblock_user(self, actor: Account, account_id: str) -> None:
-        a = self._target(actor, account_id)
-        if a.status != "disabled":
-            raise AdminError("invalid_state", 409, "only blocked accounts can be unblocked")
-        self._r.accounts.set_status(a.id, "active")
-
-    def delete_user(self, actor: Account, account_id: str, confirm: object) -> Account:
-        a = self._target(actor, account_id)
-        names = {a.username, a.email} - {None, ""}
-        if not isinstance(confirm, str) or confirm not in names:
-            raise AdminError("confirmation_required", 422, "type the username (or email) of the account to delete")
-        self._guard_last_admin(a)
-        self._r.accounts.delete(a.id)
-        return a
 
     # ---- device actions ----
     def _device(self, device_id: str) -> Device:

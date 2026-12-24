@@ -271,6 +271,21 @@ class MailService:
         self._outbox.add(self._crypto.encrypt(payload, OUTBOX_AAD), int(self._now()))
         return True
 
+    def discard_pending_for(self, to: Optional[str]) -> int:
+        """Drops queued (not yet sent) messages addressed to ``to`` (e.g. the account was deleted)."""
+        if not to:
+            return 0
+        n, want = 0, to.strip().lower()
+        for row in self._outbox.list_pending():
+            try:
+                d = json.loads(self._crypto.decrypt(row.payload_enc, OUTBOX_AAD))
+            except Exception:  # noqa: BLE001
+                continue
+            if str(d.get("to", "")).strip().lower() == want:
+                self._outbox.delete(row.id)
+                n += 1
+        return n
+
     def send_now(self, to: str, subject: str, text: str) -> None:
         """Synchronous (bounded by the 10 s SMTP timeouts); only for the admin's "send test email"."""
         m = self._mailer()

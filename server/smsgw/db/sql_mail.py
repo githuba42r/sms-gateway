@@ -68,6 +68,9 @@ class SqlOutboxRepo(Base):
         return self._all(OutboxRow, select(t).where(t.c.status == "pending", t.c.next_attempt_ts <= now)
                          .order_by(t.c.next_attempt_ts, t.c.id).limit(limit))
 
+    def list_pending(self):
+        return self._all(OutboxRow, select(s.outbox).where(s.outbox.c.status == "pending"))
+
     def claim(self, outbox_id, *, expected_next_ts, new_next_ts) -> bool:
         t = s.outbox
         return self._exec(update(t).where(t.c.id == outbox_id, t.c.status == "pending",

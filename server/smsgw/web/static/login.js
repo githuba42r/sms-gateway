@@ -79,25 +79,15 @@
   byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
 
   // Google sign-in: only wired when the server rendered the button (Firebase enabled + configured + SDK vendored).
-  // The public web config comes from the API; the vendored SDK bundle exposes window.SGFirebase.
+  // The public web config is fetched and the SDK initialised on PAGE LOAD (googlelogin.js); the click handler only
+  // calls signInWithPopup, synchronously, so the popup opens inside the user's click.
   var btn = byId("google-signin");
-  if (btn && document.body.dataset.google === "1" && window.SGFirebase) {
-    btn.addEventListener("click", function () {
-      btn.disabled = true;
-      SG.api("GET", "/api/v1/auth/firebase-config").then(function (cfg) {
-        if (!cfg.ok || !cfg.data || !cfg.data.enabled) { throw new Error("not enabled"); }
-        return window.SGFirebase.signIn(cfg.data.config);
-      }).then(function (idToken) {
-        return SG.api("POST", "/api/v1/auth/login/firebase", { id_token: idToken });
-      }).then(function (res) {
-        if (res.ok) { return done(res); }
-        var e = res.data && res.data.error;
-        SG.flash(e === "pending_approval" ? "Your account is waiting for administrator approval."
-          : e === "signup_disabled" ? "No account exists for this Google user and signups are closed."
-          : e === "setup_required" ? "This server has not been set up yet."
-          : "Sign in failed.");
-      }).catch(function () { SG.flash("Google sign-in failed or was cancelled."); })
-        .then(function () { btn.disabled = false; });
+  if (btn && document.body.dataset.google === "1") {
+    var google = window.SGGoogleLogin.create({
+      api: SG.api, sdk: window.SGFirebase,
+      ui: { flash: function (m) { SG.flash(m); }, done: done, busy: function (b) { btn.disabled = !!b; } }
     });
+    google.init();
+    btn.addEventListener("click", function () { google.click(); });
   }
 })();
