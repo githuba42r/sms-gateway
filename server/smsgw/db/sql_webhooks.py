@@ -84,6 +84,22 @@ class SqlWebhookRepo(Base):
         return self._all(WebhookDelivery, select(d).where(d.c.webhook_id == webhook_id)
                          .order_by(d.c.created_ts.desc(), d.c.id.desc()).limit(limit))
 
+    def prune_deliveries(self, before_ts, keep_per_webhook):
+        """Delete finished (non-pending) deliveries older than ``before_ts`` and, per webhook,
+        finished ones beyond the newest ``keep_per_webhook``. Returns rows deleted."""
+        d = s.webhook_deliveries
+        n = self._exec(delete(d).where(d.c.status != "pending", d.c.created_ts < before_ts))
+        with self.engine.connect() as c:
+            hook_ids = [r[0] for r in c.execute(select(d.c.webhook_id).distinct())]
+        for wid in hook_ids:
+            with self.engine.connect() as c:
+                extra = [r[0] for r in c.execute(
+                    select(d.c.id).where(d.c.webhook_id == wid, d.c.status != "pending")
+                    .order_by(d.c.created_ts.desc(), d.c.id.desc()).offset(keep_per_webhook))]
+            for i in range(0, len(extra), 200):
+                n += self._exec(delete(d).where(d.c.id.in_(extra[i:i + 200])))
+        return n
+
 
 class SqlTokenRepo(Base):
     def create(self, token):

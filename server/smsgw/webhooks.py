@@ -18,6 +18,8 @@ import logging
 import re
 import secrets
 import socket
+import threading
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -38,6 +40,10 @@ MAX_WEBHOOKS = 20
 MAX_ATTEMPTS = 6
 BACKOFF_S = [10, 60, 300, 900, 1800, 3600]   # wait after attempt n is BACKOFF_S[n-1]
 TIMEOUT_S = 10
+ATTEMPT_DEADLINE_S = 15      # wall clock for one delivery attempt (all addresses)
+BATCH_DEADLINE_S = 30        # wall clock for one deliver_due call
+BATCH_LIMIT = 50             # rows per deliver_due call
+MAX_IPS = 3                  # addresses tried per attempt
 RESPONSE_CAP = 1024
 PREFIX_CHARS = 200
 MAX_TEMPLATE = 4096
@@ -46,7 +52,14 @@ USER_AGENT = "smsgateway-webhook/1"
 _PLACEHOLDER = re.compile(r"\{\{(from|to|text|device|event|sim)\}\}")
 _SAMPLE = {"from": "+61400000001", "to": "+61400000002", "text": "sample text",
            "device": "Pixel", "event": "message.received", "sim": "+61400000002"}
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_EMBEDDED_V4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"),
+                ipaddress.ip_network("::/96"))
+
+
+@dataclass(frozen=True)
+class _TestDevice:
+    id: str = "test"
+    name: str = "Test device"
 
 
 class WebhookError(Exception):
@@ -60,7 +73,7 @@ def _ip_allowed(ip) -> bool:
     if ip.version == 6:
         if ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
-        elif ip in _NAT64:
+        elif any(ip in n for n in _EMBEDDED_V4):   # NAT64 / IPv4-compatible: judge the v4 part
             ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip.is_global and not ip.is_multicast
 
@@ -106,10 +119,36 @@ def validate_target(url: str, allow_private: bool, resolver=socket.getaddrinfo) 
     resolve_target(url, allow_private, resolver)
 
 
-def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str) -> tuple[int, str]:
+def _tracked(base, registry):
+    class Tracked(base):
+        def _new_conn(self):
+            sock = super()._new_conn()
+            registry.append(sock)
+            return sock
+
+        def connect(self):
+            super().connect()
+            registry.append(self)
+    return Tracked
+
+
+def _abort(registry) -> None:
+    for c in list(registry):
+        try:
+            (c.sock if hasattr(c, "sock") else c).shutdown(socket.SHUT_RDWR)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str,
+                deadline: float = ATTEMPT_DEADLINE_S,
+                ca_certs: Optional[str] = None) -> tuple[int, str]:
     """POST to ``ip`` while presenting the URL's host as Host header / SNI / cert name.
 
-    No redirects are followed and at most RESPONSE_CAP bytes of the response are read.
+    No redirects are followed and at most RESPONSE_CAP bytes of the response are read. The
+    whole exchange (connect, TLS, headers, body) is bounded by ``deadline`` seconds of wall
+    clock: a watchdog shuts the sockets down when it passes (socket timeouts alone only bound
+    each single read, so a slow-loris endpoint could otherwise hold the attempt open).
     """
     u = urlsplit(url)
     host, https = u.hostname, u.scheme == "https"
@@ -118,13 +157,25 @@ def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str) -
     hdrs = dict(headers)
     shown = f"[{host}]" if ":" in host else host
     hdrs["Host"] = shown if port == (443 if https else 80) else f"{shown}:{port}"
-    kw: dict[str, Any] = dict(port=port, timeout=urllib3.Timeout(connect=timeout, read=timeout),
+    t = max(0.1, min(timeout, deadline))
+    kw: dict[str, Any] = dict(port=port, timeout=urllib3.Timeout(connect=t, read=t),
                               retries=False, maxsize=1)
     if https:
         pool: Any = urllib3.HTTPSConnectionPool(ip, server_hostname=host, assert_hostname=host,
-                                                cert_reqs="CERT_REQUIRED", **kw)
+                                                cert_reqs="CERT_REQUIRED", ca_certs=ca_certs, **kw)
     else:
         pool = urllib3.HTTPConnectionPool(ip, **kw)
+    registry: list = []
+    pool.ConnectionCls = _tracked(pool.ConnectionCls, registry)
+    fired = threading.Event()
+
+    def _fire():
+        fired.set()
+        _abort(registry)
+
+    timer = threading.Timer(max(0.1, deadline), _fire)
+    timer.daemon = True
+    timer.start()
     try:
         resp = pool.urlopen("POST", path, body=body, headers=hdrs, redirect=False, retries=False,
                             preload_content=False, assert_same_host=False)
@@ -132,8 +183,15 @@ def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str) -
             data = resp.read(RESPONSE_CAP)
         finally:
             resp.close()
+        if fired.is_set():
+            raise TimeoutError("attempt deadline exceeded")
         return resp.status, data.decode("utf-8", "replace")
+    except Exception:
+        if fired.is_set():
+            raise TimeoutError("attempt deadline exceeded") from None
+        raise
     finally:
+        timer.cancel()
         pool.close()
 
 
@@ -162,7 +220,7 @@ def _check_template(t: Any) -> Optional[str]:
         raise WebhookError(422, "bad_template", f"template must be a JSON string <= {MAX_TEMPLATE}")
     try:
         render_template(t, _SAMPLE)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise WebhookError(422, "bad_template", "template is not valid JSON") from None
     return t
 
@@ -225,7 +283,7 @@ class WebhookService:
         device = self._r.devices.get(p["device_id"])
         if device is None or device.account_id != account_id:
             return
-        sub_id, number = self._sim(device, p.get("sim_subscription_id"))
+        sub_id, number = None, None
         msg: Optional[dict] = None
         if event == "message.received":
             m = self._r.messages.get(p["message_id"])
@@ -236,7 +294,9 @@ class WebhookService:
             msg = {"direction": "in", "from": self._crypto.decrypt(m.address_enc, aad).decode(),
                    "to": number, "text": self._crypto.decrypt(m.body_enc, aad).decode(),
                    "ts_ms": m.ts_ms, "id": m.id}
-        elif event != "device.offline":
+        elif event == "device.offline":
+            sub_id, number = self._sim(device, None)
+        else:
             j = self._r.jobs.get(p["job_id"])
             if j is None:
                 return
@@ -244,7 +304,8 @@ class WebhookService:
             msg = {"direction": "out", "from": number,
                    "to": self._crypto.decrypt(j.to_enc, j.id.encode()).decode(),
                    "text": self._crypto.decrypt(j.text_enc, j.id.encode()).decode(),
-                   "ts_ms": int(j.updated_ts) * 1000, "id": j.id}
+                   "ts_ms": int(j.updated_ts) * 1000,   # jobs only keep seconds: best effort
+                   "id": j.id}
         blind = self._blind(account_id, number) if number else None
         for w in self._r.webhooks.list_matching(account_id, device.id, event, blind):
             self._enqueue(w, event, device, sub_id, number, msg)
@@ -272,7 +333,7 @@ class WebhookService:
 
     def send_test(self, w: Webhook) -> WebhookDelivery:
         dev = self._r.devices.get(w.device_id) if w.device_id else None
-        device = dev or type("D", (), {"id": "test", "name": "Test device"})()
+        device = dev or _TestDevice()
         msg = {"direction": "in", "from": "+61400000001", "to": "+61400000002",
                "text": "Test message from SMS Gateway", "ts_ms": int(self._now()) * 1000,
                "id": "test"}
@@ -280,8 +341,12 @@ class WebhookService:
 
     # ---- delivery ----
     def deliver_due(self, now: float) -> int:
-        n = 0
-        for d in self._r.webhooks.list_due_deliveries(int(now)):
+        """Attempt up to BATCH_LIMIT due deliveries, stopping after BATCH_DEADLINE_S of wall
+        clock; whatever is left stays due for the next tick."""
+        start, n = time.monotonic(), 0
+        for d in self._r.webhooks.list_due_deliveries(int(now), BATCH_LIMIT):
+            if n and time.monotonic() - start >= BATCH_DEADLINE_S:
+                break
             try:
                 self._deliver(d, int(now))
                 n += 1
@@ -302,17 +367,21 @@ class WebhookService:
             ips = resolve_target(w.url, self._allow_private(), self._resolver)
         except ValueError as e:
             prefix = _clean(f"blocked: {e}")
+        except Exception as e:  # noqa: BLE001
+            prefix = _clean(f"error: {e.__class__.__name__}")
         else:
-            body = self._crypto.decrypt(d.payload_enc, d.id.encode())
-            sig = hmac.new(self._secret(w), body, hashlib.sha256).hexdigest()
-            headers = {"Content-Type": "application/json", "X-Signature": f"sha256={sig}",
-                       "X-Webhook-Event": d.event, "X-Webhook-Delivery": d.id,
-                       "User-Agent": USER_AGENT}
-            try:
+            try:   # any failure here (decrypt included) is a failed attempt, never a stuck row
+                body = self._crypto.decrypt(d.payload_enc, d.id.encode())
+                sig = hmac.new(self._secret(w), body, hashlib.sha256).hexdigest()
+                headers = {"Content-Type": "application/json", "X-Signature": f"sha256={sig}",
+                           "X-Webhook-Event": d.event, "X-Webhook-Delivery": d.id,
+                           "User-Agent": USER_AGENT}
                 status, text = self._post(w.url, headers, body, ips)
                 prefix = _clean(text)
             except Exception as e:  # noqa: BLE001
+                status = None
                 prefix = _clean(f"error: {e.__class__.__name__}")
+                log.error("webhook delivery %s attempt failed: %s", d.id, e.__class__.__name__)
         if status is not None and 200 <= status < 300:
             st, nxt = "delivered", None
         elif attempt >= MAX_ATTEMPTS:
@@ -326,13 +395,19 @@ class WebhookService:
     def _post(self, url, headers, body, ips) -> tuple[int, str]:
         if self._transport is not None:
             return self._transport(url, headers, body, TIMEOUT_S)
-        last: Optional[Exception] = None
-        for ip in ips:
+        start, last = time.monotonic(), None
+        for ip in ips[:MAX_IPS]:
+            left = ATTEMPT_DEADLINE_S - (time.monotonic() - start)
+            if left <= 0:
+                break
             try:
-                return pinned_post(url, headers, body, TIMEOUT_S, ip)
+                return pinned_post(url, headers, body, TIMEOUT_S, ip, deadline=left)
             except Exception as e:  # noqa: BLE001  (try the next validated address)
                 last = e
-        raise last  # type: ignore[misc]
+        raise last or TimeoutError("attempt deadline exceeded")
+
+    def prune_deliveries(self, now: float, keep_days: int = 14, keep_per_webhook: int = 200) -> int:
+        return self._r.webhooks.prune_deliveries(int(now) - keep_days * 86400, keep_per_webhook)
 
     # ---- CRUD ----
     def _validate_url(self, url) -> str:
@@ -389,6 +464,9 @@ class WebhookService:
                     events=events, device_id=device_id, sim_number_blind=blind,
                     sim_number_enc=enc, template=template, enabled=enabled)
         self._r.webhooks.create(w)
+        if len(self._r.webhooks.list_for_account(account.id)) > MAX_WEBHOOKS:   # lost a race
+            self._r.webhooks.delete(wid)
+            raise WebhookError(409, "too_many_webhooks", f"max {MAX_WEBHOOKS}")
         return w, secret
 
     def update(self, w: Webhook, restrict_device: Optional[str], b: dict) -> Webhook:

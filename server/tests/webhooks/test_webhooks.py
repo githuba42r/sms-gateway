@@ -209,7 +209,7 @@ def test_default_transport_connects_to_validated_ip(repos, services, settings, a
                                                     jobs, resolver, clock, monkeypatch):
     seen = []
     monkeypatch.setattr(wh, "pinned_post",
-                        lambda url, headers, body, timeout, ip: seen.append((url, ip)) or (200, "ok"))
+                        lambda url, headers, body, timeout, ip, **kw: seen.append((url, ip)) or (200, "ok"))
     svc = wh.WebhookService(repos, services.crypto, settings, clock, resolver=resolver)
     w, _ = mk(svc, account)
     svc.on_event(*job_event(jobs, account, device)[:2])
@@ -343,12 +343,16 @@ def test_api_create_returns_secret_once_and_never_again(client, token, account):
 
 def test_api_validation(client, token):
     h = auth(token)
-    for body in ({"url": URL, "events": []}, {"url": URL, "events": ["bogus"]},
-                 {"url": URL}, {"events": ["message.sent"]},
-                 {"url": "https://127.0.0.1/", "events": ["message.sent"]},
-                 {"url": URL, "events": ["message.sent"], "device_id": "nope"},
-                 {"url": URL, "events": ["message.sent"], "template": "nojson"}):
-        assert client.post("/api/v1/webhooks", json=body, headers=h).status_code in (400, 404, 422), body
+    ev = ["message.sent"]
+    cases = [({"url": URL, "events": []}, 422), ({"url": URL, "events": ["bogus"]}, 422),
+             ({"url": URL}, 422), ({"events": ev}, 422),
+             ({"url": "https://127.0.0.1/", "events": ev}, 422),
+             ({"url": URL, "events": ev, "device_id": "nope"}, 422),
+             ({"url": URL, "events": ev, "template": "nojson"}, 422),
+             ({"url": URL, "events": ev, "sim_number": "abc"}, 422),
+             ({"url": URL, "events": ev, "enabled": "yes"}, 422)]
+    for body, code in cases:
+        assert client.post("/api/v1/webhooks", json=body, headers=h).status_code == code, body
     assert client.post("/api/v1/webhooks", data="x", headers=h).status_code == 400
 
 
@@ -437,3 +441,205 @@ def test_patch_revalidates_url_and_template(client, token):
     ok = client.patch(f"/api/v1/webhooks/{wid}", json={"template": '{"text": "{{text}}"}',
                                                         "events": ["message.failed"]}, headers=h)
     assert ok.status_code == 200 and ok.get_json()["events"] == ["message.failed"]
+
+
+# ---- fix round 1 ----
+import dataclasses  # noqa: E402
+import socket  # noqa: E402
+import ssl  # noqa: E402
+import time  # noqa: E402
+
+
+@pytest.mark.parametrize("url", [
+    "https://[::127.0.0.1]/", "https://[::10.0.0.1]/", "https://[64:ff9b:1::7f00:1]/",
+    "https://[64:ff9b::a00:1]/", "https://[::ffff:169.254.169.254]/",
+    "https://2130706433/", "https://0x7f.1/", "https://017700000001/", "https://127.1/",
+    "https://0x7f000001/", "https://0/",
+])
+def test_ssrf_alternate_forms_with_real_resolver(url):
+    with pytest.raises(ValueError):
+        validate_target(url, False)       # real getaddrinfo: numeric literals need no network
+
+
+def test_template_deep_nesting_is_422(hooks, account):
+    with pytest.raises(WebhookError) as e:
+        mk(hooks, account, template="[" * 100000 + "]" * 100000)
+    assert e.value.status == 422
+
+
+def test_max_20_race_rolls_back(hooks, repos, account, monkeypatch):
+    for _ in range(20):
+        mk(hooks, account)
+    real = repos.webhooks.list_for_account
+    calls = []
+
+    def stale(aid):
+        calls.append(1)
+        return [] if len(calls) == 1 else real(aid)       # pre-check sees a stale empty list
+    monkeypatch.setattr(repos.webhooks, "list_for_account", stale)
+    with pytest.raises(WebhookError) as e:
+        mk(hooks, account)
+    assert e.value.status == 409
+    monkeypatch.undo()
+    assert len(real(account.id)) == 20
+
+
+def test_poison_row_fails_eventually(hooks, repos, account, device, jobs, transport, clock):
+    w, _ = mk(hooks, account)
+    hooks.on_event(*job_event(jobs, account, device)[:2])
+    [dv] = deliveries(repos, w)
+    with repos.webhooks.engine.begin() as c:
+        c.execute(s.webhook_deliveries.update().values(payload_enc=b"garbage-not-a-blob"))
+    t = int(clock.t)
+    for _ in range(6):
+        assert hooks.deliver_due(t) == 1
+        dv = repos.webhooks.get_delivery(dv.id)
+        t = dv.next_attempt_ts or t
+    assert dv.status == "failed" and dv.attempt == 6 and transport.calls == []
+    assert dv.response_prefix.startswith("error:")
+
+
+def test_prune_deliveries(hooks, repos, account, device, jobs, clock):
+    w, _ = mk(hooks, account)
+    now = int(clock.t)
+    ids = {}
+    for name, age, st in [("old_done", 20 * 86400, "delivered"), ("old_pending", 20 * 86400, "pending"),
+                          ("new1", 100, "delivered"), ("new2", 50, "failed"), ("new3", 10, "delivered")]:
+        d = repos.webhooks.add_delivery(wh.WebhookDelivery(
+            id=name, webhook_id=w.id, event="message.sent", payload_enc=b"x", status=st,
+            next_attempt_ts=None, created_ts=now - age))
+        ids[name] = d.id
+    assert hooks.prune_deliveries(now) == 1                        # only old_done
+    assert {d.id for d in deliveries(repos, w)} == {"old_pending", "new1", "new2", "new3"}
+    assert hooks.prune_deliveries(now, keep_per_webhook=1) == 2    # new1/new2 beyond newest 1
+    assert {d.id for d in deliveries(repos, w)} == {"old_pending", "new3"}
+
+
+class _Dribble(__import__("socketserver").BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(1)
+        try:
+            self.request.recv(65536)
+            for ch in b"HTTP/1.1 200 OK\r\nX-Slow: yes\r\n" * 100:
+                self.request.sendall(bytes([ch]))
+                time.sleep(1)
+        except OSError:
+            pass
+
+
+class _Silent(__import__("socketserver").BaseRequestHandler):
+    def handle(self):
+        try:
+            self.request.settimeout(1)
+            self.request.recv(65536)
+            time.sleep(30)
+        except OSError:
+            pass
+
+
+def _serve(handler):
+    import socketserver
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_pinned_post_enforces_wall_clock_deadline():
+    srv = _serve(_Dribble)
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(Exception):
+            wh.pinned_post(f"http://hook.test:{srv.server_address[1]}/", {}, b"{}", 10, "127.0.0.1",
+                           deadline=2)
+        assert time.monotonic() - t0 < 4.5
+    finally:
+        srv.shutdown()
+
+
+def test_hostile_endpoint_does_not_block_next_webhook(repos, services, settings, account, device,
+                                                      jobs, resolver, clock, monkeypatch, local_server):
+    hostile = _serve(_Silent)
+    monkeypatch.setattr(wh, "ATTEMPT_DEADLINE_S", 1.5)
+    svc = wh.WebhookService(repos, services.crypto, dataclasses.replace(settings, allow_private_webhooks=True),
+                            clock, resolver=resolver)
+    w1, _ = mk(svc, account, url=f"http://127.0.0.1:{hostile.server_address[1]}/")
+    w2, _ = mk(svc, account, url=f"http://127.0.0.1:{local_server}/ok")
+    svc.on_event(*job_event(jobs, account, device)[:2])
+    try:
+        t0 = time.monotonic()
+        assert svc.deliver_due(int(clock.t)) == 2
+        assert time.monotonic() - t0 < 5
+    finally:
+        hostile.shutdown()
+    assert deliveries(repos, w1)[0].status == "pending" and deliveries(repos, w1)[0].response_status is None
+    assert deliveries(repos, w2)[0].status == "delivered"
+
+
+def test_batch_limit_and_batch_deadline(hooks, repos, account, device, jobs, transport, clock,
+                                        monkeypatch):
+    w, _ = mk(hooks, account)
+    for _ in range(5):
+        hooks.on_event(*job_event(jobs, account, device)[:2])
+    monkeypatch.setattr(wh, "BATCH_LIMIT", 2)
+    assert hooks.deliver_due(int(clock.t)) == 2
+    assert len(transport.calls) == 2
+    monkeypatch.setattr(wh, "BATCH_LIMIT", 50)
+    monkeypatch.setattr(wh, "BATCH_DEADLINE_S", 0.5)
+    slow = lambda *a: (time.sleep(0.4), (200, "ok"))[1]      # noqa: E731
+    hooks._transport = slow
+    assert hooks.deliver_due(int(clock.t)) == 2               # stops once 0.5 s have elapsed
+    hooks._transport = transport
+    assert hooks.deliver_due(int(clock.t)) == 1               # the rest was left due
+
+
+# ---- TLS: pinned IP path still verifies the certificate against the URL's hostname ----
+@pytest.fixture
+def tls_server(tmp_path):
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    def name(cn):
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    ca = (x509.CertificateBuilder().subject_name(name("test ca")).issuer_name(name("test ca"))
+          .public_key(ca_key.public_key()).serial_number(1).not_valid_before(now - datetime.timedelta(1))
+          .not_valid_after(now + datetime.timedelta(1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+          .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), False)
+          .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), True)
+          .sign(ca_key, hashes.SHA256()))
+    cert = (x509.CertificateBuilder().subject_name(name("hooks.example.com")).issuer_name(ca.subject)
+            .public_key(key.public_key()).serial_number(2).not_valid_before(now - datetime.timedelta(1))
+            .not_valid_after(now + datetime.timedelta(1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("hooks.example.com")]), False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False)
+            .sign(ca_key, hashes.SHA256()))
+    ca_file, cert_file, key_file = (tmp_path / n for n in ("ca.pem", "cert.pem", "key.pem"))
+    ca_file.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    _Handler.hits = []
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert_file, key_file)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1], str(ca_file)
+    srv.shutdown()
+
+
+def test_pinned_tls_verifies_hostname_against_url_not_ip(tls_server):
+    port, ca = tls_server
+    status, _ = wh.pinned_post(f"https://hooks.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1",
+                               ca_certs=ca)
+    assert status == 200 and _Handler.hits[-1][1] == f"hooks.example.com:{port}"
+    with pytest.raises(Exception):      # name in URL does not match the certificate
+        wh.pinned_post(f"https://evil.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1", ca_certs=ca)
+    with pytest.raises(Exception):      # CA not trusted
+        wh.pinned_post(f"https://hooks.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1")
