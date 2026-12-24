@@ -1,7 +1,10 @@
 """The 'Login security setup' instructions: /admin/auth carries the steps and forms, /admin/firebase-guide the error
 table; no duplicated step lists, console links are safe, nothing claims the Google popup works under the strict CSP."""
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -105,22 +108,71 @@ def test_login_page_policy_is_unchanged_and_strict_by_default(env):
     assert "apis.google.com" not in r.headers["Content-Security-Policy"]
 
 
-def test_no_real_project_values_anywhere_in_the_repo():
-    needles = ["AIzaSyAf8" + "hlr", "135fd01c19c6" + "fc6c2b3590", "fcmsmsgateway" + "-a6338", "4225231" + "5057"]
-    key_pattern = re.compile(r"AIza[0-9A-Za-z_-]{35}")      # what secret scanners look for in a Google API key
-    skip = {".git", ".venv", "node_modules", "__pycache__", "data-dev", "egg-info"}
-    for p in ROOT.rglob("*"):
-        if not p.is_file() or any(s in p.parts or s in str(p) for s in skip) or p.suffix in (".png", ".jpg", ".pyc", ".apk"):
+_NEEDLES = ["AIzaSyAf8" + "hlr", "135fd01c19c6" + "fc6c2b3590", "fcmsmsgateway" + "-a6338", "4225231" + "5057"]
+_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z_-]{35}")      # what secret scanners look for in a Google API key
+_SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "data-dev", "egg-info"}
+_SKIP_SUFFIXES = (".png", ".jpg", ".pyc", ".apk", ".jar", ".keystore")
+
+
+def _select_scannable(ls_files_output: bytes) -> list[str]:
+    """Turn `git ls-files -z` output into the relative paths worth scanning (tracked files only)."""
+    out = []
+    for rel in ls_files_output.decode("utf-8", "surrogateescape").split("\0"):
+        if not rel:
             continue
-        if "/.superpowers/" in str(p) or p.stat().st_size > 2_000_000:
+        p = Path(rel)
+        if any(s in p.parts or s in rel for s in _SKIP_DIRS) or p.suffix in _SKIP_SUFFIXES or "/.superpowers/" in "/" + rel:
             continue
+        out.append(rel)
+    return out
+
+
+def _tracked_files(root: Path) -> bytes:
+    try:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached"], cwd=root, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        pytest.skip(f"git is unavailable or {root} is not a git work tree: {e}")
+    return r.stdout
+
+
+def _find_real_project_values(root: Path, rels: list[str]) -> list[str]:
+    """Return a problem description per file in `rels` (relative to root) holding a real project value."""
+    problems = []
+    for rel in rels:
+        p = root / rel
         try:
+            if not p.is_file() or p.stat().st_size > 2_000_000:
+                continue
             t = p.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        for n in needles:
-            assert n not in t, f"{p} contains a real project value"
-        assert not key_pattern.search(t), f"{p} contains something shaped like a Google API key"
+        if any(n in t for n in _NEEDLES):
+            problems.append(f"{rel} contains a real project value")
+        if _KEY_PATTERN.search(t):
+            problems.append(f"{rel} contains something shaped like a Google API key")
+    return problems
+
+
+def test_no_real_project_values_anywhere_in_the_repo():
+    """Tracked (and staged) files only: gitignored local files may legitimately hold public Firebase ids."""
+    problems = _find_real_project_values(ROOT, _select_scannable(_tracked_files(ROOT)))
+    assert not problems, problems
+
+
+def test_file_selection_uses_the_tracked_list_and_drops_binary_and_vendored_paths():
+    out = b"server/a.py\0docs/x.md\0img/a.png\0server/.venv/lib/x.py\0server/data-dev/y.json\0app/k.keystore\0lib/z.jar\0"
+    assert _select_scannable(out) == ["server/a.py", "docs/x.md"]
+    # an ignored local file is simply absent from `git ls-files`, so it is never selected
+    assert "android/local-dev-pairing.json" not in _select_scannable(out)
+
+
+def test_scan_catches_a_tracked_file_containing_a_needle(tmp_path):
+    (tmp_path / "ok.txt").write_text("nothing here")
+    (tmp_path / "bad.txt").write_text("id " + _NEEDLES[2])
+    (tmp_path / "key.txt").write_text("AIza" + "x" * 35)
+    (tmp_path / "ignored.txt").write_text(_NEEDLES[0])     # not in the file list: must not be reported
+    found = _find_real_project_values(tmp_path, ["ok.txt", "bad.txt", "key.txt"])
+    assert found == ["bad.txt contains a real project value", "key.txt contains something shaped like a Google API key"]
 
 
 def test_docs_mirror_the_in_app_instructions_and_record_the_open_decision():
