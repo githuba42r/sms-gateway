@@ -66,6 +66,13 @@
     <string name="step_phone_title">Phone and SIM information</string>
     <string name="step_phone_why">Needed to report your SIM numbers to your server.</string>
     <string name="step_phone_action">Allow phone access</string>
+    <string name="step_receive_title">Receive SMS</string>
+    <string name="step_receive_why">Needed to upload the texts this phone receives. Inbound texts are uploaded ONLY to your own server, never anywhere else. Your messages app keeps working as before (this app does not become the default SMS app). Without it, received texts are not uploaded.</string>
+    <string name="step_receive_action">Allow receiving SMS</string>
+    <string name="step_readsms_title">Read existing messages</string>
+    <string name="step_readsms_why">Optional. Only needed to upload messages that are already on the phone (Messages and history, and the web app\'s Resync). They are uploaded ONLY to your own server. Without it, only newly received texts are uploaded.</string>
+    <string name="step_readsms_action">Allow reading SMS</string>
+    <string name="step_readsms_denied_hint">Android will not ask again. If you want to upload existing messages, open App info, then Permissions, and allow SMS.</string>
     <string name="step_contacts_title">Contacts</string>
     <string name="step_contacts_why">Needed to let you pick recipients in the web app. Your contacts are uploaded ONLY to your own server, never anywhere else. Optional: without it nothing is uploaded. Take the permission away later to stop.</string>
     <string name="step_contacts_action">Allow contacts</string>
@@ -131,6 +138,31 @@
     <!-- Settings pages -->
     <string name="page_setup">Setup checklist</string>
     <string name="page_heartbeat">Heartbeat and status</string>
+    <string name="page_messages">Messages and history</string>
+    <string name="inbound_title">Received texts</string>
+    <string name="inbound_off">Off: Receive SMS is not allowed</string>
+    <string name="inbound_all_uploaded">All received texts are uploaded</string>
+    <string name="inbound_all_uploaded_at">All received texts are uploaded · last upload %1$s</string>
+    <plurals name="inbound_waiting"><item quantity="one">%1$d received text waiting to upload</item><item quantity="other">%1$d received texts waiting to upload</item></plurals>
+    <string name="inbound_waiting_error">%1$s (last attempt: %2$s)</string>
+    <string name="inbound_needs_receive">Allow Receive SMS on the Setup checklist page to upload received texts.</string>
+    <plurals name="inbound_parked"><item quantity="one">%1$d text was refused by the server and not uploaded. It is still in your messages app.</item><item quantity="other">%1$d texts were refused by the server and not uploaded. They are still in your messages app.</item></plurals>
+    <string name="inbound_dismiss">Dismiss notice</string>
+    <string name="inbound_not_default">This app is not your default SMS app and does not need to be: your messages app still receives and shows every text. Picture messages (MMS) are not uploaded.</string>
+    <string name="inbound_privacy">Texts go only to your own server. The phone keeps a text only until the server has confirmed it; nothing is logged or backed up. Unpairing deletes everything still waiting.</string>
+    <string name="history_title">Upload existing messages</string>
+    <string name="history_intro">Uploads texts already on this phone (received and sent) to your server. Texts the server already has are not stored twice. This never happens automatically.</string>
+    <string name="history_all">All messages</string>
+    <plurals name="history_days"><item quantity="one">Last %1$d day</item><item quantity="other">Last %1$d days</item></plurals>
+    <string name="history_start">Start upload</string>
+    <string name="history_needs_read">Allow Read existing messages on the Setup checklist page first.</string>
+    <string name="history_not_queued">Nothing was started: check the permission and the pairing.</string>
+    <plurals name="history_running"><item quantity="one">Uploading… %1$d message so far</item><item quantity="other">Uploading… %1$d messages so far</item></plurals>
+    <plurals name="history_count"><item quantity="one">%1$d message</item><item quantity="other">%1$d messages</item></plurals>
+    <string name="history_done">Last upload: %1$s, %2$d skipped · %3$s</string>
+    <string name="history_cancelled">Last upload cancelled after %1$s · %2$s</string>
+    <string name="history_failed">Last upload stopped: %1$s · %2$s</string>
+    <string name="history_err_permission">Read existing messages is not allowed</string>
     <string name="page_limits">Sending limits</string>
     <string name="page_server">Server and pairing</string>
     <string name="page_about">About and diagnostics</string>

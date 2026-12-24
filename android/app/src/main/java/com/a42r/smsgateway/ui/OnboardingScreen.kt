@@ -45,7 +45,7 @@ internal fun openAppInfoSettings(c: Context) {
     c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.fromParts("package", c.packageName, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-/** Live status of every setup step with one action each. Task 17 appends rows through [Checklist.build]'s `extraRows`. */
+/** Live status of every setup step with one action each (Task 17 added Receive SMS and the optional Read existing messages). */
 @Composable
 fun OnboardingScreen(hvm: HeartbeatViewModel) {
     val context = LocalContext.current
@@ -67,6 +67,8 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
             else PermissionSnapshot(true, false, false),
         batteryUnrestricted = ui.batteryUnrestricted,
         contacts = snapshot("contacts", arrayOf(Manifest.permission.READ_CONTACTS)),
+        receiveSms = snapshot("receive_sms", arrayOf(Manifest.permission.RECEIVE_SMS)),
+        readSms = snapshot("read_sms", arrayOf(Manifest.permission.READ_SMS)),
     )
     val checklist = Checklist.build(inputs)
 
@@ -74,6 +76,8 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
     val phoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { hvm.markPermissionAsked("phone"); tick++ }
     // The answer starts (granted) or leaves off (denied) contacts sync through HeartbeatViewModel.refresh -> reconcilePermission.
     val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("contacts"); hvm.refresh(); tick++ }
+    val receiveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("receive_sms"); tick++ }
+    val readSmsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("read_sms"); tick++ }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("notifications"); tick++ }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -86,6 +90,10 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
             when (row.id) {
                 Id.SendSms -> StepRow(row, R.string.step_sms_title, R.string.step_sms_why, "setup_sms", R.string.step_sms_action,
                     { smsLauncher.launch(Manifest.permission.SEND_SMS) }, { openAppInfoSettings(context) })
+                Id.ReceiveSms -> StepRow(row, R.string.step_receive_title, R.string.step_receive_why, "setup_receive_sms", R.string.step_receive_action,
+                    { receiveLauncher.launch(Manifest.permission.RECEIVE_SMS) }, { openAppInfoSettings(context) })
+                Id.ReadSms -> StepRow(row, R.string.step_readsms_title, R.string.step_readsms_why, "setup_read_sms", R.string.step_readsms_action,
+                    { readSmsLauncher.launch(Manifest.permission.READ_SMS) }, { openAppInfoSettings(context) })
                 Id.PhoneInfo -> StepRow(row, R.string.step_phone_title, R.string.step_phone_why, "setup_phone", R.string.step_phone_action,
                     { phoneLauncher.launch(PHONE_PERMISSIONS) }, { openAppInfoSettings(context) })
                 Id.Notifications -> StepRow(row, R.string.step_notif_title, R.string.step_notif_why, "setup_notifications", R.string.step_notif_action,
@@ -119,7 +127,8 @@ private fun StepRow(
     row: ChecklistRow, title: Int, why: Int, tag: String, actionLabel: Int, onAction: () -> Unit, onAppInfo: () -> Unit,
     extra: @Composable () -> Unit = {},
 ) {
-    val contactsDenied = row.id == Id.Contacts && (row.state == State.PermanentlyDenied || row.state == State.NotAllowed)
+    val optional = row.id in Checklist.OPTIONAL
+    val contactsDenied = optional && (row.state == State.PermanentlyDenied || row.state == State.NotAllowed)
     val status = stringResource(when {
         contactsDenied -> R.string.status_not_allowed
         else -> when (row.state) {
@@ -142,7 +151,8 @@ private fun StepRow(
             State.NeedsAction -> if (row.id != Id.Battery) OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
                 else OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
             State.PermanentlyDenied -> {
-                Text(stringResource(if (row.id == Id.Contacts) R.string.step_contacts_denied_hint else R.string.step_denied_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(when (row.id) { Id.Contacts -> R.string.step_contacts_denied_hint; Id.ReadSms -> R.string.step_readsms_denied_hint; else -> R.string.step_denied_hint }),
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_app_info")) { Text(stringResource(R.string.step_open_app_info)) }
             }
             else -> {}

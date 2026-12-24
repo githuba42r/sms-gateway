@@ -117,18 +117,20 @@ The open page survives rotation and process death. Before pairing, the pairing s
 - **Connection**: *Connected* (the last heartbeat succeeded and is not older than two intervals plus 15 minutes), *Not connected*
   (no heartbeat yet, a network or server error, or too old) or *Pairing needs attention* (the server answered 401, or secure storage
   is unavailable, or the pairing was reset).
-- **Last message**: direction (Sent), a short status (sending, sent to the network, delivered, failed) and the time, relative and
-  absolute; "No messages yet" if none.
+- **Last message**: direction (Sent or Received), a short status (sent: sending, sent to the network, delivered, failed; received:
+  waiting to upload, uploaded to your server, not uploaded) and the time, relative and absolute; "No messages yet" if none.
 - **Last ping**: when the server last accepted a heartbeat (relative and absolute); "Never" if none. Failed attempts do not move it.
 - One compact red banner when something needs action (pairing invalid / check the clock, storage unavailable, pairing reset,
-  limits storage unavailable or reset). Only the most important one shows.
+  limits storage unavailable or reset, received texts dropped because the upload queue was full). Only the most important one shows.
 
 **Menu pages** (the list is data in `ui/SettingsNav.kt`; contacts status lives on the Heartbeat page, no extra page):
 1. **Setup checklist**: permissions and battery, as before.
 2. **Heartbeat and status**: interval, Send heartbeat now, last result, battery / network / charging, what the server was last told, reported SIMs.
-3. **Sending limits**: the phone-local limits, usage and last refused job.
-4. **Server and pairing**: host, account, server URL (read only), **Ping and verify**, and **Unpair** (with its confirmation).
-5. **About and diagnostics**: app version (with `-rc.N`), build type, privacy notes, where the docs are, last doorbell, last job, last error. No secrets.
+3. **Messages and history** (Task 17): received texts waiting / uploaded, refused and dropped notices, and **Upload existing messages**
+   (7 / 30 / 90 days / all, progress, Cancel).
+4. **Sending limits**: the phone-local limits, usage and last refused job.
+5. **Server and pairing**: host, account, server URL (read only), **Ping and verify**, and **Unpair** (with its confirmation).
+6. **About and diagnostics**: app version (with `-rc.N`), build type, privacy notes, where the docs are, last doorbell, last job, last error. No secrets.
 
 **Ping and verify** runs a push-token sync and a heartbeat right now and shows four checks, each Pass / Fail / Not checked with a hint:
 server reachable; this phone is still paired (the signed heartbeat is accepted); phone clock correct (compared with the server's
@@ -258,9 +260,9 @@ arrives mid-run is never missed.
 ### Setup checklist
 
 Menu, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
-Send SMS, Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
+Send SMS, Receive SMS (Task 17), Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
 "Unrestricted" (opens App info; go to Battery and choose Unrestricted; the app does not use the one-tap battery prompt), and guidance
-for **restricted settings**. A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
+for **restricted settings**; optional rows (never blocking "All set"): Contacts and Read existing messages. A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
 screen says "All set".
 
 Restricted settings (sideloaded app, Android 13+): App info, three-dot menu (top right), **Allow restricted settings**, then allow the
@@ -314,6 +316,101 @@ checks). Without the permission it does nothing. Test vector: `docs/test-vectors
 
 **Manual check (after granting the permission):** open Menu, Heartbeat and status, press **Sync contacts now**; the status line
 becomes "Contacts: synced N · just now"; the web Devices page shows "Last synced ... N contacts".
+
+### Received SMS: upload to your server, and history resync (Task 17)
+
+**Not the default SMS app.** SMS Gateway never asks to become the default SMS app and does not need to. Android delivers the
+`SMS_RECEIVED` broadcast to every app that holds **RECEIVE_SMS**, default or not; your normal messages app still receives, stores
+and shows every text as before. SMS Gateway only *copies* each received text to **your own paired server**. MMS (pictures, group
+chats) is out of scope and is never read or uploaded.
+
+**Permissions** (Menu, Setup checklist):
+- **Receive SMS** (`RECEIVE_SMS`): needed for inbound. It counts towards "All set". Without it the receiver does nothing at all
+  (no copy, no upload, no error). The rationale on the row: inbound texts are uploaded ONLY to your own server.
+- **Read existing messages** (`READ_SMS`): optional, like Contacts. Only needed to upload messages that were already on the phone
+  ("Upload existing messages" and the web **Resync** button). It never blocks "All set" and is not asked again after a refusal.
+- Both are SMS permissions, so on Android 13+ a sideloaded app **may** need **Allow restricted settings** first (same steps as Send
+  SMS above; Android 15 is stricter). A blocked Receive or Read SMS permission highlights the restricted-settings guidance.
+
+**What happens when a text arrives.**
+1. The manifest-declared `SmsReceiver` (exported, guarded by `BROADCAST_SMS` so only the telephony stack can deliver it) gets the
+   broadcast. Multipart texts arrive as several PDUs; they are decoded (the platform's `SmsMessage` for text, sender and time; the
+   app's own 3GPP decoder for the concatenation header and as a fallback) and joined in part order. Sender, body, the SMS
+   timestamp (the service-centre time; the receive time if it is missing or implausible) and the subscription id are kept.
+2. Inside `goAsync`, on a background thread, **before** the broadcast is finished, the message is written to the Room table
+   `inbound_outbox` (database `gw_inbound.db`) with a deterministic idempotency key: SHA-256 of a versioned, length-prefixed
+   `direction | sender | timestamp | body | subscription` (64 hex characters, sent as `device_msg_id`). A redelivered broadcast has
+   the same key and is stored once.
+3. Then the unique work `upload-inbound` is enqueued (network required, expedited when Android allows, exponential backoff).
+   Not paired = nothing is stored.
+
+**Upload** (`POST /api/v1/device/messages`, signed like every device call): oldest first, at most 100 per batch, bodies up to 5000
+characters, deleting from the outbox only the ids the server lists in `acked`. The server de-duplicates by `device_msg_id`, so every
+resend (retry, crash, reboot) is harmless: delivery is at-least-once, storage exactly-once.
+- 2xx: listed ids are acknowledged (content deleted). 409: duplicate, treated as success.
+- 422 `messages[i]`: that one message is **parked** (content deleted, counted, shown on the Messages page), the rest continue.
+  A body over 5000 characters or an unusable sender is parked before sending.
+- 413: the batch is halved; a single message that is still too large is parked.
+- 429: waits for `Retry-After` (30 s to 1 h, default 2 min) with one delayed follow-up, never a hot loop.
+- 5xx or no network: WorkManager retries with backoff, without an attempt limit (messages must not be lost).
+- Other 4xx (403, 404): the run stops with the code shown; the messages stay and go with the next trigger (next text, app start, doorbell).
+- 401 `device_unknown` / `device_revoked`: the shared "removed from the server" wipe (Task 47) runs, which also clears the outbox.
+  Any other 401 (clock, signature): retried later, never a wipe.
+The outbox survives process death and reboot (Room + WorkManager's own persisted queue; no boot receiver is needed).
+
+**Outbox cap.** At most 5,000 waiting messages. Beyond that the **oldest** are dropped (never the new one: reception never blocks),
+counted, and the main screen shows a banner "N received texts were not uploaded" until you dismiss it on the Messages page. The
+texts themselves are still in your messages app and a history upload can bring them to the server later.
+
+**What the phone keeps.** Content stays only in the outbox until acknowledged (or parked/dropped), then it is deleted. A small
+content-free ledger (`inbound_ledger`: key, time, status pending/acked/parked/dropped; finished entries pruned beyond 20,000) is
+kept for de-duplication, plus the main-screen summary (time and state of the newest received text, never its content). The key is a
+hash, not the text, but it is derived from the text: someone who already has a candidate text, sender and time could confirm it.
+
+**Main screen.** "Last message" now also shows received texts: *Received, waiting to upload* / *uploaded to your server* /
+*not uploaded (see Messages)*, whichever of the last send and the last received text is newer.
+
+**History resync** (existing messages, inbox and sent box; never MMS; needs Read existing messages):
+- **Web Resync** (`POST /api/v1/devices/{id}/resync`): the server rings the phone with a `sync` doorbell. The phone flushes the
+  outbox, asks `GET /api/v1/device/sync-cursor` for the newest message time the server has, and uploads everything from **one day
+  before** that time (duplicates are harmless; the overlap catches texts that arrived late). A server with no messages yet gets
+  the last 30 days, not everything. A repeated doorbell (same `push_id`) is ignored, and a sync already queued or running is kept.
+- **Menu, Messages and history, Upload existing messages**: choose 7 days, 30 days (default), 90 days or All, then Start. The page
+  shows progress ("N uploaded so far") and a **Cancel** button; the last result stays visible. A new choice replaces a running one.
+- History is **never** uploaded automatically: not at pairing, not at app start.
+- Read straight from the SMS provider (`content://sms`, types inbox and sent) in pages of 100 ordered by (date, _id), uploaded in the
+  same batch format with the same keys as live reception (inbox: the SMS timestamp `date_sent`, sent: `date`), so a text already
+  uploaded live is skipped (or is a server duplicate). Messages are not copied into the outbox. Progress is saved after every page,
+  so a retry, a reboot or WorkManager's 10-minute limit resumes instead of starting over. Sent messages are uploaded as
+  direction `out`; their address must be a number the server can normalise, otherwise that one message is skipped.
+
+**Privacy.** No message content, sender or key is ever logged (log lines carry counts and codes; a test enforces it), written to
+preferences or put in crash text. `gw_inbound.db` is app-private and covered by the existing backup exclusions (`allowBackup=false`,
+and `backup_rules.xml` / `data_extraction_rules.xml` exclude the `database` domain for cloud backup and device transfer). It is not
+additionally encrypted with the Keystore: Android's file-based encryption already protects app data at rest, content is deleted
+as soon as the server has it, and a Keystore failure must never lose a text that was received while the phone was locked. Unpair,
+re-pair, "removed from the server" (unpair push, `device_unknown`, `device_revoked`) all clear the outbox, the ledger and the
+history progress, and cancel `upload-inbound` and `history-sync` work. Rows are tagged with the pairing's device id and are never
+uploaded to a different pairing.
+
+**Limits.** 100 messages per call and 5000 characters per body (server limits); senders that are not numbers (alphanumeric ids,
+short codes) up to 64 characters; outbox cap 5,000; the subscription id is sent when the broadcast carries one (the SIM slot is not).
+
+**Manual check** (do it yourself; the app never sends an SMS): grant Receive SMS, send a text to this phone's number from another
+phone. Within seconds the main screen says "Received, uploaded to your server" and the web app shows it. Airplane mode, receive a
+text, turn airplane mode off: it appears once. With Read existing messages granted, Menu, Messages and history, Upload existing
+messages (7 days): older texts appear, nothing twice.
+
+**Troubleshooting.**
+- Nothing arrives: Setup checklist, Receive SMS must be Done (restricted settings on Android 13+). Battery Unrestricted helps the
+  upload run promptly. The Messages page shows "N waiting to upload" and the last upload result (for example `network`,
+  `rate_limited`, `http_404`, `unauthorized`).
+- "N not uploaded (server refused)": the server rejected those messages (for example an outbound address it cannot normalise);
+  their content was deleted on the phone; they are still in your messages app.
+- A message uploaded twice in the web app: only if the provider's stored time or sender differs from what the broadcast carried
+  (some OEM messaging apps rewrite them); live reception itself is de-duplicated.
+- Messages sent by the gateway itself also appear in the phone's sent box, so a history upload sends them as `out` messages too
+  (the server stores them next to the API job).
 
 ### What the web Devices page fields mean
 

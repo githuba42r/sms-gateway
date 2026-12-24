@@ -22,6 +22,7 @@ object SettingsPages {
     val all: List<SettingsPage> = listOf(
         SettingsPage("setup", R.string.page_setup) { SetupPage(it) },
         SettingsPage("heartbeat", R.string.page_heartbeat) { HeartbeatPage(it) },
+        SettingsPage("messages", R.string.page_messages) { MessagesPage(it) },
         SettingsPage("limits", R.string.page_limits) { LimitsPage(it) },
         SettingsPage("server", R.string.page_server) { ServerPage(it) },
         SettingsPage("about", R.string.page_about) { AboutPage(it) },
