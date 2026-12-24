@@ -121,7 +121,9 @@
   }
   function showTip(btn) {
     var text = btn.getAttribute("data-tip");
-    if (!text || btn.classList.contains("has-text")) { hideTip(); return; }       // a visible word needs no bubble
+    // a visible word needs no bubble (Task 46: the main-nav words are clipped on wide screens, so those links DO get one there)
+    var word = btn.classList.contains("has-text") ? btn.querySelector(".btn-text") : null;
+    if (!text || (word && word.offsetWidth > 2)) { hideTip(); return; }
     var t = tipNode();
     t.textContent = text; t.hidden = false; tipFor = btn;
     t.style.left = "0px"; t.style.top = "0px";

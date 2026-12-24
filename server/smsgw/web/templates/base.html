@@ -16,24 +16,34 @@
 <header class="top">
   <a class="brand" href="{{ '/admin/users' if is_admin else '/' }}">SMS Gateway</a>
   {% if account %}
-  <nav aria-label="Main">
+  {# Task 46: icon-only links on wide screens; <=40rem (640px, the existing mobile breakpoint) static/navmenu.js turns the nav into a
+     hamburger DISCLOSURE (not a modal drawer: nothing behind it is inerted, so there is no focus trap; Tab simply moves on into the
+     list and out the other side, which closes it). Without JavaScript the toggle stays `hidden` and the list is plain links.
+     The word inside each link is clipped on wide screens and shown in the mobile menu. #}
+  {% set path = request.path %}
+  <nav aria-label="Main" id="main-nav" class="mainnav" data-navmenu>
+    {{ icon_button("nav-toggle", "menu", "Menu", kind="subtle", cls="nav-toggle", extra_attrs={"aria-expanded": "false", "aria-controls": "nav-links", "hidden": true}) }}
+    <ul id="nav-links" class="nav-links">
     {% if is_admin %}
-    <a href="/admin/users"{% if nav == 'users' %} aria-current="page"{% endif %}>Users</a>
-    <a href="/admin/settings"{% if nav == 'settings' %} aria-current="page"{% endif %}>Settings</a>
+      <li>{{ icon_link("/admin/users", "users", "Users", kind="subtle", text="Users", cls="nav-link", id="nav-users", extra_attrs={"aria-current": "page" if nav == 'users' else none}) }}</li>
+      <li>{{ icon_link("/admin/settings", "settings", "Settings", kind="subtle", text="Settings", cls="nav-link", id="nav-settings", extra_attrs={"aria-current": "page" if nav == 'settings' else none}) }}</li>
     {% else %}
-    <a href="/">Messages</a>
-    <a href="/devices">Devices</a>
-    <a href="/webhooks">Webhooks</a>
-    <a href="/tokens">API tokens</a>
+      <li>{{ icon_link("/", "message", "Messages", kind="subtle", text="Messages", cls="nav-link", id="nav-messages", extra_attrs={"aria-current": "page" if path == '/' or path.startswith('/conversation') else none}) }}</li>
+      <li>{{ icon_link("/devices", "phone", "Devices", kind="subtle", text="Devices", cls="nav-link", id="nav-devices", extra_attrs={"aria-current": "page" if path.startswith('/devices') else none}) }}</li>
+      <li>{{ icon_link("/webhooks", "link", "Webhooks", kind="subtle", text="Webhooks", cls="nav-link", id="nav-webhooks", extra_attrs={"aria-current": "page" if path.startswith('/webhooks') else none}) }}</li>
+      <li>{{ icon_link("/tokens", "key", "API tokens", kind="subtle", text="API tokens", cls="nav-link", id="nav-tokens", extra_attrs={"aria-current": "page" if path.startswith('/tokens') else none}) }}</li>
     {% endif %}
+    </ul>
   </nav>
   {% endif %}
   <div class="top-tools">
-    {% if account %}<span class="who">{{ account.username }} {{ icon_link("/account/security", "shield", "Account security and two-factor authentication", kind="subtle") }} {{ icon_button("logout", "log-out", "Sign out", kind="subtle") }}</span>{% endif %}
+    {% if account %}<span class="who"><span class="who-name">{{ account.username }}</span> {{ icon_link("/account/security", "shield", "Account security and two-factor authentication", kind="subtle") }} {{ icon_button("logout", "log-out", "Sign out", kind="subtle") }}</span>{% endif %}
     {{ icon_button("theme-toggle", "monitor", "Theme: system — switch to light", kind="subtle", extra_attrs={"data-theme-mode": "system", "hidden": true}) }}
     <span id="theme-status" class="visually-hidden" role="status" aria-live="polite"></span>
   </div>
 </header>
+{# loaded right after the header so the hamburger is wired before first paint #}
+{% if account %}<script src="{{ url_for('web.static', filename='navmenu.js') }}"></script>{% endif %}
 {% if account and is_admin and push_unconfigured() %}{% include "_push_banner.html" %}{% endif %}
 <main>
 <div id="flash" role="status" aria-live="polite"></div>

@@ -9,7 +9,7 @@
     "arrow-left", "arrow-right", "play", "unlink", "ban", "user-check", "user-x", "user-plus", "mail", "qr", "log-out", "log-in",
     "settings", "shield", "sun", "moon", "monitor", "external-link", "search", "filter", "info", "warning", "spinner", "google",
     "save", "list", "chevron-left", "chevron-right", "lock", "shield-off", "pause", "zap", "activity", "unlock", "star", "eye-off",
-    "circle-check", "circle-x", "circle-dashed"];
+    "circle-check", "circle-x", "circle-dashed", "message", "phone", "link", "users", "menu"];
   var KINDS = ["default", "primary", "danger", "danger-solid", "subtle"];
 
   function hasIcon(name) { return ICON_NAMES.indexOf(name) >= 0; }

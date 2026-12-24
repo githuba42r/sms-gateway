@@ -37,7 +37,6 @@ a { color: var(--link); }
 .top { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .6rem 1rem;
        background: var(--card); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; text-decoration: none; color: var(--fg); }
-.top nav { display: flex; flex-wrap: wrap; gap: .25rem .9rem; flex: 1; }
 .who { color: var(--muted); font-size: .9rem; }
 main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
 h1 { font-size: 1.5rem; margin: .5rem 0 1rem; } h2 { font-size: 1.1rem; margin: 0 0 .6rem; }
@@ -86,7 +85,7 @@ th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(-
 /* admin console (Task 23) */
 .tabs { display: flex; flex-wrap: wrap; gap: .25rem .5rem; margin: 0 0 1rem; border-bottom: 1px solid var(--line); }
 .tabs a { padding: .4rem .8rem; text-decoration: none; border-radius: 6px 6px 0 0; color: var(--muted); }
-.tabs a[aria-current="page"], .top nav a[aria-current="page"] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
+.tabs a[aria-current="page"] { color: var(--fg); font-weight: 600; border-bottom: 2px solid var(--accent); }
 .strip { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
 .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .7rem; font-size: .85rem;
         color: var(--fg); text-decoration: none; }
@@ -298,3 +297,31 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .contact-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
 .contact-rows .contact-info { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 36rem) { .recipient-row { flex-wrap: wrap; } .chipbox { flex-basis: 100%; } }
+
+/* ---- Task 46: main navigation = icon-only links (wide), hamburger disclosure (<= 40rem / 640px, the mobile breakpoint above) ------ */
+.top { position: relative; }
+.top nav.mainnav { display: flex; align-items: center; flex: 1; min-width: 0; }
+.nav-links { display: flex; flex-wrap: wrap; gap: .25rem .4rem; margin: 0; padding: 0; list-style: none; }
+.top nav .nav-link, .top nav .nav-toggle { min-width: 44px; min-height: 44px; }
+.top nav .nav-link { color: var(--fg); }
+/* current page: a filled chip AND a 3px bar under the icon (shape, not only colour) */
+.top nav .nav-link[aria-current="page"] { background: var(--code-bg); color: var(--fg); box-shadow: inset 0 -3px 0 var(--accent); border-radius: 8px 8px 4px 4px; }
+.nav-link .btn-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.top nav .nav-toggle { display: none; }
+@keyframes sg-nav-in { from { opacity: 0; transform: translateY(-.35rem); } to { opacity: 1; transform: none; } }
+@media (max-width: 40rem) {
+  /* the words are part of the mobile menu: icon + label rows (also what a no-JavaScript visitor sees: a wrapped row of links) */
+  .nav-link .btn-text { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
+  .nav-link { justify-content: flex-start; }
+  .mainnav[data-navmenu="ready"] .nav-toggle { display: inline-flex; }
+  .mainnav[data-navmenu="ready"] .nav-links { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 60; flex-direction: column;
+    flex-wrap: nowrap; gap: .15rem; padding: .5rem 1rem .75rem; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 8px 12px -8px var(--shadow); }
+  .mainnav[data-navmenu="ready"][data-open="true"] .nav-links { display: flex; animation: sg-nav-in .16s ease-out; }
+  .mainnav[data-navmenu="ready"] .nav-links .nav-link { width: 100%; padding: .5rem .75rem; }
+  /* one header line at 375px: the signed-in name is kept for screen readers but not drawn (no room beside the hamburger) */
+  .top { gap: .5rem; }
+  .top nav.mainnav { flex: none; }
+  .top-tools, .top .who { gap: .25rem; }
+  .top .who-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .mainnav[data-navmenu="ready"][data-open="true"] .nav-links { animation: none; } }

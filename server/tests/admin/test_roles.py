@@ -170,7 +170,7 @@ def test_admin_pages_and_redirects(env):
 
 def _nav_hrefs(html):
     nav = re.search(r"<nav[^>]*>(.*?)</nav>", html, re.S).group(1)
-    return re.findall(r'href="([^"]+)"', nav)
+    return re.findall(r'<a [^>]*?href="([^"]+)"', nav)
 
 
 def test_admin_nav_has_only_users_and_settings(env):
