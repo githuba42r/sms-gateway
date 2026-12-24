@@ -164,11 +164,20 @@ Body:
 ```
 
 `to` is a string or a list of up to 20 numbers; `text` 1-1600 chars; `device_id` defaults to the token's device, the
-account default device, or the first online device; `sim` is a subscription id (default: the device's default SIM).
+account default device, or (when no default is set) an active device; `sim` is a subscription id (default: the device's default SIM).
+
+**"Connected" means status `active`** (the device list shows it as `online` or `stale`; `unreachable`, `unregistered`,
+`blocked` and `revoked` are not connected). A send never goes to a phone that is not connected and **nothing is queued**
+on a refusal. The chosen device is never silently replaced: if the explicit `device_id`, the token's device or the account
+default device exists but is not connected, the answer is `409 device_not_connected`, even when another phone is
+connected (pass that phone's `device_id` to use it, or change the default). With nothing chosen and no connected phone
+at all (none paired, or every phone unreachable) the answer is `409 no_connected_device`; its `detail` says whether no phone
+is paired or none is connected. `409 no_device` remains for a `device_id` that does not exist or belongs to another account.
+An idempotent replay (same `Idempotency-Key`) still returns the earlier jobs, even if the phone has since gone away.
 
 `202 {"jobs": [{"id", "to_masked", "state": "queued"}]}` (`200` when everything was an idempotent replay).
 
-Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_device` (no usable device);
+Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_connected_device` | `device_not_connected` | `no_device` (see above);
 `422` with `error` in `bad_number`, `empty_text`, `text_too_long`, `too_many_recipients`, `bad_sim`, `bad_idempotency_key`;
 `503 push_unavailable` (Firebase not configured, see self-hosting).
 
@@ -259,6 +268,15 @@ not heartbeat within 60 s it becomes `unreachable` and a `device.offline` webhoo
 
 Ask the phone to upload SMS it has not synced (FCM `sync`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
 errors as for probe.
+
+**Default device and default SIM (automatic).** The first device an account registers (no other device row exists, also true
+after every device was deleted) becomes the account default device, and its default SIM is the first SIM it reports (the app
+lists SIMs in slot order; a device that reports no SIMs gets its default SIM from the first heartbeat that carries
+`sims`). Later devices never take the default; an owner who cleared the default keeps it cleared. When the default device is
+removed and others remain, the oldest remaining `active` device (else the oldest remaining one) becomes the default and gets its
+default SIM set if it had none. If a heartbeat's `sims` no longer contain a device's default SIM, the first reported SIM becomes
+the default (audited `device.default_sim_changed`). All of this happens in one conditional write, so an account never has two
+defaults and never has none while a promotable device exists. Re-pairing the same phone (`repaired`) follows the same rules.
 
 ### `PUT /api/v1/account/default-device`
 
@@ -777,6 +795,14 @@ newer SMS when answering a `sync` doorbell.
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
 the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}}` (the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
+
+### `GET /api/v1/device/account`
+
+**device** (same authentication and gates as the other device endpoints: `401 device_unknown`, `device_revoked`, or the
+generic `401` for a blocked/unregistered device or a disabled owner). Rate limit 120 per minute per device; `Cache-Control: no-store`.
+`200 {"account_id","email","username","display"}`: the device's **own** owner, **unmasked** (`email` is `null` when the account has none;
+`display` is the masked label also returned by register and heartbeat). Never another account, never credentials, no role.
+Administrators cannot own devices, so the answer is always a user account.
 
 ### `PUT /api/v1/device/fcm-token`
 

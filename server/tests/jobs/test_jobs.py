@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from smsgw.db.repos import Device
 from smsgw.fcm import FcmResult
 from smsgw.jobs import (DOORBELL_MAX_ATTEMPTS, DOORBELL_RETRY_S, BadRequest, Forbidden,
-                        InvalidTransition, NoDevice, PushUnavailable)
+                        InvalidTransition, NoDevice, NoConnectedDevice, DeviceNotConnected, PushUnavailable)
 from smsgw.phone import mask_number, normalise_number
 
 from .conftest import auth
@@ -49,9 +49,11 @@ def test_enqueue_falls_back_to_only_online_device(jobs, account, device):
 
 
 def test_no_usable_device_409(repos, jobs, account, device, clock):
-    repos.devices.update_heartbeat(device.id, int(clock.t) - 10 * 3600)  # stale
-    with pytest.raises(NoDevice):
+    repos.devices.update_status(device.id, "unreachable")     # "connected" = status active (task 49)
+    with pytest.raises(NoConnectedDevice):
         jobs.enqueue(account, "0412345678", "hi")
+    with pytest.raises(DeviceNotConnected):
+        jobs.enqueue(account, "0412345678", "hi", device_id=device.id)
     with pytest.raises(NoDevice):
         jobs.enqueue(account, "0412345678", "hi", device_id="nope")
     other = repos.accounts.create("bob", status="active", now=1)
@@ -287,8 +289,10 @@ def test_http_errors(client, token, services, account, device, bell, repos, cloc
     r = post({"to": "0412345678", "text": "hi"})
     assert r.status_code == 503 and r.get_json()["error"] == "push_unavailable"
     bell.is_configured = True
-    repos.devices.update_heartbeat(device.id, 1)
+    repos.devices.update_status(device.id, "unreachable")
     r = post({"to": "0412345678", "text": "hi"})
+    assert r.status_code == 409 and r.get_json()["error"] == "no_connected_device"
+    r = post({"to": "0412345678", "text": "hi", "device_id": "nope"})
     assert r.status_code == 409 and r.get_json()["error"] == "no_device"
 
 

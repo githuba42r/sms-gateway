@@ -164,7 +164,7 @@ def test_removal_cascades_and_keeps_the_audit(w):
     assert count(w, sch.contacts) == 2 and count(w, sch.jobs) == 1
     assert rm(w).status_code == 200
     assert count(w, sch.contacts) == 1 and count(w, sch.jobs) == 0 and count(w, sch.contact_syncs) == 1
-    assert w.ns.repos.accounts.get(w.acct.id).default_device_id is None
+    assert w.ns.repos.accounts.get(w.acct.id).default_device_id == d2.device_id     # promoted (task 49)
     assert w.ns.repos.devices.get(d2.device_id) is not None            # siblings untouched
     ent = w.ns.services.audit.list(action="device.remove")
     assert len(ent) == 1 and ent[0]["target_id"] == w.dev.device_id and ent[0]["detail"] == "phone_notified=true"

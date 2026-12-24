@@ -39,8 +39,8 @@ class World:
         self.dev = pair_device(self.client, self.csrf, self.clock, name="Pixel")
         self.acct = self.ns.repos.accounts.by_username("alice")
 
-    def more_device(self, name="Tablet", fcm_token="fcm-2"):
-        return pair_device(self.client, self.csrf, self.clock, name=name, fcm_token=fcm_token)
+    def more_device(self, name="Tablet", fcm_token="fcm-2", **kw):
+        return pair_device(self.client, self.csrf, self.clock, name=name, fcm_token=fcm_token, **kw)
 
     def other_user(self, name="bob"):
         cl = self.app.test_client()

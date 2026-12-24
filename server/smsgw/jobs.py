@@ -53,6 +53,16 @@ class NoDevice(JobError):
     status, code = 409, "no_device"
 
 
+class NoConnectedDevice(JobError):
+    """The account has no device in status ``active`` (see docs/api.md: "connected" = active)."""
+    status, code = 409, "no_connected_device"
+
+
+class DeviceNotConnected(JobError):
+    """The chosen device (explicit, token-bound or account default) exists but is not ``active``."""
+    status, code = 409, "device_not_connected"
+
+
 class PushUnavailable(JobError):
     status, code = 503, "push_unavailable"
 
@@ -101,33 +111,35 @@ class JobService:
         interval = d.heartbeat_interval_s or self._settings.heartbeat_default_s
         return now - d.last_heartbeat_ts <= 2 * interval + 60
 
-    def _usable(self, d: Optional[Device], account: Account) -> bool:
-        return d is not None and d.account_id == account.id and d.status == "active"
-
     def _resolve_device(self, account: Account, device_id: Optional[str],
                         restrict_device_id: Optional[str]) -> Device:
-        if device_id is not None:
-            if restrict_device_id is not None and device_id != restrict_device_id:
-                raise Forbidden("token_device_restricted")
-            d = self._r.devices.get(device_id)
-            if not self._usable(d, account):
+        """"Connected" = status ``active``. A chosen device (explicit id, token-bound, account default) that is not
+        connected is refused with ``device_not_connected``; it is never silently replaced by another device. Only
+        when nothing was chosen (no default set) does an active device get picked (a recently-heard one first)."""
+        if device_id is not None and restrict_device_id is not None and device_id != restrict_device_id:
+            raise Forbidden("token_device_restricted")
+        chosen = device_id if device_id is not None else restrict_device_id
+        if chosen is not None:
+            d = self._r.devices.get(chosen)
+            if d is None or d.account_id != account.id:
                 raise NoDevice()
+            if d.status != "active":
+                raise DeviceNotConnected(detail="the phone is not connected; wait for it to come online or choose another")
             return d
-        if restrict_device_id is not None:
-            d = self._r.devices.get(restrict_device_id)
-            if not self._usable(d, account):
-                raise NoDevice()
-            return d
+        devices = self._r.devices.list_for_account(account.id)
+        active = [d for d in devices if d.status == "active"]
+        if not active:
+            raise NoConnectedDevice(detail="no phone is paired" if not devices else
+                                    "no phone is connected; wait for it to come online")
         if account.default_device_id:
             d = self._r.devices.get(account.default_device_id)
-            if self._usable(d, account):
+            if d is not None and d.account_id == account.id:
+                if d.status != "active":
+                    raise DeviceNotConnected(detail="the default phone is not connected; wait for it to come online "
+                                                    "or choose another device")
                 return d
         now = self._ts()
-        online = [d for d in self._r.devices.list_for_account(account.id)
-                  if d.status == "active" and self._online(d, now)]
-        if not online:
-            raise NoDevice()
-        return online[0]
+        return next((d for d in active if self._online(d, now)), active[0])
 
     def _resolve_sim(self, device: Device, sim) -> Optional[int]:
         sims = self._r.devices.list_sims(device.id)

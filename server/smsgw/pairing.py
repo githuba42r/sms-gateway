@@ -238,7 +238,8 @@ class PairingService:
                              default_sim=sims[0][0] if sims else None, created_ts=int(self._now()),
                              hardware_id=hw)
                 try:
-                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None))
+                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None),
+                                           claim_default=True)
                 except Conflict:       # lost the race for this (account, hardware_id): update the winner
                     existing = self._r.devices.by_hardware_id(pt.account_id, hw)
                     continue
@@ -255,7 +256,7 @@ class PairingService:
                           network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
                           offline_notified=False)
             if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default),
-                                      int(self._now())):
+                                      int(self._now()), claim_default_for=pt.account_id):
                 return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
                                                  pt.account_id, True, pt.id, name))
             existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile

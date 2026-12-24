@@ -133,6 +133,19 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             except DeviceError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
 
+        @bp.get("/api/v1/device/account")
+        @dauth
+        def device_account():
+            """The device's OWN owner (unmasked: this is the owner's data on the owner's phone). No role, no secrets."""
+            rate_limit(services, f"devacct:dev:{g.device.id}", 120, 60)
+            acct = services.repos.accounts.get(g.device.account_id)
+            if acct is None or acct.role == "admin":      # unreachable: DeviceAuth needs an active owner; admins own no devices
+                return jsonify(error="device authentication failed"), 401
+            resp = jsonify(account_id=acct.id, email=acct.email or None, username=acct.username,
+                           display=account_display(acct))
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
         # Repair path: the ONLY device route that also accepts an `unregistered` device (see deviceauth).
         rauth = require_device(services.device_auth, services.now, allow_unregistered=True,
                               on_failure=failure_limiter(services))

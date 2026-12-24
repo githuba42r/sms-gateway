@@ -123,7 +123,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     bell = DoorbellService(repos, services.crypto, fcm, settings, events, clock)
     jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock)
     messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live)
-    devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, live=live)
+    devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, services.audit, live=live)
     live_sink.devices = devsvc
     contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock, live=live)
     if services.pairing is not None:

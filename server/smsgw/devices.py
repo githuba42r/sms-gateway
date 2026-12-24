@@ -34,9 +34,10 @@ def _int(v: Any) -> bool:
 
 
 class DeviceService:
-    def __init__(self, repos, crypto, settings, events, bell, now: Callable[[], float], *, live=None):
+    def __init__(self, repos, crypto, settings, events, bell, now: Callable[[], float], audit=None, *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._events, self._bell, self._now = events, bell, now
+        self._audit = audit
         self._live = live          # LiveHub (Task 48) or None
 
     # ---- live updates (published after the write; never raise) ----
@@ -145,18 +146,37 @@ class DeviceService:
         return out
 
     def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]]) -> None:
+        """Replaces the SIM list. The default SIM survives while it still exists; when it is unset (or its SIM went
+        away) the SIM flagged default, else the FIRST reported SIM (the app lists SIMs in slot order), becomes the
+        default. A vanished default is audited as ``device.default_sim_changed``. Empty list: default cleared."""
         aad = device.id.encode()
         new_ids = {s[0] for s in sims}
-        # per-SIM default flags survive only for SIMs that still exist; never invent a default
-        keep = next((o.subscription_id for o in self._r.devices.list_sims(device.id)
-                     if o.is_default and o.subscription_id in new_ids), None)
+        flagged = next((o.subscription_id for o in self._r.devices.list_sims(device.id)
+                        if o.is_default and o.subscription_id in new_ids), None)
+        if device.default_sim is not None and device.default_sim in new_ids:
+            new_default = device.default_sim
+        else:
+            new_default = flagged if flagged is not None else (sims[0][0] if sims else None)
         rows = [Sim(device_id=device.id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                    label=label, is_default=(sid == keep))
+                    label=label, is_default=(sid == new_default))
                 for sid, num, label in sims]
         self._r.devices.replace_sims(device.id, rows)
-        if device.default_sim is not None and device.default_sim not in new_ids:
-            self._r.devices.set_default_sim(device.id, None)  # no dangling subscription id
+        if new_default != device.default_sim:
+            self._r.devices.set_default_sim(device.id, new_default)
+            if device.default_sim is not None and self._audit is not None:
+                self._audit.record(device.account_id, "device.default_sim_changed", "device", device.id,
+                                   "reselected" if new_default is not None else "cleared")
+
+    def _first_sim_default(self, device_id: str) -> None:
+        """Sets the default SIM to the first SIM when it is unset and the device has SIMs."""
+        d = self._r.devices.get(device_id)
+        if d is None or d.default_sim is not None:
+            return
+        sims = self._r.devices.list_sims(device_id)
+        if sims:
+            flagged = next((x.subscription_id for x in sims if x.is_default), sims[0].subscription_id)
+            self._r.devices.set_default_sim(device_id, flagged)
 
     # ---- probe / sweeps ----
     def push_configured(self) -> bool:
@@ -317,11 +337,24 @@ class DeviceService:
         self.publish_account(device.account_id)      # the default may have moved to another device
         return notified, reason
 
+    def _release_default(self, device: Device) -> None:
+        """The device leaves the account: when it was the default, hand the default to the oldest remaining ACTIVE
+        device (else the oldest remaining one, never a revoked one) in ONE conditional update, so the account never
+        has zero defaults while devices remain. The successor gets its default SIM set if unset."""
+        acct = self._r.accounts.get(device.account_id)
+        if acct is None or acct.default_device_id != device.id:
+            return
+        rest = sorted((d for d in self._r.devices.list_for_account(device.account_id)
+                       if d.id != device.id and d.status != "revoked"), key=lambda d: (d.created_ts or 0, d.id))
+        succ = next((d for d in rest if d.status == "active"), rest[0] if rest else None)
+        if self._r.accounts.swap_default_device(device.account_id, device.id, succ.id if succ else None) and succ:
+            self._first_sim_default(succ.id)
+
     def unpair(self, device: Device) -> None:
         self._r.devices.update_status(device.id, "revoked")
         self._r.devices.update_fcm_token(device.id, None)
         self._r.contacts.delete_for_device(device.id)       # synced contacts do not outlive the pairing
-        self.set_default_device(device.account_id, None, only_if=device.id)
+        self._release_default(device)
         now = int(self._now())
         for job in self._r.jobs.list_queued_for_device(device.id):
             self._r.jobs.set_state(job.id, "failed", now, expect="queued",

@@ -27,7 +27,7 @@ ROUTES = {
     ("PUT", "/api/v1/device/fcm-token"): "device",
     ("POST", "/api/v1/device/heartbeat"): "device", ("POST", "/api/v1/device/jobs/pull"): "device",
     ("POST", "/api/v1/device/jobs/<job_id>/report"): "device", ("POST", "/api/v1/device/messages"): "device",
-    ("GET", "/api/v1/device/sync-cursor"): "device", ("POST", "/api/v1/device/contacts"): "device",
+    ("GET", "/api/v1/device/sync-cursor"): "device", ("GET", "/api/v1/device/account"): "device", ("POST", "/api/v1/device/contacts"): "device",
     # ---- shared ----
     ("GET", "/account/security"): "shared", ("POST", "/api/v1/auth/logout"): "shared",
     ("GET", "/api/v1/auth/csrf"): "shared", ("GET", "/api/v1/account/security"): "shared",

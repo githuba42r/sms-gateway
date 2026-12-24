@@ -65,7 +65,7 @@ def test_heartbeat_updates_sims(client, dsign, repos, device, services):
     assert sims[5].is_default and not sims[9].is_default   # default preserved for sub 5
     assert sims[5].label == "H2"
     assert services.crypto.decrypt(sims[9].number_enc, device.id.encode()) == b"+61400000002"
-    assert repos.devices.get(device.id).default_sim is None   # fixture device has no phone default
+    assert repos.devices.get(device.id).default_sim == 5      # unset phone default: the flagged SIM that survived (task 49)
 
 
 def test_heartbeat_without_sims_keeps_sims(client, dsign, repos, device):
@@ -297,15 +297,15 @@ def test_restricted_token_cannot_patch_default_flag(client, services, repos, dev
 def test_heartbeat_removing_default_sim_clears_it(client, dsign, repos, device):
     repos.devices.set_default_sim(device.id, 5)
     hb(client, dsign, sims=[{"subscription_id": 3, "number": "1", "label": "W"}])
-    assert repos.devices.get(device.id).default_sim is None
-    assert [s.is_default for s in repos.devices.list_sims(device.id)] == [False]
+    assert repos.devices.get(device.id).default_sim == 3      # re-selected: the first SIM (task 49)
+    assert [s.is_default for s in repos.devices.list_sims(device.id)] == [True]
 
 
-def test_heartbeat_keeps_phone_default_null(client, dsign, repos, device):
+def test_heartbeat_sets_null_default_to_first_reported_sim(client, dsign, repos, device):
     repos.devices.set_default_sim(device.id, None)
-    hb(client, dsign, sims=[{"subscription_id": 3}, {"subscription_id": 5}])
-    assert repos.devices.get(device.id).default_sim is None
-    assert not any(s.is_default for s in repos.devices.list_sims(device.id))
+    hb(client, dsign, sims=[{"subscription_id": 5}, {"subscription_id": 3}])
+    assert repos.devices.get(device.id).default_sim == 5          # task 49: first reported
+    assert [s.subscription_id for s in repos.devices.list_sims(device.id) if s.is_default] == [5]
 
 
 def test_sweep_probe_does_not_overwrite_racing_heartbeat(devsvc, repos, device, clock, monkeypatch):

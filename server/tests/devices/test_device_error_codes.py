@@ -17,6 +17,7 @@ ENDPOINTS = [   # (method, path, body)
     ("POST", "/api/v1/device/contacts", page([])),
     ("POST", "/api/v1/device/messages", {"messages": []}),
     ("GET", "/api/v1/device/sync-cursor", None),
+    ("GET", "/api/v1/device/account", None),
 ]
 IDS = [p.rsplit("/", 1)[-1] + ":" + m for m, p, _ in ENDPOINTS]
 

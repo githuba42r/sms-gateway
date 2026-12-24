@@ -196,6 +196,12 @@ class SqlAccountRepo(Base):
         return "ok"
     def set_password_hash(self, account_id, password_hash): self._set(account_id, password_hash=password_hash)
     def set_default_device(self, account_id, device_id): self._set(account_id, default_device_id=device_id)
+
+    def swap_default_device(self, account_id, expected, new):
+        t = s.accounts
+        with self.engine.begin() as c:
+            return c.execute(update(t).where(t.c.id == account_id, t.c.default_device_id == expected)
+                             .values(default_device_id=new)).rowcount == 1
     def set_locked_until(self, account_id, ts): self._set(account_id, locked_until=ts)
     def reset_failed_logins(self, account_id): self._set(account_id, failed_logins=0)
 
@@ -259,11 +265,30 @@ class SqlAccountRepo(Base):
 
 
 class SqlDeviceRepo(Base):
-    def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device:
+    @staticmethod
+    def _lock_account(c, account_id):
+        """Serialises first-device registrations per account (row lock held until commit). Without it two
+        transactions that both inserted a device would deadlock on the account row on MariaDB (FK shared lock vs UPDATE)."""
+        c.execute(select(s.accounts.c.id).where(s.accounts.c.id == account_id).with_for_update())
+
+    @staticmethod
+    def _claim_default(c, device_id, account_id):
+        """First-device rule, inside the caller's transaction: the single conditional UPDATE only matches while the
+        account has no default AND no other device row, so concurrent first registrations end with exactly one default."""
+        a, d = s.accounts, s.devices
+        other = select(func.count()).select_from(d).where(d.c.account_id == account_id, d.c.id != device_id)
+        c.execute(update(a).where(a.c.id == account_id, a.c.default_device_id.is_(None),
+                                  other.scalar_subquery() == 0).values(default_device_id=device_id))
+
+    def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False) -> Device:
         try:
             with self.engine.begin() as c:
+                if claim_default:
+                    self._lock_account(c, device.account_id)
                 c.execute(insert(s.devices).values(**to_values(device, s.devices)))
                 self._write_sims(c, device.id, sims)
+                if claim_default:
+                    self._claim_default(c, device.id, device.account_id)
         except IntegrityError as e:
             if device.hardware_id is not None and self.by_hardware_id(device.account_id, device.hardware_id):
                 raise Conflict(str(e.orig)) from e
@@ -274,12 +299,16 @@ class SqlDeviceRepo(Base):
         return self._one(Device, select(s.devices).where(s.devices.c.account_id == account_id,
                                                          s.devices.c.hardware_id == hardware_id))
 
-    def repair(self, device_id, values, sims, now):
+    def repair(self, device_id, values, sims, now, *, claim_default_for=None):
         t = s.devices
         with self.engine.begin() as c:
+            if claim_default_for:       # the lock comes BEFORE any read of devices (no REPEATABLE READ snapshot yet)
+                self._lock_account(c, claim_default_for)
             r = c.execute(update(t).where(t.c.id == device_id, t.c.status != "blocked").values(**values))
             if not r.rowcount:
                 return False
+            if claim_default_for:
+                self._claim_default(c, device_id, claim_default_for)
             c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
             self._write_sims(c, device_id, sims)
             j = s.jobs

@@ -135,7 +135,7 @@ _MSG = json.dumps({"messages": [{"device_msg_id": "m1", "direction": "in", "addr
 _REPORT = json.dumps({"state": "sent"}).encode()
 ROUTES = [("POST", "/api/v1/device/heartbeat", _HB), ("POST", "/api/v1/device/jobs/pull", b""),
           ("POST", "/api/v1/device/jobs/j1/report", _REPORT), ("POST", "/api/v1/device/messages", _MSG),
-          ("GET", "/api/v1/device/sync-cursor", b"")]
+          ("GET", "/api/v1/device/sync-cursor", b""), ("GET", "/api/v1/device/account", b"")]
 
 
 @pytest.mark.parametrize("method,path,body", ROUTES, ids=[r[1] for r in ROUTES])
