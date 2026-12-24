@@ -61,9 +61,22 @@ class Settings:
     smtp_from: str | None = None
     smtp_security: str = "starttls"
     smtp_allow_insecure_auth: bool = False   # permit AUTH without TLS to a non-local host
+    # live updates (Task 48): every open /api/v1/events stream holds one waitress worker thread
+    waitress_threads: int = 32
+    sse_max_streams: int = 16
+    sse_max_streams_per_account: int = 6
+
+    def __post_init__(self):
+        if self.sse_max_streams < 0 or self.sse_max_streams_per_account < 1:
+            raise ValueError("SSE_MAX_STREAMS must be >= 0 and SSE_MAX_STREAMS_PER_ACCOUNT >= 1")
+        if self.waitress_threads < self.sse_max_streams + SSE_SPARE_THREADS:
+            raise ValueError(f"WAITRESS_THREADS ({self.waitress_threads}) must be at least SSE_MAX_STREAMS "
+                             f"({self.sse_max_streams}) + {SSE_SPARE_THREADS}: live-update streams each hold a "
+                             "worker thread and normal requests need free ones")
 
 
 _SMTP_SECURITIES = ("starttls", "ssl", "none")
+SSE_SPARE_THREADS = 8
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -104,4 +117,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         smtp_from=env.get("SMTP_FROM") or None,
         smtp_security=smtp_security,
         smtp_allow_insecure_auth=_bool(env, "SMTP_ALLOW_INSECURE_AUTH", False),
+        waitress_threads=_int(env, "WAITRESS_THREADS", 32),
+        sse_max_streams=_int(env, "SSE_MAX_STREAMS", 16),
+        sse_max_streams_per_account=_int(env, "SSE_MAX_STREAMS_PER_ACCOUNT", 6),
     )

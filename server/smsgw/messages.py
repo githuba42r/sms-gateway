@@ -85,9 +85,10 @@ def decode_cursor(c: str) -> tuple[int, str]:
 
 
 class MessageService:
-    def __init__(self, repos: Repos, crypto, settings, events, doorbell, now: Callable[[], float]):
+    def __init__(self, repos: Repos, crypto, settings, events, doorbell, now: Callable[[], float], *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._events, self._bell, self._now = events, doorbell, now
+        self._live = live          # LiveHub (Task 48): message.new carries ids only, never bodies or numbers
 
     # ---- addresses ----
     def _canonical(self, raw, allow_free: bool, status: int = 422) -> str:
@@ -138,6 +139,7 @@ class MessageService:
             raise MessageError(422, "too_many_messages", f"max {MAX_BATCH}")
         checked = [self._validate(i, it) for i, it in enumerate(items)]  # all-or-nothing
         stored = dups = 0
+        new_ids: list[str] = []
         for it, (addr, body) in zip(items, checked):
             mid = uuid.uuid4().hex
             aad = mid.encode()
@@ -151,11 +153,17 @@ class MessageService:
                 dups += 1
                 continue
             stored += 1
+            new_ids.append(mid)
             if it.direction == "in":
                 self._emit("message.received", {"message_id": mid, "account_id": device.account_id,
                                                 "device_id": device.id,
                                                 "sim_subscription_id": it.sim_subscription_id})
         log.info("ingest: device=%s stored=%d duplicates=%d", device.id, stored, dups)
+        if stored and self._live is not None:
+            from .live import MAX_MESSAGE_IDS
+            self._live.publish(device.account_id, "message.new",
+                               {"device_id": device.id, "message_ids": new_ids[:MAX_MESSAGE_IDS], "count": stored},
+                               device.id)
         return IngestResult(stored, dups)
 
     def _emit(self, event: str, payload: dict) -> None:

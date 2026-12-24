@@ -10,6 +10,18 @@ from .app import create_app
 from .config import load_settings
 
 
+def make_server(app, settings, *, host=None, port=None):
+    """The waitress server ``python -m smsgw`` runs. ``threads``: every open live-update stream (GET /api/v1/events)
+    holds one worker thread, so WAITRESS_THREADS (default 32) stays above SSE_MAX_STREAMS (default 16; config.py
+    enforces a margin). ``channel_request_lookahead`` lets waitress notice a client that went away while a stream is
+    idle (environ ``waitress.client_disconnected``), so its thread is freed within about a second."""
+    from waitress.server import create_server
+
+    return create_server(app, host=settings.host if host is None else host,
+                         port=settings.port if port is None else port,
+                         threads=settings.waitress_threads, channel_request_lookahead=4)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv:
@@ -19,18 +31,18 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = load_settings(os.environ)
     app = create_app(settings, start_scheduler=True)
-    from waitress.server import create_server
-
-    server = create_server(app, host=settings.host, port=settings.port)
+    server = make_server(app, settings)
 
     def _term(signum, _frame):
         logging.getLogger("smsgw").info("signal %s: shutting down", signum)
         app.extensions["scheduler"].stop()
+        app.extensions["smsgw"].live.close_all()   # open event streams end; browsers reconnect to the next process
         raise SystemExit(0)   # unwinds server.run(); the finally block below closes it
 
     signal.signal(signal.SIGTERM, _term)
     signal.signal(signal.SIGINT, _term)
-    logging.getLogger("smsgw").info("listening on %s:%s", settings.host, settings.port)
+    logging.getLogger("smsgw").info("listening on %s:%s (%d threads, up to %d live-update streams)", settings.host,
+                                    settings.port, settings.waitress_threads, settings.sse_max_streams)
     try:
         server.run()
     finally:

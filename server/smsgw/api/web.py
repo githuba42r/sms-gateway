@@ -78,7 +78,8 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
             resp.headers["X-Content-Type-Options"] = "nosniff"
             resp.headers["Referrer-Policy"] = "no-referrer"
             if not request.path.startswith("/static/"):
-                resp.headers["Cache-Control"] = "no-store"
+                # setdefault: the event stream sends "no-store, no-transform" (no proxy may compress or buffer it)
+                resp.headers.setdefault("Cache-Control", "no-store")
             return resp
 
         state.app.jinja_env.autoescape = True
@@ -174,6 +175,16 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
     @bp.get("/devices/pair")
     def pair():
         return _page("pair.html", user_only=True)
+
+    @bp.get("/pair")
+    def pair_landing():
+        """Public landing page of the pairing QR (``https://<host>/pair#code=<CODE>``, Task 48), for a phone that opened
+        the QR with its camera instead of the app. Static: the code is in the URL fragment, which the browser never
+        sends, so the server cannot see (or log) it; pairlanding.js only shows it next to the server address."""
+        resp = make_response(_public_page("pair_landing.html",
+                                          server_url=services.settings.public_url.rstrip("/")))
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return resp
 
     @bp.get("/webhooks")
     def webhooks():

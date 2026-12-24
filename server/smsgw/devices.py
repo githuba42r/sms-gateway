@@ -34,9 +34,38 @@ def _int(v: Any) -> bool:
 
 
 class DeviceService:
-    def __init__(self, repos, crypto, settings, events, bell, now: Callable[[], float]):
+    def __init__(self, repos, crypto, settings, events, bell, now: Callable[[], float], *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._events, self._bell, self._now = events, bell, now
+        self._live = live          # LiveHub (Task 48) or None
+
+    # ---- live updates (published after the write; never raise) ----
+    def publish_updated(self, device_id: Optional[str]) -> None:
+        """device.updated: the same view GET /api/v1/devices returns (computed only when the account has a listener)."""
+        if self._live is None or not device_id:
+            return
+        try:
+            d = self._r.devices.get(device_id)
+            if d is None:
+                return
+
+            def payload():
+                fresh = self._r.devices.get(device_id)
+                acct = self._r.accounts.get(fresh.account_id) if fresh else None
+                return self.view(fresh, acct.default_device_id if acct else None) if fresh else None
+            self._live.publish(d.account_id, "device.updated", payload, d.id)
+        except Exception as e:  # noqa: BLE001
+            log.error("devices: live update failed: %s", e.__class__.__name__)
+
+    def publish_account(self, account_id: str) -> None:
+        """Every device of the account (the default-device flag moves between them)."""
+        if self._live is None:
+            return
+        try:
+            for d in self._r.devices.list_for_account(account_id):
+                self.publish_updated(d.id)
+        except Exception as e:  # noqa: BLE001
+            log.error("devices: live update failed: %s", e.__class__.__name__)
 
     # ---- status ----
     def _interval(self, device: Device) -> int:
@@ -74,6 +103,7 @@ class DeviceService:
             self._r.devices.update_status(device.id, "active")
         if sims is not None:
             self._replace_sims(device, sims)
+        self.publish_updated(device.id)
         out = {"server_time": ts, "interval_s": interval or self._interval(device)}
         acct = self._r.accounts.get(device.account_id)
         if acct is not None:
@@ -93,6 +123,8 @@ class DeviceService:
         if restored is None:
             raise DeviceError("device_unusable", status=401)
         fresh = self._r.devices.get(device.id) or device
+        if restored:
+            self.publish_updated(device.id)
         return token != device.fcm_token, restored, fresh
 
     @staticmethod
@@ -138,6 +170,7 @@ class DeviceService:
 
     def _offline(self, device: Device) -> None:
         self._r.devices.set_offline_notified(device.id, True)
+        self.publish_updated(device.id)
         try:
             self._events.on_event("device.offline",
                                   {"device_id": device.id, "account_id": device.account_id})
@@ -155,6 +188,7 @@ class DeviceService:
             # conditional: a heartbeat landing since the listing wins
             if not self._r.devices.mark_unreachable(d.id, p):
                 continue
+            self.publish_updated(d.id)
             if not d.offline_notified:
                 self._offline(d)
             n += 1
@@ -209,6 +243,8 @@ class DeviceService:
         if "default" in body:
             self.set_default_device(device.account_id, device.id if body["default"] else None,
                                     only_if=None if body["default"] else device.id)
+        if "name" in body or "default_sim" in body:
+            self.publish_updated(device.id)
 
     def set_default_device(self, account_id: str, device_id: Optional[str],
                            only_if: Optional[str] = None) -> None:
@@ -221,6 +257,7 @@ class DeviceService:
             if acct is None or acct.default_device_id != only_if:
                 return
         self._r.accounts.set_default_device(account_id, device_id)
+        self.publish_account(account_id)
 
     def block(self, device: Device) -> bool:
         """Admin action (reversible): DeviceAuth refuses it, no doorbell/probe is sent, queued jobs fail with
@@ -231,6 +268,7 @@ class DeviceService:
         now = int(self._now())
         for job in self._r.jobs.list_queued_for_device(device.id):
             self._r.jobs.set_state(job.id, "failed", now, expect="queued", failure_reason="device_blocked")
+        self.publish_updated(device.id)
         return True
 
     def unblock(self, device: Device) -> bool:
@@ -238,6 +276,7 @@ class DeviceService:
         if device.status != "blocked":
             return False
         self._r.devices.update_status(device.id, "active")
+        self.publish_updated(device.id)
         return True
 
     def notify_unpair(self, device: Device) -> tuple[bool, Optional[str]]:
@@ -273,6 +312,9 @@ class DeviceService:
         notified, reason = self.notify_unpair(device)
         self.unpair(device)                   # revokes, clears the default, fails queued jobs, drops contacts
         self._r.devices.delete(device.id)
+        if self._live is not None:
+            self._live.publish(device.account_id, "device.removed", {"device_id": device.id}, device.id)
+        self.publish_account(device.account_id)      # the default may have moved to another device
         return notified, reason
 
     def unpair(self, device: Device) -> None:

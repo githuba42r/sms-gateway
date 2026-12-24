@@ -9,6 +9,7 @@
 <script src="{{ url_for('web.static', filename='theme-init.js') }}"></script>
 <title>{% block title %}SMS Gateway{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('web.static', filename='app.css') }}">
+{% block head %}{% endblock %}
 </head>
 <body data-page="{% block page %}{% endblock %}"{% block bodydata %}{% endblock %}>
 {% from "_macros.html" import icon_button, icon_link %}

@@ -11,6 +11,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -59,6 +60,8 @@ class PairingQr:
     code: str
     payload_json: str
     expires: int
+    pairing_id: str = ""
+    qr_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,10 +71,20 @@ class Registration:
     push_key_b64: str
     account_id: str = ""
     repaired: bool = False
+    pairing_id: str = ""
+    name: str = ""
 
 
 def sha256_hex(s: str | bytes) -> str:
     return hashlib.sha256(s.encode() if isinstance(s, str) else s).hexdigest()
+
+
+def pair_url(public_url: str, code: str) -> str:
+    """The compact pairing QR text (Task 48): ``<scheme>://<host[:port]>/pair#code=<CODE>``. The code travels in the
+    URL fragment, which browsers never send, so no server or proxy log can hold it. The app reads host and code from it
+    and fetches the rest (server key, push settings) from GET /api/v1/device/bootstrap."""
+    parts = urlsplit(public_url.strip())
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}/pair#code={code}"
 
 
 def normalize_code(code: str) -> str:
@@ -122,6 +135,11 @@ class PairingService:
         self._server_url = server_url
         self._pem = server_public_pem
         self._now = now
+        self.live = None           # LiveHub (Task 48), attached by create_app
+
+    def _publish(self, account_id: str, event: str, data: dict, device_id: Optional[str] = None) -> None:
+        if self.live is not None:
+            self.live.publish(account_id, event, data, device_id)
 
     # codes are low-entropy, so they are stored as a keyed hash (fits the 32-char column)
     def _code_hash(self, code: str) -> str:
@@ -134,8 +152,9 @@ class PairingService:
         for _ in range(5):
             token = secrets.token_urlsafe(32)
             code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LEN))
+            pid = new_id()
             try:
-                self._r.pairing.create(PairingToken(id=new_id(), account_id=account_id,
+                self._r.pairing.create(PairingToken(id=pid, account_id=account_id,
                                                     token_hash=sha256_hex(token),
                                                     code=self._code_hash(code), expires_ts=expires))
                 break
@@ -145,7 +164,10 @@ class PairingService:
             raise RuntimeError("could not allocate a pairing code")
         payload = self.public_payload()
         payload.update(token=token, expires=expires)
-        return PairingQr(token, code, json.dumps(payload, separators=(",", ":")), expires)
+        if self.live is not None:
+            self.live.track_pairing(pid, account_id, expires)
+        return PairingQr(token, code, json.dumps(payload, separators=(",", ":")), expires, pid,
+                         pair_url(self._server_url, code))
 
     def public_payload(self) -> dict[str, Any]:
         """The non-secret part of the QR payload (also served by GET /device/bootstrap): one builder, no drift."""
@@ -220,8 +242,8 @@ class PairingService:
                 except Conflict:       # lost the race for this (account, hardware_id): update the winner
                     existing = self._r.devices.by_hardware_id(pt.account_id, hw)
                     continue
-                return Registration(device_id, device_auth, base64.b64encode(push_key).decode(),
-                                    pt.account_id, False)
+                return self._paired(Registration(device_id, device_auth, base64.b64encode(push_key).decode(),
+                                                 pt.account_id, False, pt.id, name))
             if existing.status == "blocked":
                 raise DeviceBlocked("device_blocked")
             ids = {x[0] for x in sims}
@@ -234,10 +256,19 @@ class PairingService:
                           offline_notified=False)
             if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default),
                                       int(self._now())):
-                return Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
-                                    pt.account_id, True)
+                return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
+                                                 pt.account_id, True, pt.id, name))
             existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
         raise DeviceBlocked("device_blocked")  # pragma: no cover (three lost races in a row)
+
+    def _paired(self, reg: Registration) -> Registration:
+        """After the registration committed: tell the account's open pages (device.paired: ids, name, repaired only)."""
+        if self.live is not None:
+            self.live.pairing_done(reg.pairing_id)
+            self._publish(reg.account_id, "device.paired", {"device_id": reg.device_id, "name": reg.name,
+                                                            "repaired": reg.repaired, "pairing_id": reg.pairing_id},
+                          reg.device_id)
+        return reg
 
     def _sim_rows(self, device_id: str, sims, default: Optional[int]) -> list[Sim]:
         aad = device_id.encode()

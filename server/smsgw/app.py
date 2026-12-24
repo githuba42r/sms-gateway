@@ -1,6 +1,7 @@
 """Application factory: wires repositories, services and blueprints."""
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 import time
@@ -18,6 +19,7 @@ from .api.v1_admin import make_admin_console_blueprint
 from .api.v1_client import make_client_blueprint
 from .api.v1_contacts import make_contacts_blueprint, make_contacts_device_blueprint
 from .api.v1_device import make_device_blueprint
+from .api.v1_events import make_events_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
@@ -32,6 +34,7 @@ from .events import CompositeEventSink
 from .fcm import FcmProvider, default_transport, google_token_source
 from .identity import PBKDF2_ITERATIONS
 from .jobs import JobService
+from .live import LiveHub, LiveJobRepo, LiveSink
 from .messages import MessageService
 from .scheduler import Scheduler
 from .webhooks import WebhookService
@@ -98,6 +101,10 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     run_migrations(settings.database_url)
     engine = make_engine(settings.database_url)
     repos = build_repos(engine)
+    # live updates (Task 48): job state changes are published by a thin repository wrapper (every transition, whoever
+    # makes it); the services publish the rest after their own writes
+    live = LiveHub(max_streams=settings.sse_max_streams, per_account=settings.sse_max_streams_per_account)
+    repos = dataclasses.replace(repos, jobs=LiveJobRepo(repos.jobs, live))
 
     services = Services.build(repos, settings, master_key=master_key, now=clock,
                               server_key=server_key, firebase_project_id=settings.firebase_project_id,
@@ -111,12 +118,16 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     if webhook_resolver is not None:
         hook_kw["resolver"] = webhook_resolver
     webhooks = WebhookService(repos, services.crypto, settings, clock, **hook_kw)
-    events = CompositeEventSink(webhooks)
+    live_sink = LiveSink(live)
+    events = CompositeEventSink(webhooks, live_sink)
     bell = DoorbellService(repos, services.crypto, fcm, settings, events, clock)
     jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock)
-    messages = MessageService(repos, services.crypto, settings, events, bell, clock)
-    devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock)
-    contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock)
+    messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live)
+    devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, live=live)
+    live_sink.devices = devsvc
+    contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock, live=live)
+    if services.pairing is not None:
+        services.pairing.live = live
 
     app = Flask("smsgw", static_folder=None)   # static files are served by the web blueprint
     app.register_blueprint(make_admin_blueprint(services))
@@ -129,6 +140,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_lifecycle_blueprint(services))
     ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit)
     app.register_blueprint(make_admin_console_blueprint(services, ops))
+    app.register_blueprint(make_events_blueprint(services, live))
     app.register_blueprint(make_web_blueprint(services, fcm))
     version = read_version()
 
@@ -147,7 +159,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, contacts=contacts, engine=engine, fcm=fcm, adminops=ops)
+        webhooks=webhooks, doorbell=bell, contacts=contacts, engine=engine, fcm=fcm, adminops=ops, live=live)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

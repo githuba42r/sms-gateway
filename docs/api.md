@@ -214,10 +214,22 @@ A device view is `{"id","name","status","last_heartbeat_ts","battery","network",
 
 ### `POST /api/v1/devices/pair`
 
-Issue a pairing QR. **session** only. Rate limit 10/min per account. `200 {"token","code","payload_json","expires"}`:
-`payload_json` is the string to encode in the QR, `code` is the 8-character one-time code typed instead of scanning
-(alphabet without `I L O 0 1`), both valid 15 minutes and single use. The QR payload is
-`{"v":1,"server_url","pk":"<server public key PEM>","token","expires","fcm":{"projectId","applicationId","apiKey","gcmSenderId"}?}`.
+Issue a pairing QR. **session** only. Rate limit 10/min per account.
+`200 {"token","code","payload_json","expires","qr_text","pairing_id","server_url"}`. `code` is the 8-character one-time code
+(alphabet without `I L O 0 1`); `token` and `code` are both valid 15 minutes and single use (either one pairs).
+
+* `qr_text` (Task 48) is what the web app encodes in the QR: exactly `<scheme>://<host[:port]>/pair#code=<CODE>`, built from
+  `PUBLIC_URL` (scheme and host lower-cased, any path dropped), about 45 characters, so the QR stays small (error correction M,
+  lowest version). The code is in the URL **fragment**, which browsers never send: no server or proxy log can hold it. The app
+  reads host and code from it and fetches the public rest from [`GET /api/v1/device/bootstrap`](#get-apiv1devicebootstrap).
+  `GET /pair` (not an API route) is a tiny public page (no login, `noindex`, strict CSP, no inline script) for a phone camera that
+  opened the link: "Open the SMS Gateway app and scan this code, or enter this server address and code in the app". It never
+  reads the fragment server-side.
+* `payload_json` (kept for older clients) is the previous QR text:
+  `{"v":1,"server_url","pk":"<server public key PEM>","token","expires","fcm":{"projectId","applicationId","apiKey","gcmSenderId"}?}`.
+* `pairing_id` identifies this code in the live events ([`GET /api/v1/events`](#get-apiv1events): `device.paired`,
+  `pairing.expired`). It is not a secret and cannot pair anything. `server_url` is `PUBLIC_URL` for the manual-entry display.
+
 The phone then calls [`POST /api/v1/device/register`](#post-apiv1deviceregister).
 
 ### `PATCH /api/v1/devices/{device_id}`
@@ -252,6 +264,39 @@ errors as for probe.
 
 **session or token** (scope `send`; refused for device-bound tokens). Body `{"device_id": "<id>"|null}`.
 `200 {"default_device_id": ...}`; `400`; `404 not_found`.
+
+## Live updates
+
+### `GET /api/v1/events`
+
+Server-Sent Events stream of changes for the signed-in user (Task 48). **session or token** (scope `read`; a device-bound
+token only receives events of its device; a token without `read` gets `403`). Administrators get `403
+admin_cannot_use_user_features` (there are no admin events). Anonymous: `401`.
+
+Response `200`, `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. The stream
+starts with `retry: 3000`, then sends frames `id: <epoch>-<n>` / `event: <name>` / `data: <JSON object>`, and a comment line
+`: keepalive` after 15 s without an event. Ids are monotonic within one server process; `<epoch>` changes when the process
+restarts.
+
+| Event | Data | When |
+|---|---|---|
+| `device.paired` | `{"device_id","name","repaired","pairing_id"}` | a phone registered with one of this account's codes (`repaired`: an existing device re-paired) |
+| `device.updated` | the device view (as in `GET /api/v1/devices`) | heartbeat, status change (unreachable, offline, unregistered, blocked, restored), rename, default SIM or default device change |
+| `device.removed` | `{"device_id"}` | the device was removed |
+| `pairing.expired` | `{"pairing_id"}` | an unused code of this process ran out |
+| `contacts.synced` | `{"device_id","last_complete_ts","count"}` | a contacts snapshot completed (final page) |
+| `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages |
+| `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
+| `resync` | `{}` | the server cannot replay what this client missed: reload everything shown |
+
+Events never contain message text, phone numbers, contact data, pairing codes or tokens, device credentials or push keys;
+clients re-fetch through the normal API. **Resume:** send the last id as `Last-Event-ID` (EventSource does this on its own
+reconnects) or as `?last_event_id=`: missed events are replayed from a 200-event buffer per account, or `resync` is sent when
+they are gone (buffer overflow, a restart, a different process, or events that happened while no stream of the account was
+open). **Limits:** `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) and `SSE_MAX_STREAMS` (default 16) open streams; beyond them
+`429 {"error":"too_many_streams","scope":"account"|"server"}` with `Retry-After: 30`. The stream ends when the account is no
+longer active (blocked, disabled, deleted, made admin) or the token is revoked (checked every 15 s), and on server shutdown.
+Events are in-process only (see *Live updates* in docs/self-hosting.md for proxies and multi-process deployments).
 
 ## Contacts
 

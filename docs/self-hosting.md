@@ -91,6 +91,7 @@ matter on day one:
 | `TRUST_PROXY` | `false` | See the reverse proxy section. |
 | `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
 | `SMTP_*` | unset | See the SMTP section. |
+| `WAITRESS_THREADS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ACCOUNT` | `32`, `16`, `6` | Live updates (see *Live updates* below). Every open browser tab holds one live-update stream, and each stream holds one server worker thread; beyond the caps a new stream gets `429` and that tab falls back to polling. `WAITRESS_THREADS` must be at least `SSE_MAX_STREAMS + 8` (checked at start) so ordinary requests always find a free thread. `SSE_MAX_STREAMS=0` switches live updates off. |
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
 claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows the **Google** button
@@ -108,7 +109,9 @@ through the link; revoke or resend a link you think has leaked.
 ## Reverse proxy and TLS
 
 Run the server on loopback (the compose files publish `127.0.0.1:8080`) and terminate TLS in a reverse proxy. Phones and
-browsers must reach `PUBLIC_URL`. Websockets are **not** needed (the web app polls); plain HTTP/1.1 proxying is enough.
+browsers must reach `PUBLIC_URL`. Websockets are **not** needed; plain HTTP/1.1 proxying is enough. The web app's live updates
+use Server-Sent Events on **one** path, `GET /api/v1/events`, which the proxy must pass through unbuffered and uncompressed (see
+*Live updates* below; both full configs contain the block).
 
 - Set `TRUST_PROXY=true` **only** when a proxy you control is the sole way to reach the server and it overwrites
   `X-Forwarded-For` and `X-Forwarded-Proto` (the server trusts exactly one hop). With it, rate limits and logs see the
@@ -133,6 +136,39 @@ the `authDomain` changes; and it keeps `/login` loosened even after Google sign-
 For any other proxy (Traefik, Apache, HAProxy, Cloudflare, ...) the syntax differs, the rule does not: exactly **one**
 `Content-Security-Policy` header must reach the browser for `/login`, so the proxy must *replace* the app's header (the *Header-only
 reference* tab shows the current and the replacement policy), never add a second one.
+
+### Live updates (Server-Sent Events)
+
+The web app keeps one `GET /api/v1/events` stream open per tab (`text/event-stream`) and refreshes itself when something changes:
+a phone pairs (the pairing panel turns into "Paired successfully: <name>"), a device sends a heartbeat or changes status, a device
+is removed, contacts finish syncing, a message arrives or a send changes state. Events carry ids and states only (never message
+text, numbers, contacts, codes or credentials); the page re-fetches through the normal API. The proxy needs, for that path only:
+
+- **nginx**: `location = /api/v1/events { proxy_pass ...; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_buffering off; proxy_cache off; gzip off; proxy_read_timeout 300s; }`
+  (any `proxy_read_timeout` of 120 s or more works: the app writes a keepalive comment every 15 s). The app also sends
+  `X-Accel-Buffering: no` and `Cache-Control: no-store, no-transform`.
+- **Caddy**: `reverse_proxy ... { flush_interval -1 }` for that path and no compression (`request_header @events -Accept-Encoding`
+  in front of `encode`); see the full Caddyfile.
+- **Cloudflare** (proxied DNS): works as is. It does not buffer `text/event-stream`, `no-transform` keeps it from compressing the
+  stream, and its 100-second idle timeout never fires because of the 15-second keepalive. Do not put a Cloudflare Worker or a
+  cache rule on `/api/v1/events`.
+- **Apache** (`mod_proxy_http`): `<Location /api/v1/events> SetEnv no-gzip 1 </Location>` and `ProxyPass ... flushpackets=on`.
+
+Behaviour worth knowing:
+
+- **Threads.** Each open stream holds one waitress worker thread; `SSE_MAX_STREAMS` (default 16 for the whole server) and
+  `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) cap them and `WAITRESS_THREADS` (default 32) leaves room for everything else. A
+  closed tab frees its thread within about a second.
+- **Reconnects.** Every event has an `id`; a reconnecting browser sends the last one and gets what it missed from a small
+  in-memory buffer (200 events per account), or a `resync` event (it then reloads what it shows) when the gap cannot be filled.
+- **One process only.** Events are in-process: run ONE server process (the default) if you want every change to show at once.
+  With several processes behind a load balancer a tab only sees changes made through its own process; the pages keep a slow
+  60-second safety poll, so they still catch up.
+- **Authorisation.** A browser session or an API token with scope `read` (a device-bound token only sees its device). An
+  account that is blocked, disabled or deleted, or a revoked token, ends its streams within 15 seconds. Administrators have no
+  event stream (`403`).
+- **Strict CSP unchanged.** The stream is same-origin, so the existing policy (`default-src 'self'`, which `connect-src` falls
+  back to) already allows it.
 
 ### Full nginx example
 
@@ -248,6 +284,27 @@ server {
         # The app's own X-Content-Type-Options and Referrer-Policy headers pass through untouched.
     }
 
+    # Live updates (Server-Sent Events, GET /api/v1/events): one long-lived response per open
+    # browser tab. nginx must pass each event on at once (no buffering, no gzip) and must not
+    # close the stream while it is quiet: the app writes a keepalive comment every 15 s, so any
+    # read timeout well above that works. (The app also sends `X-Accel-Buffering: no`, which
+    # nginx honours; the lines below make the block work on its own.) Cloudflare in front: leave
+    # the stream unbuffered there too; its 100 s idle limit is fine with the 15 s keepalive.
+    location = /api/v1/events {
+        proxy_pass http://127.0.0.1:8080;                          # same address as below
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";                     # no "close" to the app
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;           # overwrite, never append
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 300s;                                   # >= 120 s is enough
+        proxy_send_timeout 300s;
+    }
+
     # Everything else: plain proxying, the app's own strict policy stays in force.
     location / {
         proxy_pass http://127.0.0.1:8080;                          # CHANGE if the app listens
@@ -322,6 +379,18 @@ sms.example.com {
 		reverse_proxy 127.0.0.1:8080 {
 			# The policy is ONE long line on purpose: do not wrap it, and copy it exactly.
 			header_down Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'"
+		}
+	}
+
+	# Live updates (Server-Sent Events, GET /api/v1/events): never compress the stream (a
+	# compressor holds events back) and pass each event on at once. Dropping Accept-Encoding
+	# (request_header runs before encode) keeps `encode` away from it; flush_interval -1
+	# flushes after every write.
+	@events path /api/v1/events
+	request_header @events -Accept-Encoding
+	handle @events {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
 		}
 	}
 
@@ -424,8 +493,13 @@ for active users the host-side CLI `admin reset-password` is the only reset path
 1. Install the Android app. It is distributed as an **APK from the project's GitHub releases**, not through Google Play
    (Play restricts the SMS permission to default SMS apps). Allow installing from your browser/file manager, and disable
    battery optimisation for the app (the Devices page shows a warning when it is not exempt).
-2. In the web app open **Devices, Pair** (`/devices/pair`). A QR code and an 8-character one-time code appear, valid 15 minutes.
-3. In the app scan the QR (or type the code). The phone registers, receives its credentials and shows up under Devices.
+2. In the web app open **Devices** and press **Pair a new device** (or open `/devices/pair`). A small QR code, the server
+   address and an 8-character one-time code appear, valid 15 minutes. The QR holds only `https://<your host>/pair#code=<CODE>`
+   (the code sits in the URL fragment, which browsers never send, so it cannot end up in a server or proxy log); the app fetches
+   everything else from `GET /api/v1/device/bootstrap`. A phone camera that opens the link lands on a small `/pair` page that
+   says to use the app.
+3. In the app scan the QR (or type the server address and the code). The phone registers, receives its credentials and the
+   open Devices page shows "Paired successfully: <name>" and the new device at once (live updates), without a reload.
    Grant SMS permissions when asked.
 4. Optionally set a default device and SIM; use the pulse-line *Probe* icon button to test the push path.
 

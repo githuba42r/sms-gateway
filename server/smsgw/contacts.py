@@ -99,9 +99,10 @@ def has_control(s: str) -> bool:
 
 
 class ContactService:
-    def __init__(self, repos: Repos, crypto, settings, bell, audit, now: Callable[[], float]):
+    def __init__(self, repos: Repos, crypto, settings, bell, audit, now: Callable[[], float], *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._bell, self._audit, self._now = bell, audit, now
+        self._live = live          # LiveHub (Task 48): contacts.synced carries the device id, time and count only
 
     # ---- upload ----
     def _bad(self, code: str, i: Optional[int] = None) -> ContactError:
@@ -188,6 +189,13 @@ class ContactService:
         if final:
             self._audit.record(device.account_id, "contacts.sync", "device", device.id,
                                f"contacts={marked} removed={removed}")
+            if self._live is not None:
+                def payload():
+                    st = next((x for x in self._r.contacts.sync_states(device.account_id, device.id)
+                               if x.device_id == device.id), None)
+                    return ({"device_id": device.id, "last_complete_ts": st.last_complete_ts, "count": st.count}
+                            if st else None)
+                self._live.publish(device.account_id, "contacts.synced", payload, device.id)
         log.info("contacts: device=%s seq=%d stored=%d final=%s", device.id, seq, len(rows), final)
         return {"ok": True, "stored": len(rows), "page_seq": seq}
 

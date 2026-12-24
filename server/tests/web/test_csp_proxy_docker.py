@@ -56,7 +56,8 @@ def live_app(env, monkeypatch):
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     _wait(APP_PORT)
-    yield
+    yield app
+    app.extensions["smsgw"].live.close_all()
     srv.shutdown()
 
 
@@ -81,6 +82,41 @@ def _check(port, ov_domain="example-project-0000.firebaseapp.com"):
     assert "script-src 'self' https://apis.google.com;" in login[0] and ov_domain in login[0]
     other = _headers(port, "/signup")
     assert len(other) == 1 and "apis.google.com" not in other[0]
+
+
+def _sse_through(app, url, *curl_args):
+    """Task 48: a live event published in the app reaches a client through the proxy at once (no buffering) and the stream
+    is not compressed even when the client offers gzip."""
+    import queue
+    ns = app.extensions["smsgw"]
+    acct = ns.repos.accounts.by_username("ssecheck") or ns.repos.accounts.create("ssecheck", status="active", now=1)
+    tok = ns.services.tokens.issue_token(acct.id, {"read"}, None, "sse")
+    p = subprocess.Popen(["curl", "-skN", "-D", "-", "--max-time", "10", "-H", f"Authorization: Bearer {tok}",
+                          "-H", "Accept-Encoding: gzip, br", *curl_args, url + "/api/v1/events"],
+                         stdout=subprocess.PIPE, text=True)
+    q = queue.Queue()
+    threading.Thread(target=lambda: [q.put(line) for line in p.stdout], daemon=True).start()
+    try:
+        got, end = [], time.monotonic() + 5
+        while not any("retry: 3000" in l for l in got) and time.monotonic() < end:
+            try:
+                got.append(q.get(timeout=0.2))
+            except queue.Empty:
+                pass
+        assert any("retry: 3000" in l for l in got), got
+        t0 = time.monotonic()
+        ns.live.publish(acct.id, "job.updated", {"job_id": "proxy-probe", "device_id": None, "state": "queued"})
+        while not any("proxy-probe" in l for l in got) and time.monotonic() < t0 + 3:
+            try:
+                got.append(q.get(timeout=0.1))
+            except queue.Empty:
+                pass
+        assert any("proxy-probe" in l for l in got), got
+        assert time.monotonic() - t0 < 2.0
+        head = "".join(got).lower()
+        assert "content-type: text/event-stream" in head and "content-encoding" not in head, head
+    finally:
+        p.kill()
 
 
 def _log_ok(read_log):
@@ -117,6 +153,7 @@ def test_full_nginx_config_from_the_docs(live_app):
             assert len(login) == 1 and "script-src 'self' https://apis.google.com;" in login[0] and CFG["authDomain"] in login[0]
             other = hdrs("/signup")
             assert len(other) == 1 and "apis.google.com" not in other[0]
+            _sse_through(live_app, f"https://127.0.0.1:{NGINX_PORT}")
             for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
                 hdrs(p)
             _log_ok(lambda: subprocess.run(["docker", "exec", "t28-it-nginx", "cat", "/var/log/nginx/sms.example.com.access.log"],
@@ -147,6 +184,8 @@ def test_full_caddyfile_from_the_docs(live_app):
             assert len(login) == 1 and "script-src 'self' https://apis.google.com;" in login[0]
             other = hdrs("/signup")
             assert len(other) == 1 and "apis.google.com" not in other[0]
+            _sse_through(live_app, f"https://sms.example.com:{CADDY_PORT + 10}",
+                         "--resolve", f"sms.example.com:{CADDY_PORT + 10}:127.0.0.1")
             for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
                 hdrs(p)
             _log_ok(lambda: subprocess.run(["docker", "logs", "t28-it-caddy"], capture_output=True, text=True).stderr

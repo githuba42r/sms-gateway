@@ -52,6 +52,18 @@ sms.example.com {
 		}
 	}
 
+	# Live updates (Server-Sent Events, GET /api/v1/events): never compress the stream (a
+	# compressor holds events back) and pass each event on at once. Dropping Accept-Encoding
+	# (request_header runs before encode) keeps `encode` away from it; flush_interval -1
+	# flushes after every write.
+	@events path /api/v1/events
+	request_header @events -Accept-Encoding
+	handle @events {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+		}
+	}
+
 	# Everything else: plain proxying; the app's own strict policy stays in force.
 	# CHANGE the address if the app listens elsewhere (it must listen on 127.0.0.1 only).
 	handle {

@@ -21,7 +21,7 @@ ROUTES = {
     ("POST", "/api/v1/auth/signup"): "public", ("POST", "/api/v1/auth/invite/accept"): "public",
     ("POST", "/api/v1/auth/invite/claim"): "public", ("DELETE", "/api/v1/auth/invite/claim"): "public",
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
-    ("GET", "/static/<path:filename>"): "public",
+    ("GET", "/static/<path:filename>"): "public", ("GET", "/pair"): "public",
     # ---- device (signature auth) ----
     ("POST", "/api/v1/device/register"): "public", ("GET", "/api/v1/device/bootstrap"): "public",
     ("PUT", "/api/v1/device/fcm-token"): "device",
@@ -61,6 +61,7 @@ ROUTES = {
     ("GET", "/api/v1/admin/audit"): "admin",
     # ---- user ----
     ("GET", "/"): "user", ("GET", "/devices"): "user", ("GET", "/devices/pair"): "user",
+    ("GET", "/api/v1/events"): "user",
     ("GET", "/webhooks"): "user", ("GET", "/tokens"): "user", ("GET", "/conversation/<path:number>"): "user",
     ("POST", "/api/v1/devices/pair"): "user", ("GET", "/api/v1/devices"): "user",
     ("PATCH", "/api/v1/devices/<device_id>"): "user", ("DELETE", "/api/v1/devices/<device_id>"): "user",

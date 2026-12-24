@@ -28,8 +28,11 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
         forbid_admin()
         rate_limit(services, f"pair:acct:{g.account.id}", 10, 60)
         qr = services.pairing.issue(g.account.id)
+        # qr_text (Task 48) is what the web QR encodes: only https://<host>/pair#code=<CODE>. payload_json stays for
+        # older clients; pairing_id (not a secret: it cannot pair anything) matches the live device.paired event.
         return jsonify(token=qr.token, code=qr.code, payload_json=qr.payload_json,
-                       expires=qr.expires)
+                       expires=qr.expires, qr_text=qr.qr_text, pairing_id=qr.pairing_id,
+                       server_url=services.settings.public_url.rstrip("/"))
 
     @bp.get("/api/v1/device/bootstrap")
     def bootstrap():
