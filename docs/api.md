@@ -411,7 +411,7 @@ METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
 `METHOD` upper case; `PATH` is the request path including the query string exactly as sent (`/api/v1/device/jobs/pull`,
 or `/path?x=1`); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
 `TIMESTAMP` is the header value. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
-revoked/unregistered/disabled/pending device, stale clock, bad signature).
+revoked/unregistered device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature). The reply never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
 
 ### `POST /api/v1/device/jobs/pull`
 

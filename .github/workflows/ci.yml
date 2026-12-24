@@ -66,9 +66,20 @@ jobs:
           tags: smsgw:ci
       - name: Smoke test
         run: |
-          docker run -d --name smsgw-ci -e PUBLIC_URL=http://localhost:8080 -p 8080:8080 smsgw:ci
-          for i in $(seq 1 30); do curl -fsS http://localhost:8080/healthz && exit 0; sleep 1; done
-          docker logs smsgw-ci; exit 1
+          set -u
+          uid=$(docker run --rm --entrypoint id smsgw:ci -u)
+          echo "container uid: $uid"
+          [ "$uid" != "0" ] || { echo "image runs as root"; exit 1; }
+          docker run -d --name smsgw-ci -e PUBLIC_URL=http://localhost:8080 -p 8080:8080 \
+            --health-interval 2s --health-start-period 2s smsgw:ci
+          ok=""
+          for i in $(seq 1 60); do
+            health=$(docker inspect -f '{{.State.Health.Status}}' smsgw-ci)
+            if [ "$health" = "healthy" ]; then ok=1; break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/healthz || ok=""
+          if [ -z "$ok" ]; then docker logs smsgw-ci; exit 1; fi
       - name: Validate compose files
         working-directory: server
         run: |

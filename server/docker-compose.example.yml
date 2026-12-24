@@ -3,7 +3,10 @@
 # Run exactly ONE smsgw container; do not use `--scale`.
 services:
   smsgw:
-    build: .
+    build:
+      context: .
+      args:
+        SMSGW_VERSION: ${SMSGW_VERSION:-}
     image: smsgw:local
     restart: unless-stopped
     env_file: .env

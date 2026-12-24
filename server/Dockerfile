@@ -5,8 +5,11 @@
 
 FROM python:3.11.11-slim AS build
 WORKDIR /src
+ARG SMSGW_VERSION=
 COPY pyproject.toml ./
 COPY smsgw ./smsgw
+# stamp the package version (reported by /healthz) when --build-arg SMSGW_VERSION=x.y.z is given
+RUN if [ -n "$SMSGW_VERSION" ]; then sed -i "s/^version = .*/version = \"$SMSGW_VERSION\"/" pyproject.toml; fi
 RUN pip install --no-cache-dir build && python -m build --wheel --outdir /wheels
 
 FROM python:3.11.11-slim

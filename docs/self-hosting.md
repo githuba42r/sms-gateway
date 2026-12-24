@@ -44,7 +44,13 @@ end existing browser sessions** (cookie sessions are stateless; to invalidate th
 which makes stored data unreadable, so do not). `admin create <username>` makes the first administrator without the web page
 (`--init` for a brand-new empty database).
 
-Use the Postgres variant instead with `docker-compose.postgres.example.yml` (set `POSTGRES_PASSWORD` in `.env`).
+Use the Postgres variant instead with `docker-compose.postgres.example.yml` (set `POSTGRES_PASSWORD` in `.env`; it is placed
+into a URL, so use only letters, digits and `-_.~`, or percent-encode other characters). The commands below show the SQLite
+compose file; with Postgres pass `-f docker-compose.postgres.example.yml` instead.
+
+`/healthz` reports the server version: from `version.properties` in a source checkout, otherwise the installed package
+version. Stamp an image with `docker build --build-arg SMSGW_VERSION=1.2.3 server` (compose: `SMSGW_VERSION=1.2.3 docker compose ... build`);
+without it the version of `pyproject.toml` is reported.
 
 Plain Docker, without compose:
 
@@ -198,17 +204,20 @@ Keep the key files out of the same place as casual database dumps, mode 0600, id
 SQLite (consistent copy while running):
 
 ```bash
-docker compose exec smsgw python - <<'PY'
+docker compose -f docker-compose.example.yml exec smsgw python - <<'PY'
 import sqlite3
 src = sqlite3.connect("/data/smsgw.db"); dst = sqlite3.connect("/data/backup.db")
 src.backup(dst); dst.close(); src.close()
 PY
-docker compose cp smsgw:/data/backup.db ./smsgw-$(date +%F).db
-docker compose cp smsgw:/data/master.key ./master.key.bak
-docker compose cp smsgw:/data/server.pem ./server.pem.bak
+docker compose -f docker-compose.example.yml cp smsgw:/data/backup.db ./smsgw-$(date +%F).db
+docker compose -f docker-compose.example.yml cp smsgw:/data/master.key ./master.key.bak
+docker compose -f docker-compose.example.yml cp smsgw:/data/server.pem ./server.pem.bak
+docker compose -f docker-compose.example.yml exec smsgw rm /data/backup.db    # do not leave a plaintext copy in the volume
 ```
 
-Postgres: `docker compose exec db pg_dump -U smsgw smsgw > smsgw.sql`, plus the two key files from the `smsgw-data` volume.
+Store the copied files somewhere access-controlled: the database is readable by anyone who also gets `master.key`.
+
+Postgres: `docker compose -f docker-compose.postgres.example.yml exec db pg_dump -U smsgw smsgw > smsgw.sql`, plus the two key files from the `smsgw-data` volume.
 
 **Restore:** stop the stack, put the database (or `psql < smsgw.sql` into an empty database) and both key files back, make sure
 the key files are mode 0600 and owned by uid 10001, then start the server. Run a single instance only. Test restores
@@ -265,6 +274,9 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
       `SIGNUP_REQUIRES_APPROVAL=true`. Prefer invitations.
 - [ ] `ALLOW_PRIVATE_WEBHOOKS=false`. When true, webhooks may call `http://` URLs and private/loopback/link-local addresses
       (internal services, cloud metadata endpoints). Enable only for a single-tenant server you fully trust.
+- [ ] Know what disabling does: rejecting/disabling a user (`/admin/accounts`) locks their browser sessions, API tokens, paired
+      phones and webhooks immediately (pending webhook deliveries are failed as `owner_disabled`, queued messages are failed, no
+      push is sent). Their data is kept; approving the account again restores access, but failed deliveries and jobs are not revived.
 - [ ] Administrators enable TOTP; recovery codes stored offline.
 - [ ] Reverse proxy does not log `/invite/`, `/verify-email/`, `/totp/recover/` URLs or request bodies.
 - [ ] API tokens: use the narrowest scope (`read` or `send`) and bind to a device where possible; revoke unused ones.

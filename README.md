@@ -29,7 +29,7 @@ relay (the design's federation idea was dropped; see the amendment at the top of
 
 | Path | What |
 |---|---|
-| `server/` | Python 3.11 server (`smsgw` package): REST API, web app, scheduler, SQLite/PostgreSQL/MySQL storage, admin CLI, Docker image |
+| `server/` | Python >=3.11.10 server (`smsgw` package): REST API, web app, scheduler, SQLite/PostgreSQL/MySQL storage, admin CLI, Docker image |
 | `docs/self-hosting.md` | Run, proxy, back up, upgrade and secure a server |
 | `docs/api.md` | HTTP API, device signing, doorbell and webhook formats (kept in sync by a test) |
 | `docs/acceptance-phase1.md` | Manual acceptance checks for the web UI and the phone |

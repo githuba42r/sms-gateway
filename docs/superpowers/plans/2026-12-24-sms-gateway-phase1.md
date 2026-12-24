@@ -42,7 +42,7 @@
 ```
 server/
   pyproject.toml, Dockerfile, docker-compose.example.yml
-  alembic.ini, migrations/
+  alembic.ini, smsgw/migrations/
   smsgw/
     app.py              create_app(settings) -> Flask
     config.py           Settings (env -> dataclass)
@@ -95,7 +95,7 @@ spikes/fcm-secondary/   throwaway
 
 ### Task 3: Database layer
 
-**Files:** Create `smsgw/db/{engine,schema,repos,sql_repos}.py`, `migrations/`, `tests/db/conftest.py`, `tests/db/test_repos.py`.
+**Files:** Create `smsgw/db/{engine,schema,repos,sql_repos}.py`, `smsgw/migrations/`, `tests/db/conftest.py`, `tests/db/test_repos.py`.
 
 **Interfaces:** Produces `make_engine(url: str) -> Engine`; `run_migrations(url: str) -> None`; Protocols in `repos.py`, each method named operation (no free-form queries): `AccountRepo{create, get, by_username, by_external_id, list_pending, set_status}`, `DeviceRepo{create, get, list_for_account, update_status, set_default_sim, delete}`, `JobRepo{create, get, lease_next(device_id, now, lease_s), set_state, list_expired_leases(now), list_stale_queued(now, ttl)}`, `MessageRepo{insert_if_new(device_id, device_msg_id, …) -> bool, list_conversation, search_recent, max_device_ts(device_id)}`, `WebhookRepo`, `TokenRepo`, `PairingRepo`, `SettingsRepo`; `build_repos(engine) -> Repos` dataclass with one attribute per repo. Entities are frozen dataclasses in `repos.py` (`Account, Device, Sim, Job, Message, Webhook, WebhookDelivery, ApiToken, PairingToken`).
 
