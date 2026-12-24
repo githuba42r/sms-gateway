@@ -135,6 +135,7 @@ fun MainScreen(env: SettingsEnv) {
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
     val s = MainStatus.of(MainInputs(now, env.hb.intervalS, env.hb.last, env.hb.lastOkMs, st.pairingInvalid, st.storageUnavailable, st.pairingResetMs,
         st.limitsResetMs, st.limitsUnavailable, st.lastJobState, st.lastJobMs))
+    st.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.testTag("main_notice")) }
     s.attention?.let { AttentionBanner(it, st) }
     val connText = stringResource(when (s.connection) {
         Connection.Connected -> R.string.conn_connected
@@ -256,8 +257,8 @@ fun ServerPage(e: SettingsEnv, verify: VerifyViewModel = hiltViewModel()) {
     val v by verify.ui.collectAsStateWithLifecycle()
     val host = remember(e.pairing.serverUrl) { runCatching { java.net.URI(e.pairing.serverUrl).host }.getOrNull() ?: e.pairing.serverUrl }
     LabeledValue(stringResource(R.string.server_host), host, "server_host")
-    // The server does not tell the phone which account owns it (docs/api.md: register returns only device_id, device_auth, push_key_b64).
-    LabeledValue(stringResource(R.string.server_account), stringResource(R.string.server_account_unknown), "server_account")
+    // Masked label from register/heartbeat (`account.display`); an older server sends none.
+    LabeledValue(stringResource(R.string.server_account), e.pairing.accountDisplay ?: stringResource(R.string.server_account_unknown), "server_account")
     LabeledValue(stringResource(R.string.server_url), e.pairing.serverUrl, "server_url")
 
     Button(onClick = { verify.verify { e.hvm.refresh(); e.vm.refreshStatus() } }, enabled = !v.running, modifier = Modifier.fillMaxWidth().testTag("verify")) {

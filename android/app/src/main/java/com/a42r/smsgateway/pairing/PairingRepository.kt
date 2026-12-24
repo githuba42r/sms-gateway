@@ -26,6 +26,8 @@ class PairingRepository(
     /** Forgotten on every wipe: pending reports and queued work belong to the old pairing and must never reach a new server. */
     private val ledger: JobLedger? = null,
     private val cancelWork: () -> Unit = {},
+    /** The opaque per-install id sent at registration (see [HardwareId]); null = none. Never logged. */
+    private val hardwareId: HardwareIdSource = HardwareIdSource { null },
 ) {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
@@ -66,12 +68,13 @@ class PairingRepository(
                 fcmToken = fcmToken, devicePubkey = pubPem,
                 signature = signer.sign("$fcmToken|$proof".toByteArray()),
                 name = deviceName, sims = sims.read(), model = model,
+                hardwareId = try { hardwareId.get() } catch (e: Exception) { null },
             )
             val r = api.register(payload.serverUrl, req)
-            val pairing = Pairing(r.deviceId, r.deviceAuth, r.pushKeyB64, payload.serverUrl, payload.serverPublicKeyPem, fcm, fcmToken)
+            val pairing = Pairing(r.deviceId, r.deviceAuth, r.pushKeyB64, payload.serverUrl, payload.serverPublicKeyPem, fcm, fcmToken, r.accountDisplay)
             saveOrExplain(pairing)
             store.lastError = null
-            return Result.success(pairing)
+            return Result.success(pairing.copy(repaired = r.repaired))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

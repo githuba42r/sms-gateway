@@ -137,6 +137,7 @@
 
     <!-- Server and pairing page -->
     <string name="server_host">Host</string>
+    <string name="removed_from_server">This phone was removed from the server</string>
     <string name="server_account">Account</string>
     <string name="server_account_unknown">Not shared with the phone by the server</string>
     <string name="server_url">Server URL (read only)</string>

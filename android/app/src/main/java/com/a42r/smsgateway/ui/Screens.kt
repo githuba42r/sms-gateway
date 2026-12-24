@@ -64,6 +64,7 @@ fun GatewayApp(vm: PairViewModel, hvm: HeartbeatViewModel = androidx.hilt.naviga
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        if (state.removedFromServer) Text(stringResource(R.string.removed_from_server), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("removed_notice"))
         PairScreen(state, vm)
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
         Spacer(Modifier.height(8.dp))

@@ -5,6 +5,7 @@ import com.a42r.smsgateway.data.GatewayState
 import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.device.DeviceAuthHeaders
 import com.a42r.smsgateway.device.DeviceSigner
+import com.a42r.smsgateway.pairing.AccountDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -177,6 +178,8 @@ class OkHttpGatewayApi(
                 it.code == 401 -> { markInvalid(); throw PairingInvalidException() }
                 it.isSuccessful -> {
                     val o = try { Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject } catch (e: Exception) { null }
+                    AccountDisplay.clean(((o?.get("account") as? JsonObject)?.get("display") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content)
+                        ?.let { d -> runCatching { store.updateAccountDisplay(pairing.deviceId, d) } }
                     HeartbeatOutcome.Ok(o?.get("server_time")?.jsonPrimitive?.longOrNull, o?.get("interval_s")?.jsonPrimitive?.intOrNull)
                 }
                 it.code == 429 -> HeartbeatOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())

@@ -23,9 +23,22 @@ class PairingSession(
         return prepare(PairingPayload.parse(json, nowSeconds()), null)
     }
 
+    /**
+     * What the scanner read: the short `https://host/pair#code=CODE` (same flow as host + code) or the old full JSON payload
+     * (no bootstrap fetch). Both end in the same confirm dialog.
+     */
+    suspend fun prepareFromQrText(text: String): PendingPairing {
+        pending = null
+        val qr = QrUrl.parse(text) ?: return prepareFromQr(text)
+        return prepareFromServerAndCode(qr.server, qr.code)
+    }
+
     suspend fun prepareFromHostAndCode(hostInput: String, codeInput: String): PendingPairing {
         pending = null
-        val url = ServerUrl.fromHostInput(hostInput)
+        return prepareFromServerAndCode(ServerUrl.fromHostInput(hostInput), codeInput)
+    }
+
+    private suspend fun prepareFromServerAndCode(url: okhttp3.HttpUrl, codeInput: String): PendingPairing {
         val code = codeInput.trim().uppercase()
         if (!CODE.matches(code)) throw PairingFailure(PairingError.InvalidPayload, "The code is 8 letters or digits")
         val body = api.bootstrap(ServerUrl.normalized(url))

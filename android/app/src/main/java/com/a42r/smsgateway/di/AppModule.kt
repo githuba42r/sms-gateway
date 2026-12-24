@@ -100,7 +100,8 @@ object AppModule {
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
-            ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) })
+            ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
+            hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c))
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

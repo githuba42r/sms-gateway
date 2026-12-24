@@ -22,9 +22,17 @@ data class SimInfo(val subscriptionId: Int, val number: String, val label: Strin
 data class RegisterRequest(
     val token: String?, val code: String?, val fcmToken: String, val devicePubkey: String,
     val signature: String, val name: String, val sims: List<SimInfo>, val model: String,
+    /** See [HardwareId]; null = omit (the server then always inserts a new row). */
+    val hardwareId: String? = null,
 )
 
-data class RegisterResponse(val deviceId: String, val deviceAuth: String, val pushKeyB64: String)
+data class RegisterResponse(
+    val deviceId: String, val deviceAuth: String, val pushKeyB64: String,
+    /** Masked account label (`account.display`), null when the server sent none. */
+    val accountDisplay: String? = null,
+    /** The server updated an existing row of this phone in place instead of adding a duplicate. */
+    val repaired: Boolean = false,
+)
 
 interface PairingApi {
     suspend fun register(serverUrl: String, request: RegisterRequest): RegisterResponse
@@ -56,6 +64,7 @@ class OkHttpPairingApi(
             put("signature", JsonPrimitive(request.signature))
             put("name", JsonPrimitive(request.name))
             put("model", JsonPrimitive(request.model))
+            request.hardwareId?.let { put("hardware_id", JsonPrimitive(it)) }
             put("sims", JsonArray(request.sims.map {
                 JsonObject(buildMap {
                     put("subscription_id", JsonPrimitive(it.subscriptionId))
@@ -75,10 +84,13 @@ class OkHttpPairingApi(
                             throw PairingFailure(PairingError.Server, "Malformed server response", e)
                         }
                         fun f(k: String) = o[k]?.jsonPrimitive?.content ?: throw PairingFailure(PairingError.Server, "Server response missing $k")
-                        RegisterResponse(f("device_id"), f("device_auth"), f("push_key_b64"))
+                        RegisterResponse(f("device_id"), f("device_auth"), f("push_key_b64"),
+                            AccountDisplay.clean(((o["account"] as? JsonObject)?.get("display") as? JsonPrimitive)?.takeIf { it.isString }?.content),
+                            (o["repaired"] as? JsonPrimitive)?.let { !it.isString && it.content == "true" } ?: false)
                     }
                     404 -> throw PairingFailure(PairingError.UnknownCode, serverMsg ?: "Unknown pairing code")
                     410 -> throw PairingFailure(PairingError.CodeUsedOrExpired, serverMsg ?: "Pairing code used or expired")
+                    422 -> throw PairingFailure(PairingError.Server, serverMsg ?: "The server rejected the request")
                     400 -> throw PairingFailure(PairingError.BadSignature, serverMsg ?: "Server rejected the request")
                     429 -> throw PairingFailure(PairingError.RateLimited, "Too many attempts", retryAfterS = resp.retryAfter())
                     else -> throw PairingFailure(PairingError.Server, "Server error ${resp.code}")

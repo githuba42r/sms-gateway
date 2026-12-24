@@ -37,6 +37,11 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
         get() = kv.get("pairing_invalid") == "1"
         set(v) { if (v) kv.put("pairing_invalid", "1") else kv.remove("pairing_invalid") }
 
+    /** The server removed this phone (unpair doorbell, or 401 device_unknown/device_revoked): the unpaired screen says so. Set AFTER [clear]. */
+    var removedFromServer: Boolean
+        get() = kv.get("removed_from_server") == "1"
+        set(v) { if (v) kv.put("removed_from_server", "1") else kv.remove("removed_from_server") }
+
     /** Why the phone last refused a job by its own limits (parts | premium | country | country_unknown | hour | day | store). */
     var lastLimit: String? get() = kv.get("last_limit"); private set(v) { if (v != null) kv.put("last_limit", v) }
     var lastLimitMs: Long? get() = kv.get("last_limit_ms")?.toLongOrNull(); private set(v) { if (v != null) kv.put("last_limit_ms", v.toString()) }

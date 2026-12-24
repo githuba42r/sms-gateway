@@ -16,6 +16,10 @@ data class Pairing(
     val serverPublicKeyPem: String,
     val fcm: FcmOptions?,
     val fcmToken: String? = null,
+    /** Masked account label from the server (`account.display`), shown on the Server & pairing page. Not a secret. */
+    val accountDisplay: String? = null,
+    /** Set only on the object returned by a pairing that re-used an existing server row; never stored. */
+    val repaired: Boolean = false,
 )
 
 interface PairingStore {
@@ -28,6 +32,12 @@ interface PairingStore {
     fun updateFcmToken(deviceId: String, token: String): Boolean {
         val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
         return runCatching { save(p.copy(fcmToken = token)) }.isSuccess
+    }
+    /** Stores the masked account label for the pairing of [deviceId] only, in one write (false if not paired to it or the write failed). */
+    fun updateAccountDisplay(deviceId: String, display: String): Boolean {
+        val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
+        if (p.accountDisplay == display) return true
+        return runCatching { save(p.copy(accountDisplay = display)) }.isSuccess
     }
     /** False while secure storage cannot be opened (nothing was deleted; the app must not treat this as "unpaired" and re-pair). */
     val available: Boolean get() = true
@@ -73,6 +83,12 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
         try { save(p.copy(fcmToken = token)); true } catch (e: Exception) { false }
     }
 
+    override fun updateAccountDisplay(deviceId: String, display: String): Boolean = synchronized(lock) {
+        val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
+        if (p.accountDisplay == display) return true
+        try { save(p.copy(accountDisplay = display)); true } catch (e: Exception) { false }
+    }
+
     /** The blob goes first: one write makes the phone unpaired, whatever happens to the rest. */
     override fun clear() = synchronized(lock) {
         kv.remove(BLOB)
@@ -83,16 +99,16 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
     private data class Stored(
         val deviceId: String, val deviceAuth: String, val pushKeyB64: String, val serverUrl: String, val serverPublicKeyPem: String,
         val fcmProjectId: String? = null, val fcmApplicationId: String? = null, val fcmApiKey: String? = null, val fcmSenderId: String? = null,
-        val fcmToken: String? = null,
+        val fcmToken: String? = null, val accountDisplay: String? = null,
     ) {
         fun toPairing(): Pairing? {
             if (deviceId.isEmpty() || deviceAuth.isEmpty() || serverUrl.isEmpty()) return null
             val fcm = fcmProjectId?.let { FcmOptions(it, fcmApplicationId.orEmpty(), fcmApiKey.orEmpty(), fcmSenderId.orEmpty()) }
-            return Pairing(deviceId, deviceAuth, pushKeyB64, serverUrl, serverPublicKeyPem, fcm, fcmToken)
+            return Pairing(deviceId, deviceAuth, pushKeyB64, serverUrl, serverPublicKeyPem, fcm, fcmToken, accountDisplay)
         }
         companion object {
             fun of(p: Pairing) = Stored(p.deviceId, p.deviceAuth, p.pushKeyB64, p.serverUrl, p.serverPublicKeyPem,
-                p.fcm?.projectId, p.fcm?.applicationId, p.fcm?.apiKey, p.fcm?.gcmSenderId, p.fcmToken)
+                p.fcm?.projectId, p.fcm?.applicationId, p.fcm?.apiKey, p.fcm?.gcmSenderId, p.fcmToken, p.accountDisplay)
         }
     }
 

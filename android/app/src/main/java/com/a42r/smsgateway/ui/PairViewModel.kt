@@ -53,6 +53,8 @@ data class UiState(
     /** Secure storage cannot be opened right now (nothing was deleted): do not offer pairing. */
     val storageUnavailable: Boolean = false,
     val limitsUnavailable: Boolean = false,
+    /** The server removed this phone (unpair push or device_unknown/device_revoked): the unpaired screen says so. */
+    val removedFromServer: Boolean = false,
 )
 
 @HiltViewModel
@@ -73,7 +75,7 @@ class PairViewModel @Inject constructor(
 
     private fun UiState.withStatus() = copy(
         lastDoorbellMs = gw.lastDoorbellMs, lastJobState = gw.lastJobState, lastJobMs = gw.lastJobMs,
-        pairingInvalid = gw.pairingInvalid,
+        pairingInvalid = gw.pairingInvalid, removedFromServer = gw.removedFromServer,
         limits = limiter.config, usage = limiter.usage(), lastLimit = gw.lastLimit, lastLimitMs = gw.lastLimitMs,
         pairingResetMs = gw.storageResetMs("pairing"), limitsResetMs = gw.storageResetMs("limits"),
         storageUnavailable = !store.available, limitsUnavailable = !limiter.available,
@@ -81,16 +83,21 @@ class PairViewModel @Inject constructor(
     )
 
     /** Call from onResume and after a permission answer. */
-    fun refreshStatus() = _state.update { it.copy(pairing = it.pairing ?: repo.current()).withStatus() }
+    fun refreshStatus() = _state.update {
+        // A background wipe (unpair push, device removed) leaves nothing stored: follow the store, unless it merely cannot be read now.
+        it.copy(pairing = if (store.available) repo.current() else (it.pairing ?: repo.current())).withStatus()
+    }
 
     fun noticeNoSimPermission() = _state.update { it.copy(notice = "Phone permission denied: this device is registered with no SIM numbers. You can grant it later in system settings and re-pair.") }
     fun reportError(msg: String) = _state.update { it.copy(error = msg) }
 
     /** A scanned QR code: parse and validate only, then ask the user to confirm the server. */
-    fun scanned(json: String) {
-        _state.update { it.copy(error = null, pending = null) }
-        try { val p = session.prepareFromQr(json); _state.update { it.copy(pending = p) } }
-        catch (e: PairingFailure) { _state.update { it.copy(error = describe(e)) } }
+    fun scanned(text: String) {
+        _state.update { it.copy(busy = true, error = null, pending = null) }
+        viewModelScope.launch {
+            try { val p = session.prepareFromQrText(text); _state.update { it.copy(busy = false, pending = p) } }
+            catch (e: PairingFailure) { _state.update { it.copy(busy = false, error = describe(e)) } }
+        }
     }
 
     /** Manual pairing: host + 8-character code. Fetches the public bootstrap document over TLS, then asks to confirm. */
@@ -111,7 +118,7 @@ class PairViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null, pending = null) }
         viewModelScope.launch {
             val result = try { session.confirm() } catch (e: IllegalStateException) { Result.failure(e) }
-            result.onSuccess { p -> gw.pairingInvalid = false; gw.clearStorageReset("pairing"); startHeartbeats(); _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null).withStatus() }; refreshToken() }
+            result.onSuccess { p -> gw.pairingInvalid = false; gw.removedFromServer = false; gw.clearStorageReset("pairing"); startHeartbeats(); _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null, notice = if (p.repaired) REPAIRED_NOTICE else null).withStatus() }; refreshToken() }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = describe(e), pairing = repo.current()) } }
         }
     }
@@ -147,6 +154,8 @@ class PairViewModel @Inject constructor(
             _state.update { it.copy(tokenPresent = ok) }
         }
     }
+
+    private companion object { const val REPAIRED_NOTICE = "Re-paired existing device" }
 
     private fun describe(e: Throwable): String = when ((e as? PairingFailure)?.error) {
         PairingError.Expired -> "This pairing code has expired. Create a new one in the web UI."
