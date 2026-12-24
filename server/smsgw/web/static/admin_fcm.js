@@ -21,7 +21,8 @@
       refresh: paint
     };
   }
-  var saStatus = Status("sa", ["sa-submit", "sa-reinit"]);
+  var saStatus = Status("sa", ["sa-submit"]);
+  var verifyStatus = Status("verify", ["sa-reinit"]);       // step 3 has its own status line next to Re-initialise
   var optsStatus = Status("opts", ["opts-submit"]);
 
   // Sends the request under a client-side timeout and reports through the status region and the top flash.
@@ -53,10 +54,10 @@
   // The two "You're done when ..." lines, the overall status and the project-specific console links. The links are
   // only ever built from a project id that passed the strict pattern in fcmsteps.js.
   var WHEN = {};   // the static "You're done when ..." sentences from the page, shown until a step is done
-  ["step1-done", "step2-done"].forEach(function (id) { WHEN[id] = $(id).textContent; });
+  ["step1-done", "step2-done", "step3-done"].forEach(function (id) { WHEN[id] = $(id).textContent; });
   function renderSteps(s) {
     var v = ST.stepsView(s, { validatedNow: validatedNow, fmt: function (ts) { return SG.fmtTime(ts); } });
-    [["step1-done", v.step1], ["step2-done", v.step2]].forEach(function (p) {
+    [["step1-done", v.step1], ["step2-done", v.step2], ["step3-done", v.step3]].forEach(function (p) {
       $(p[0]).textContent = p[1].done || p[1].failed ? p[1].text : WHEN[p[0]];
       $(p[0]).className = "done-when" + (p[1].done ? " ok" : p[1].failed ? " error" : "");
     });
@@ -68,6 +69,10 @@
     $("lnk-cloud").href = v.links.cloud;
     $("lnk-fcmapi").href = v.links.fcmApi;
     $("step2-links-note").hidden = v.links.specific;
+    // the stepper icons: same data as the lines above (required steps: tick when done, cross while to do); the first batch
+    // also lets the wizard open the first step that is not complete
+    var wiz = window.SGWizards && window.SGWizards.fcm;
+    if (wiz) { ST.wizardStatuses(v).forEach(function (st, i) { wiz.setStatus(i, st); }); wiz.settle(); }
   }
 
   // reason: why the page is refreshing; only "load", "optionsSaved" and "resetCleared" may overwrite the Step 1 fields.
@@ -106,6 +111,7 @@
     }
     renderSteps(s);
     saStatus.refresh();
+    verifyStatus.refresh();
     optsStatus.refresh();
   }
 
@@ -177,7 +183,7 @@
   });
 
   $("sa-reinit").addEventListener("click", function () {
-    run(saStatus, "Re-initialising: validating the stored key with Google", function () {
+    run(verifyStatus, "Re-initialising: validating the stored key with Google", function () {
       return SG.api("POST", "/api/v1/admin/fcm/reinit");
     }, function (data) {
       validatedNow = true;

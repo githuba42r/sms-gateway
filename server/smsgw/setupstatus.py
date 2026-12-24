@@ -37,7 +37,8 @@ def build(repos, fcm, mail, auth, sdk_available=lambda: True) -> list[dict]:
     items.append(_item("push", "Push messaging (FCM)", REQUIRED, push_done,
                        "Service-account key and client options are saved: phones can be woken to send messages."
                        if push_done else "Missing: " + "; ".join(missing) + ". Until then sending returns 503.",
-                       "/admin/fcm"))
+                       # the wizard step that still needs the administrator: options (1), key (2), else verify (3)
+                       "/admin/fcm#step-1" if not options else "/admin/fcm#step-2" if not key_ok else "/admin/fcm#step-3"))
 
     smtp = bool(mail.configured())
     items.append(_item("email", "Email (SMTP)", REQUIRED, smtp,
@@ -57,9 +58,9 @@ def build(repos, fcm, mail, auth, sdk_available=lambda: True) -> list[dict]:
         detail = "Google sign-in is switched on but the Firebase web settings are incomplete."
     else:
         detail = "Optional: lets people sign in with Google. Local username and password sign-in works without it."
-    items.append(_item("authentication", "Authentication (Google sign-in)", OPTIONAL, ready, detail, "/admin/auth"))
+    items.append(_item("authentication", "Authentication (Google sign-in)", OPTIONAL, ready, detail, "/admin/auth#step-4"))
 
     items.append(_item("local-signin", "Local sign-in", INFO, True,
                        "Username and password sign-in is always on (it cannot be switched off, so the server cannot "
-                       "lock itself out).", "/admin/auth"))
+                       "lock itself out).", "/admin/auth#step-1"))
     return items

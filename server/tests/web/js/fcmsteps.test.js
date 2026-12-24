@@ -144,3 +144,27 @@ test("Task 29: a stored but unusable key makes step 2 failed with the real error
   assert.doesNotMatch(v.step2.text, /paste or upload the service-account key and press Validate/);
   assert.match(v.overall, /stored/); assert.doesNotMatch(v.overall, /Complete step 1 and step 2/);
 });
+
+// ---- Task 30: step 3 (Verify) and the per-step wizard statuses ----
+const SX = require(require("node:path").join(__dirname, "../../../smsgw/web/static/fcmsteps.js"));
+const FULL = { configured: true, source: "db", project_id: "demo-proj-1", stored_ts: 1,
+  client_options: { projectId: "demo-proj-1", applicationId: "1:1:android:a", apiKey: "K", gcmSenderId: "1" }, last_check: null };
+
+test("step 3 is done only when both files are in AND the key was checked (validated now, or last check ok)", () => {
+  assert.strictEqual(SX.stepsView(FULL, {}).step3.done, false);
+  assert.strictEqual(SX.stepsView(FULL, { validatedNow: true }).step3.done, true);
+  assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { last_check: { ok: true, ts: 5 } }), {}).step3.done, true);
+  assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { last_check: { ok: false, ts: 5, error: "x" } }), { validatedNow: true }).step3.done, false);
+  assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { client_options: null }), { validatedNow: true }).step3.done, false);
+  assert.match(SX.stepsView(FULL, { validatedNow: true }).step3.text, /^✓/);
+  assert.match(SX.stepsView(FULL, {}).step3.text, /Re-initialise/);
+});
+
+test("wizard statuses: required steps, complete exactly when their own condition holds", () => {
+  let w = SX.wizardStatuses(SX.stepsView({ configured: false, source: null, client_options: null }, {}));
+  assert.deepStrictEqual(w, [{ kind: "required", state: "todo" }, { kind: "required", state: "todo" }, { kind: "required", state: "todo" }]);
+  w = SX.wizardStatuses(SX.stepsView(FULL, {}));
+  assert.deepStrictEqual(w.map((x) => x.state), ["complete", "complete", "todo"]);
+  w = SX.wizardStatuses(SX.stepsView(FULL, { validatedNow: true }));
+  assert.deepStrictEqual(w.map((x) => x.state), ["complete", "complete", "complete"]);
+});

@@ -48,13 +48,13 @@ def test_guide_has_no_duplicated_numbered_steps(env):
     assert "Probe" not in html
 
 
-def test_settings_page_has_exactly_two_steps_with_done_lines_and_links(env):
+def test_settings_page_has_exactly_three_wizard_steps_with_done_lines_and_links(env):
     _, c, _ = env
     html = c.get("/admin/fcm").get_data(as_text=True)
-    assert html.count('class="card step"') == 2
-    assert html.index('id="step-1"') < html.index('id="step-2"')
-    assert "Step 1" in html and "Step 2" in html
-    assert html.count('class="done-when') == 2
+    assert html.count('class="card step wizard-panel"') == 3
+    assert html.index('id="step-1"') < html.index('id="step-2"') < html.index('id="step-3"')
+    assert "Step 1" in html and "Step 2" in html and "Step 3" in html
+    assert html.count('class="done-when') == 3
     for link in SETTINGS_LINKS:
         assert f'href="{link}"' in html, link
     for needle in ("Route A", "Route B", "firebase-adminsdk-", "Generate new private key", "N service accounts",
@@ -63,7 +63,7 @@ def test_settings_page_has_exactly_two_steps_with_done_lines_and_links(env):
                    "Validate and store", "Re-initialise", "Pairing a phone", 'id="adv-api-enabled"'):
         assert needle in html, needle
     assert html.count("<details") >= 1 and "Advanced (usually skip)" in html
-    assert 'id="step1-done"' in html and 'id="step2-done"' in html and 'id="overall-status"' in html
+    assert 'id="step1-done"' in html and 'id="step2-done"' in html and 'id="step3-done"' in html and 'id="overall-status"' in html
     # deep links are built client-side, only from a validated id
     assert 'id="lnk-firebase"' in html and 'id="lnk-cloud"' in html and 'id="lnk-fcmapi"' in html
     assert "fcmsteps.js" in html

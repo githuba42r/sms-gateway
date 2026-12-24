@@ -185,7 +185,8 @@ def test_every_example_block_has_a_copy_control_with_stable_ids(env):
         assert page.index(f'id="copy-{name}"') < page.index(f'id="{block}"')   # the control sits above its block
     assert "copyblock.js" in page and "admin_copy.js" in page
     # the example blocks are plain visible <pre><code>, never inside <details>
-    assert "<details" not in page[page.index('id="alt-proxy"'):page.index('id="alt-localhost"')]
+    for m in re.finditer(r'<details class="more">(.*?)</details>', page, re.S):
+        assert "<pre" not in m.group(1)
 
 
 def test_copied_text_is_the_block_text_exactly_with_placeholders(env):

@@ -175,3 +175,35 @@ C. Server-side enforcement (any shell with an admin session cookie and CSRF toke
 D. Authentication page (`/admin/auth`) with push NOT configured (the red push banner is shown at the top of the page):
 - [ ] Step 4's third line can reach "Google sign-in: ready" and the page never says "Firebase script bundle is not vendored" (the bundle is vendored). To see the real message, move `static/vendor/firebase/firebase-auth.bundle.js` away on a TEMP copy of the server: the page then shows the "Firebase JS SDK not vendored" note (`id="sdk-missing"`) and the third line mentions `vendor_firebase.sh`.
 - [ ] `server/tools/vendor_firebase.sh --check` prints `firebase.LICENSE: matches a rebuild` and `VERSION: matches a rebuild` besides the SHA lines (needs npm and network).
+
+## Setup wizards (Task 30), manual checks
+
+Literal browser walkthrough of the three wizard pages (`/admin/auth`, `/admin/fcm`, `/admin/email`). Use desktop (1280 x 800) first, then a 375 px wide window, light and dark OS theme. The guide (`/admin/firebase-guide`) is NOT a wizard: it starts with an "On this page" list that jumps to each section.
+
+A. The shared behaviour (do it on `/admin/auth`):
+- [ ] A numbered stepper runs along the top: 1 Local sign-in, 2 Two-factor, 3 Signup policy, 4 Google sign-in, 5 Login-page policy. Steps 1 to 3 show a green tick, steps 4 and 5 a blue diamond (optional). The current step has a filled number and an underline; only that step's content is shown below it, under a heading "Step N of 5".
+- [ ] A fresh server with Push and Email not configured: on `/admin/fcm` the steps show red crosses (required, still to do) and the page opens on the first step that is not complete; once all three are done it opens on step 1.
+- [ ] *Next* and *Back* below the step move one step; *Back* is disabled on step 1 and *Next* on the last step. Focus lands on the step heading (press Tab: the next stop is inside the step, not the page top). The address bar becomes `#step-2`, `#step-3`, ... (no new history entry: the browser Back button leaves the page).
+- [ ] Click any step in the stepper, including 5 straight away: nothing is locked. With the keyboard: Tab to the stepper, press Right/Left to move step by step, End/Home to jump to the last/first; focus stays on the stepper.
+- [ ] Each step shows one sentence on what it is for and its "You're done when ..." line; the long explanations are behind a closed *More detail* box. No step needs scrolling past a wall of text for its instructions (code blocks are the exception).
+- [ ] Open `/admin/auth#step-4` in a new tab: step 4 is shown. Open `/admin/auth#alt-proxy-nginx`: step 5 opens, alternative 2 is shown with the nginx tab selected and the page scrolled to it; the same for `#alt-proxy-caddy`, `#alt-proxy-local`, `#alt-proxy-header`, `#alt-proxy`, `#alt-local`, `#alt-localhost` (the matching alternative opens).
+- [ ] Reload after choosing a step: the address (`#step-N`) brings you back to it. Nothing is stored in the browser (no localStorage entry).
+- [ ] With JavaScript switched off (dev tools, Disable JavaScript): every step is listed one after the other under its own heading, the stepper is a plain list of links to them, no Back/Next buttons and no narrow-screen selector show, and every Copy hint says to select the text and press Ctrl+C.
+- [ ] Reduced motion (OS setting or dev tools "prefers-reduced-motion: reduce"): no fade when the step changes.
+- [ ] 375 px wide: the stepper is replaced by "Step N of 5" with a drop-down listing the steps and their status; picking an entry changes the step; Back/Next fill the width; no horizontal page scroll (the config blocks scroll inside their box).
+
+B. `/admin/auth` step by step:
+- [ ] Step 1 (Local sign-in and resetting an administrator password): the two CLI commands (`admin reset-password`, `admin enable`) are visible; *More detail* holds the lock-out and first-administrator notes.
+- [ ] Step 2 (Two-factor): three numbered actions; *More detail* explains a lost authenticator and `admin disable-totp`.
+- [ ] Step 3 (Signup policy): the two checkboxes and *Save policy* work and the done line states the policy.
+- [ ] Step 4 (Google sign-in): the four console links, the five fields, the Enable box, the three done lines.
+- [ ] Step 5 (Login-page policy): the picker table is first; alternative 1 is shown with its strict-policy block. Click the Alternative 2 link: that alternative replaces it and shows the current policy, the replacement policy, the nginx/Caddy/Local/Header tabs (arrow keys move between tabs), the maintenance note (authDomain hard-coded; stays loosened after Google sign-in is off) and the check commands. Every block has its Copy link: press *Copy nginx config*, paste into an editor: identical to the block. Click Alternative 3: the one-line `docker run` with its Copy link.
+
+C. `/admin/fcm`:
+- [ ] Step 1 (Client options): condensed instructions, the file chooser/paste box, the four fields; after saving, the saved values appear read-only with *Reset client options*; the stepper icon for step 1 turns green.
+- [ ] Step 2 (Service-account key): one-paragraph route A; *More detail* holds route B and the organisation-policy note; paste/upload and *Validate and store*; afterwards the read-only summary and *Reset service-account key*; with a stored key that cannot be used (see section 5.16 above) the red error and the Reset button show here.
+- [ ] Step 3 (Verify): Configured / Project ID / source, *Re-initialise* (its own status line beside it), the done line, the note that pairing a phone and the Probe button come later, and the Advanced notes under *More detail*. After a successful *Re-initialise* all three stepper icons are green.
+- [ ] The Settings hub card for Push links to `/admin/fcm#step-1`, `#step-2` or `#step-3` depending on what is missing; the Authentication card to `/admin/auth#step-4`; the Local sign-in card to `/admin/auth#step-1`.
+
+D. `/admin/email` (two steps: 1 SMTP server, 2 Send a test email):
+- [ ] Step 1 starts with "Required - needed to email invitations, verification links and two-factor recovery ..." and holds the form; the stepper icon is a red cross until SMTP is configured, then a green tick. Step 2 sends a test message.

@@ -34,7 +34,7 @@ def test_fcm_page_has_views_and_no_window_confirm(env):
 def test_service_account_summary_only_inside_the_hidden_done_block(env):
     html = _get(env, "/admin/fcm")
     done = html[html.index('id="sa-done"'):html.index('id="sa-status"')]
-    assert "sa-summary" in done and "sa-reinit" in done and "sa-reset-open" in done
+    assert "sa-summary" in done and "sa-reset-open" in done          # Re-initialise now lives in step 3 (Verify)
     assert "sa-text" not in done and 'type="file"' not in done and 'type="submit"' not in done
 
 

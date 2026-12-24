@@ -5,18 +5,33 @@
 {% block content %}
 <h1>Firebase setup guide</h1>
 
+<nav class="card guide-toc" id="guide-toc" aria-label="On this page">
+<h2>On this page</h2>
+<ul>
+  <li><a href="#without-firebase">The server works without Firebase</a></li>
+  <li><a href="#two-files">Two files, two jobs</a></li>
+  <li><a href="#troubleshooting">Troubleshooting (push setup)</a></li>
+  <li><a href="#advanced">Advanced notes</a></li>
+  <li><a href="#google-signin-setup">Google sign-in (optional)</a></li>
+  <li><a href="#login-security">Login security help</a></li>
+  <li><a href="#login-errors">Login error table</a></li>
+  <li><a href="#removal">Removal (Reset)</a></li>
+</ul>
+<p class="muted">This is the reference and troubleshooting page. The step-by-step setup is in the wizards: <a href="/admin/fcm#step-1">Push messaging</a>, <a href="/admin/auth#step-1">Authentication</a>, <a href="/admin/email">Email</a>.</p>
+</nav>
+
 <section class="card">
-<p>The two setup steps live on one page: <a class="button" href="/admin/fcm#step-1">Start at Push messaging settings</a>. This guide only holds the extra detail and the error help.</p>
+<p>The setup steps live in a wizard: <a class="button" href="/admin/fcm#step-1">Start at Push messaging settings</a>. This guide only holds the extra detail and the error help.</p>
 <p>Status: push is <strong id="guide-state">...</strong>.</p>
 </section>
 
-<section class="card">
+<section class="card" id="without-firebase">
 <h2>The server works without Firebase</h2>
 <p>You can run and use the web app, accounts, API tokens, webhooks and the whole API without Firebase. What does <em>not</em> work: <strong>sending messages returns <code>503 push_unavailable</code> and phones cannot be woken</strong>, because Firebase Cloud Messaging (FCM) is the only way the server can nudge a phone to fetch its send jobs. Pairing new devices needs the client options (step 1) stored as well. Configure Firebase when you want to send.</p>
 <p class="muted">Google changes console wording from time to time. The file field names (<code>project_info</code>, <code>private_key</code>, ...) are stable, and the forms on <a href="/admin/fcm">Push messaging settings</a> validate the result either way.</p>
 </section>
 
-<section class="card">
+<section class="card" id="two-files">
 <h2>Two files, two jobs</h2>
 {% include "_firebase_files_table.html" %}
 </section>
@@ -81,7 +96,7 @@
 </table>
 </section>
 
-<section class="card">
+<section class="card" id="removal">
 <h2>Removal</h2>
 <p>Both Firebase files are <strong>read-only once saved</strong>, so they cannot be changed or erased by accident. Each has its own <em>Reset</em> on <a href="/admin/fcm">Push messaging settings</a>: <em>Reset service-account key</em> (Step 2) deletes only the stored key, <em>Reset client options</em> (Step 1) deletes only the four saved values. A Reset opens an in-page confirmation that says exactly what will be deleted; you must tick <em>I understand</em> before the red <em>Yes, reset&hellip;</em> button works, and <em>Cancel</em> or <kbd>Escape</kbd> abort. Afterwards sends return <code>503 push_unavailable</code> and phones cannot be woken until you set it up again. To change a value: Reset it, then add the new file. The server also refuses to overwrite a saved value (<code>409 already_configured</code>) and refuses a Reset without the confirmation (<code>422 confirmation_required</code>). A key loaded from the <code>FCM_SERVICE_ACCOUNT</code> file is read-only in the UI: change it by editing the file (or unsetting the variable) and restarting the server.</p>
 </section>

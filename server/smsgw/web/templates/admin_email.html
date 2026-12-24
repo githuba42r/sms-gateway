@@ -1,20 +1,20 @@
 {% extends "base.html" %}
 {% set nav = 'settings' %}
+{% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
+{% set steps = [
+  {"title": "SMTP server", "kind": "required", "state": "todo", "setup_id": "email"},
+  {"title": "Send a test email", "kind": "optional", "state": "todo"}] %}
 {% block title %}Email - SMS Gateway{% endblock %}
 {% block page %}admin-email{% endblock %}
 {% block content %}
 <h1>Outgoing email (SMTP)</h1>
 {% include "_settings_tabs.html" %}
-<section class="card">
-<h2>Status</h2>
-<p>Configured: <strong id="mail-configured">...</strong> <span class="muted" id="mail-source"></span></p>
-<p><strong>Required</strong> &mdash; needed to email invitations, verification links and two-factor recovery. Without it an admin must copy invitation links by hand (stopgap) and email recovery is unavailable.</p>
-<p class="muted">Until it is set up: invitations show a link for you to copy and send yourself, new accounts are not asked to verify their address, and a lost authenticator can only be recovered with a recovery code or by an administrator.</p>
-</section>
-<section class="card">
-<h2>SMTP server</h2>
-<p class="muted">Values saved here override the <code>SMTP_*</code> environment variables. The password is stored encrypted and is never shown again.</p>
+{{ wizard_open("email", steps, "setup") }}
+
+{% call wizard_step(1, steps) %}
+<p class="purpose"><strong>Required</strong> &mdash; needed to email invitations, verification links and two-factor recovery. Without it an admin must copy invitation links by hand (stopgap) and email recovery is unavailable. Configured: <strong id="mail-configured">...</strong> <span class="muted" id="mail-source"></span></p>
 <form id="mail-form" autocomplete="off">
+  <div class="form-grid">
   <label>Host <input name="host" autocomplete="off" required></label>
   <label>Port <input name="port" inputmode="numeric" autocomplete="off" placeholder="587"></label>
   <label>Security
@@ -26,19 +26,31 @@
   </label>
   <label>Username <input name="user" autocomplete="off"></label>
   <label>Password <input name="password" type="password" autocomplete="new-password" placeholder=""></label>
+  <label>From address <input name="from" type="email" autocomplete="off" required placeholder="gateway@example.com"></label>
+  </div>
   <p class="muted" id="pw-state"></p>
   <label class="inline"><input type="checkbox" id="pw-clear"> Clear the stored password on save</label>
-  <label>From address <input name="from" type="email" autocomplete="off" required placeholder="gateway@example.com"></label>
   <div class="actions"><button type="submit">Save</button>
   <button type="button" id="mail-reset" class="secondary">Remove saved settings (use environment)</button></div>
 </form>
-</section>
-<section class="card">
-<h2>Send a test email</h2>
+{% call more() %}
+<p>Values saved here override the <code>SMTP_*</code> environment variables. The password is stored encrypted and is never shown again.</p>
+<p>Until it is set up: invitations show a link for you to copy and send yourself, new accounts are not asked to verify their address, and a lost authenticator can only be recovered with a recovery code or by an administrator.</p>
+{% endcall %}
+<p class="done-when" id="done-email" role="status" aria-live="polite">You're done when: <strong>Configured: yes</strong> shows above and step 2's test email arrives.</p>
+{% endcall %}
+
+{% call wizard_step(2, steps) %}
+<p class="purpose"><strong>What it is for:</strong> proving the settings work: the server sends one message to an address you choose.</p>
 <form id="test-form">
   <label>Send to <input name="to" type="email" autocomplete="off" required></label>
   <button type="submit">Send test email</button>
 </form>
-</section>
+<p class="done-when" role="status" aria-live="polite">You're done when: the test email arrives in that mailbox (check the spam folder if it does not).</p>
+{% endcall %}
+
+{{ wizard_close() }}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='admin_email.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_email.js') }}"></script>{% endblock %}

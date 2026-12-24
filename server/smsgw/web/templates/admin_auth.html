@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% from "_copy_bar.html" import copy_bar %}
+{% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
 {% set nav = 'settings' %}
+{% set steps = [
+  {"title": "Local sign-in and resetting an administrator password", "short": "Local sign-in", "kind": "info", "state": "complete"},
+  {"title": "Two-factor authentication and recovery", "short": "Two-factor", "kind": "info", "state": "complete"},
+  {"title": "Signup policy and invitations", "short": "Signup policy", "kind": "info", "state": "complete"},
+  {"title": "Google sign-in via Firebase Authentication", "short": "Google sign-in", "kind": "optional", "state": "todo", "setup_id": "authentication"},
+  {"title": "Login-page policy", "short": "Login-page policy", "kind": "optional", "state": "todo"}] %}
 {% block title %}Authentication - SMS Gateway{% endblock %}
 {% block page %}admin-auth{% endblock %}
 {% block bodydata %} data-server-host="{{ server_host }}"{% endblock %}
@@ -11,96 +18,100 @@
 
 <section class="card">
 <h2>Login security setup</h2>
-<p>Five short steps cover how people sign in to this server. Steps 1, 2, 3 and 5 need nothing from Google; step 4 (Google sign-in) is optional and needs a Firebase project, and step 5 offers three alternatives for making Google sign-in work in the browser. Extra detail and an error table: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>. Google changes console wording from time to time; the field names (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code>) stay the same and the form below checks what you enter.</p>
-<p class="status-line" id="auth-overall" role="status" aria-live="polite">Loading the current state&hellip;</p>
+<p>Five short steps cover how people sign in. Steps 1 to 3 need nothing from Google; 4 and 5 are optional. Open any step in any order. Error help: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>.</p>
 </section>
 
-<section class="card step" id="step-1">
-<h2>Step 1 &mdash; Local sign-in (always on)</h2>
-<p><strong>What it is for:</strong> username and password accounts. It cannot be turned off from the UI, so the server can never lock everybody out. Status: <strong id="fb-status-local">on</strong>.</p>
+{{ wizard_open("auth", steps, "setup") }}
+
+{% call wizard_step(1, steps) %}
+<p class="purpose"><strong>What it is for:</strong> username and password accounts. They are always on (status: <strong id="fb-status-local">on</strong>) and <strong>cannot be turned off</strong> from the UI, so the server can never lock everybody out.</p>
+<ul class="compact-list">
+  <li><strong>Forgot an administrator password?</strong> On the host run <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code>. It asks for the new password and clears the lockout.</li>
+  <li><strong>Administrator blocked or disabled?</strong> Run <code>docker compose exec smsgw python -m smsgw admin enable &lt;username&gt;</code> (administrator accounts only; recorded in the audit log).</li>
+</ul>
+{% call more() %}
 <ul>
   <li><strong>Administrators:</strong> the first administrator is created on the <code>/setup</code> page when the server starts empty. Passwords are at least 8 characters.</li>
   <li><strong>Users:</strong> choose a password on the signup page (step 3 decides whether it is open) or on the invitation link an administrator sends them.</li>
-  <li><strong>Forgot an administrator password?</strong> On the host, run
-    <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code>
-    (add <code>-f docker-compose.example.yml</code> if you use that file). It asks for the new password and clears the lockout.</li>
-  <li><strong>Administrator blocked or disabled (for example two administrators blocked each other)?</strong> Run
-    <code>docker compose exec smsgw python -m smsgw admin enable &lt;username&gt;</code>. It only works for administrator accounts and is recorded in the audit log.</li>
+  <li>Add <code>-f docker-compose.example.yml</code> to the commands if you use that compose file. A blocked administrator can happen when, for example, two administrators blocked each other.</li>
   <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> clears it at once.</li>
 </ul>
+{% endcall %}
 <p class="done-when" id="done-local" role="status" aria-live="polite">You're done when: you can sign out and sign back in with your username and password, and you know the two CLI commands above.</p>
-</section>
+{% endcall %}
 
-<section class="card step" id="step-2">
-<h2>Step 2 &mdash; Two-factor authentication (TOTP) for local accounts</h2>
-<p><strong>What it is for:</strong> a second check (a 6-digit code from an authenticator app) after the password. It is opt-in, per account. Google accounts rely on Google's own 2-step verification instead.</p>
-<ol>
+{% call wizard_step(2, steps) %}
+<p class="purpose"><strong>What it is for:</strong> a second check (a 6-digit code from an authenticator app) after the password. It is opt-in, per account. Google accounts rely on Google's own 2-step verification instead.</p>
+<ol class="compact-list">
   <li>Sign in as the account that wants it and open <a href="/account/security">Account security</a> (<code>/account/security</code>, the <em>Security</em> link at the top of every page).</li>
-  <li>Press <em>Set up an authenticator</em>, scan the QR code with an authenticator app (Google Authenticator, Aegis, 1Password, ...), then type the 6-digit code and press <em>Activate</em>.</li>
+  <li>Press <em>Set up an authenticator</em>, scan the QR code, type the 6-digit code and press <em>Activate</em>.</li>
   <li>Save the <strong>10 recovery codes</strong> shown next. They are displayed <strong>once</strong>; each works one time.</li>
 </ol>
-<p><strong>Lost the authenticator?</strong> Use a recovery code on the sign-in code screen (tick &ldquo;Use a recovery code instead&rdquo;). With no codes left: if this server can send email (<a href="/admin/email">Email settings</a>, step 3 below) the sign-in screen offers an emailed recovery link to the account's verified address; otherwise an administrator runs <code>docker compose exec smsgw python -m smsgw admin disable-totp &lt;username&gt;</code>, or presses <em>Disable 2FA</em> on that user in <a href="/admin/users">Users</a>.</p>
-<p><strong>What you, as administrator, can and cannot see:</strong> the Users list shows only whether two-factor is on or off for each account and lets you switch it off for someone locked out. Secrets, codes and recovery codes are never shown to anyone, including you.</p>
+{% call more() %}
+<p><strong>Lost the authenticator?</strong> Use a recovery code on the sign-in code screen (tick &ldquo;Use a recovery code instead&rdquo;). With no codes left: if this server can send email (<a href="/admin/email">Email settings</a>) the sign-in screen offers an emailed recovery link to the account's verified address; otherwise an administrator runs <code>docker compose exec smsgw python -m smsgw admin disable-totp &lt;username&gt;</code>, or presses <em>Disable 2FA</em> on that user in <a href="/admin/users">Users</a>.</p>
+<p><strong>What you, as administrator, can and cannot see:</strong> the Users list shows only whether two-factor is on or off for each account and lets you switch it off for someone locked out. Secrets, codes and recovery codes are never shown to anyone, including you. Any authenticator app works (Google Authenticator, Aegis, 1Password, ...).</p>
+{% endcall %}
 <p class="done-when" id="done-totp" role="status" aria-live="polite">You're done when: <a href="/account/security">Account security</a> says two-factor is <strong>on</strong> for your account and your recovery codes are stored somewhere safe.</p>
-</section>
+{% endcall %}
 
-<section class="card step" id="step-3">
-<h2>Step 3 &mdash; Signup policy and invitations</h2>
-<p><strong>What it is for:</strong> who may get an account, and whether you must approve them. It applies to local signups and to first-time Google sign-ins alike. Changes apply immediately, no restart.</p>
+{% call wizard_step(3, steps) %}
+<p class="purpose"><strong>What it is for:</strong> who may get an account, and whether you must approve them. It applies to local signups and first-time Google sign-ins alike. Changes apply immediately, no restart.</p>
 <form id="signup-form">
   <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
   <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
   <button type="submit">Save policy</button>
 </form>
+{% call more() %}
 <ul>
   <li><strong>Signup off:</strong> create accounts yourself with <em>Create / invite user</em> on <a href="/admin/users">Users</a> (username, email, role) and <em>Create invitation</em>. The person opens the one-time invitation link and sets a password (or continues with Google when step 4 is on).</li>
   <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; <em>Resend</em> replaces it.</li>
   <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press <em>Approve</em>. Until then they cannot sign in.</li>
 </ul>
+{% endcall %}
 <p class="done-when" id="done-signup" role="status" aria-live="polite">You're done when: this line states the policy you want.</p>
-</section>
+{% endcall %}
 
-<section class="card step" id="step-4">
-<h2>Step 4 &mdash; Google sign-in via Firebase Authentication (optional)</h2>
-<p><strong>What it is for:</strong> a <em>Sign in with Google</em> button on the login page. It is separate from push messages (FCM), but the <strong>same Firebase project</strong> may serve both. Status: <strong id="fb-status">...</strong>. Only the public web config is stored here (a Web app's <code>apiKey</code> is not a secret).</p>
-<p class="muted" id="step4-links-note">Save the project ID below and the links jump straight into your project; until then they open the Firebase console and you pick the project there.</p>
-<h3>4a &mdash; In the Firebase console</h3>
-<ol>
-  <li>Open the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> and select your project (create one with <em>Add project</em> if you have none).</li>
-  <li><a id="lnk-providers" href="https://console.firebase.google.com/project/_/authentication/providers" target="_blank" rel="noopener noreferrer">Build &rarr; Authentication</a>: press <strong>Get started</strong> if you see it, then open the <strong>Sign-in method</strong> tab, choose <strong>Google</strong>, switch <strong>Enable</strong> on, pick a <strong>project support email</strong> and press <strong>Save</strong>.</li>
-  <li><a id="lnk-general" href="https://console.firebase.google.com/project/_/settings/general" target="_blank" rel="noopener noreferrer">Gear icon &rarr; Project settings &rarr; General</a> &rarr; scroll to <strong>Your apps</strong> &rarr; press the <strong>Web</strong> icon <code>&lt;/&gt;</code> &rarr; give it any nickname (hosting is not needed) &rarr; <strong>Register app</strong>. Keep the page open: it shows a <code>firebaseConfig</code> block.</li>
-  <li>Copy <code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code> and (optional) <code>messagingSenderId</code> into the form in 4b.</li>
-  <li><a id="lnk-domains" href="https://console.firebase.google.com/project/_/authentication/settings" target="_blank" rel="noopener noreferrer">Authentication &rarr; Settings</a> &rarr; <strong>Authorized domains</strong> &rarr; <strong>Add domain</strong> &rarr; enter <code id="server-host">this server's host name</code>. <code>localhost</code> is there by default; any real host name must be added or sign-in fails with <code>auth/unauthorized-domain</code>.</li>
+{% call wizard_step(4, steps) %}
+<p class="purpose"><strong>What it is for:</strong> a <em>Sign in with Google</em> button on the login page. It is separate from push messages, but the <strong>same Firebase project</strong> may serve both. Status: <strong id="fb-status">...</strong>. Only the public web config is stored (a Web app's <code>apiKey</code> is not a secret).</p>
+<ol class="compact-list">
+  <li>Open the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> and select your project (<em>Add project</em> if you have none).</li>
+  <li><a id="lnk-providers" href="https://console.firebase.google.com/project/_/authentication/providers" target="_blank" rel="noopener noreferrer">Build &rarr; Authentication</a>: <strong>Get started</strong>, open the <strong>Sign-in method</strong> tab, choose <strong>Google</strong>, switch <strong>Enable</strong> on, pick a <strong>project support email</strong>, <strong>Save</strong>.</li>
+  <li><a id="lnk-general" href="https://console.firebase.google.com/project/_/settings/general" target="_blank" rel="noopener noreferrer">Project settings &rarr; General</a> &rarr; <strong>Your apps</strong> &rarr; the <strong>Web</strong> icon <code>&lt;/&gt;</code> &rarr; any nickname &rarr; <strong>Register app</strong>. Its <code>firebaseConfig</code> block holds the values for the form below.</li>
+  <li><a id="lnk-domains" href="https://console.firebase.google.com/project/_/authentication/settings" target="_blank" rel="noopener noreferrer">Authentication &rarr; Settings</a> &rarr; <strong>Authorized domains</strong> &rarr; <strong>Add domain</strong> &rarr; <code id="server-host">this server's host name</code> (without it sign-in fails with <code>auth/unauthorized-domain</code>).</li>
 </ol>
-<div class="note-box" id="which-key">
-<strong>Which key is which:</strong> the <strong>Web API key</strong> in the <code>firebaseConfig</code> of a <em>Web</em> app (this step) is not the Android key <code>current_key</code> in <code>google-services.json</code> (the push setup on <a href="/admin/fcm">Push messaging</a>). They are different keys; do not paste one where the other belongs.
-</div>
-<h3>4b &mdash; Give the config to the server</h3>
 <form id="fb-form" autocomplete="off">
+  <div class="form-grid">
   <label>Project ID <input name="project_id" autocomplete="off" placeholder="my-project-1234"></label>
   <label>apiKey <input name="apiKey" autocomplete="off" placeholder="the Web API key"></label>
   <label>authDomain <input name="authDomain" autocomplete="off" placeholder="my-project-1234.firebaseapp.com"></label>
   <label>appId <input name="appId" autocomplete="off" placeholder="1:123456789:web:abcdef"></label>
   <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
+  </div>
   <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in (&ldquo;Firebase authentication&rdquo;)</label>
   <button type="submit">Save</button>
 </form>
 <p class="done-when" id="done-gconfig" role="status" aria-live="polite">You're done when: &ldquo;Web config saved &mdash; project &lt;id&gt;&rdquo; shows here.</p>
 <p class="done-when" id="done-genabled" role="status" aria-live="polite">You're done when: &ldquo;Firebase authentication is on&rdquo; shows here (tick <em>Enable</em> and save).</p>
 <p class="done-when" id="done-glogin" role="status" aria-live="polite">You're done when: the login page shows <strong>Sign in with Google</strong> (open <a href="/login" target="_blank" rel="noopener">/login</a> in a private window to check).</p>
+{% call more() %}
+<p class="muted">Google changes console wording from time to time; the field names (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code>) stay the same and the form checks what you enter.</p>
+<p class="muted" id="step4-links-note">Save the project ID above and the console links jump straight into your project; until then they open the Firebase console and you pick the project there. Press the web <code>&lt;/&gt;</code> icon only for a <em>Web</em> app (hosting is not needed). <code>localhost</code> is an authorized domain by default; any real host name must be added.</p>
+<div class="note-box" id="which-key">
+<strong>Which key is which:</strong> the <strong>Web API key</strong> in the <code>firebaseConfig</code> of a <em>Web</em> app (this step) is not the Android key <code>current_key</code> in <code>google-services.json</code> (the push setup on <a href="/admin/fcm">Push messaging</a>). They are different keys; do not paste one where the other belongs.
+</div>
 <h3>How Google users get an account</h3>
 <ul>
   <li>A first-time Google user is created as a new account under the signup policy of step 3 (closed signup: refused with &ldquo;signups are closed&rdquo;; approval on: waits for you).</li>
   <li>A Google email <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, and only through its verified email.</li>
   <li>The Firebase project must match the one saved here: a token from another project is rejected.</li>
 </ul>
-</section>
+{% endcall %}
+{% endcall %}
 
-<section class="card step" id="step-5">
-<h2>Step 5 &mdash; The login page's security policy: three alternatives for Google sign-in</h2>
-<p><strong>Why this step exists:</strong> every page of this server is sent with a strict Content-Security-Policy (CSP), the browser's rule list for what a page may load. On <code>/login</code> the policy is only as wide as the app needs for its own Firebase code, but Google's popup helper script comes from <code>https://apis.google.com</code>, which the strict <code>script-src 'self'</code> does <strong>not</strong> allow. This server never loosens that by itself: you choose below, and any change is made at your reverse proxy, not in the app.</p>
+{% call wizard_step(5, steps) %}
+<p class="purpose"><strong>Why this step exists:</strong> Google's sign-in script comes from <code>https://apis.google.com</code>, which the strict Content-Security-Policy (CSP) on <code>/login</code> does <strong>not</strong> allow. This server never loosens that by itself: you choose below, and any change is made at your reverse proxy.</p>
 <table class="filetable" id="csp-picker">
-  <caption>Which alternative should I pick?</caption>
+  <caption>Which alternative should I pick? (Without JavaScript all three are listed below.)</caption>
   <thead><tr><th>Your situation</th><th>Pick</th></tr></thead>
   <tbody>
     <tr><td>I do not need Google sign-in (or I am not sure yet)</td><td><a href="#alt-local">Alternative 1: Local sign-in only</a></td></tr>
@@ -109,60 +120,68 @@
   </tbody>
 </table>
 
-<div id="alt-local">
+<div id="alt-choices" data-choices>
+<div class="alt-choice" id="alt-local">
 <h3>Alternative 1 &mdash; Local sign-in only (the default)</h3>
-<p><strong>Recommended when</strong> you do not need Google sign-in. This is the simplest and safest choice and what you have unless you do something else.</p>
-<ul>
-  <li>Leave <em>Enable Google sign-in</em> in step 4 switched off (or never configure step 4). The login page then shows only username and password, and its policy stays the strict one for every page:
-    {{ copy_bar("strict","strict policy","conf-strict") }}
-    <pre class="snippet" id="conf-strict"><code>{{ csp_strict }}</code></pre></li>
-  <li>Nothing to install or change on the proxy.</li>
-</ul>
+<p><strong>Recommended when</strong> you do not need Google sign-in: leave <em>Enable Google sign-in</em> in step 4 off. Nothing to change on the proxy; the strict policy stays:</p>
+{{ copy_bar("strict","strict policy","conf-strict") }}
+<pre class="snippet" id="conf-strict"><code>{{ csp_strict }}</code></pre>
 </div>
 
-<div id="alt-proxy">
+<div class="alt-choice" id="alt-proxy">
 <h3>Alternative 2 &mdash; Allow Google on the login page via your reverse proxy</h3>
-<p><strong>Recommended when</strong> this is a production server and you want <em>Sign in with Google</em>. The app keeps sending its own policy for <code>/login</code>; your reverse proxy <strong>replaces</strong> that one header for <code>/login</code> only. Choose your proxy in the tabs below.</p>
-<p><strong>What the app sends today</strong> on <code>/login</code> once step 4 is switched on and the Firebase SDK is vendored (every other page keeps the strict policy shown in alternative 1):</p>
+<p><strong>Recommended when</strong> this is a production server and you want <em>Sign in with Google</em>: your proxy <strong>replaces</strong> the app's policy header for <code>/login</code> only.</p>
+<p><strong>The app sends today</strong> on <code>/login</code> (step 4 on):</p>
 {{ copy_bar("google","current /login policy","conf-google") }}
 <pre class="snippet" id="conf-google"><code>{{ csp_google }}</code></pre>
-<p><strong>What your proxy should send instead</strong> for <code>/login</code> only. It is the policy above with exactly one change: <code>https://apis.google.com</code> added to <code>script-src</code> (<code>frame-src</code> already names your <code>authDomain</code>, taken from step 4b{% if csp_override and '<authDomain>' in csp_override %}; the text <code>&lt;authDomain&gt;</code> below stands for it until you save step 4b{% endif %}):</p>
+<p><strong>Your proxy should send instead</strong>, for <code>/login</code> only: the same plus <code>https://apis.google.com</code> in <code>script-src</code> (<code>frame-src</code> names your <code>authDomain</code> from step 4{% if csp_override and '<authDomain>' in csp_override %}; <code>&lt;authDomain&gt;</code> stands for it until you save step 4{% endif %}):</p>
 {{ copy_bar("override","replacement policy","conf-override") }}
 <pre class="snippet" id="conf-override"><code>{{ csp_override }}</code></pre>
 <div class="note-box" id="csp-intersection">
-<strong>Replace the header, do not add a second one.</strong> Browsers enforce <em>all</em> Content-Security-Policy headers of a response together: the page may only do what <em>every</em> policy allows (the intersection). A proxy that merely adds a second header therefore loosens nothing, and the console keeps showing the same refusal. The proxy must hide or remove the header from the app and send its own.
+<strong>Replace the header, do not add a second one:</strong> browsers enforce <em>all</em> policy headers together, so an added second header loosens nothing.
 </div>
 {% include "_proxy_tabs.html" %}
 <div class="note-box" id="proxy-maintenance">
-<strong>Two things to remember about this override:</strong> it hard-codes your <code>authDomain</code> (the <code>frame-src</code> host), so update the proxy whenever the <code>authDomain</code> in step 4 changes; and it keeps <code>/login</code> loosened even after Google sign-in is switched off, so remove the <code>/login</code> block (or the header override) from the proxy at that point.
+<strong>Remember:</strong> the override hard-codes your <code>authDomain</code> (update the proxy if it changes) and stays loosened after Google sign-in is switched off (remove it then).
 </div>
 <h4>Check it</h4>
 {{ copy_bar("check","check commands","conf-check") }}
 <pre class="snippet" id="conf-check"><code>curl -sI https://your-host/login  | grep -i content-security   # exactly ONE line, script-src 'self' https://apis.google.com
 curl -sI https://your-host/signup | grep -i content-security   # the strict policy, unchanged</code></pre>
-<p><strong>The risks you accept:</strong> scripts from <code>https://apis.google.com</code> may run on the login page, in this server's origin, with access to what that page holds (the typed password and the login form). Google is a large, trusted party and Firebase's own sample setup needs this, but it is third-party code on the page where people enter credentials. That is why you allow it <strong>only for <code>/login</code></strong>: the signed-in pages (messages, devices, tokens, admin) never get it, and that is what the proxy rule limits. To <strong>revert</strong>, delete the override block from the proxy and reload it; the app's strict policy is then in force again at once, with nothing to change in the app.</p>
 </div>
 
-<div id="alt-localhost">
+<div class="alt-choice" id="alt-localhost">
 <h3>Alternative 3 &mdash; Try it on your own machine (localhost)</h3>
-<p><strong>Recommended when</strong> you want to test Google sign-in before deploying anything. It starts a throwaway proxy on a second port that applies the same override; your server on port 8080 keeps its strict policy. Nothing is installed besides a Docker image, and nothing in this repository changes.</p>
-<ol>
-  <li>Run this server on your own computer as usual (it listens on <code>http://localhost:8080</code>) and finish step 4 (project, Web app config, <em>Enable</em>).</li>
-  <li>In another terminal run one command (Linux; on macOS or Windows replace <code>--network host</code> with <code>-p 8081:8081</code> and <code>127.0.0.1:8080</code> with <code>host.docker.internal:8080</code>):
+<p><strong>Recommended when</strong> you want to test Google sign-in before deploying: a throwaway proxy on port 8081 applies the override.</p>
+<ol class="compact-list">
+  <li>Run this server locally (<code>http://localhost:8080</code>) and finish step 4.</li>
+  <li>In another terminal run one command (Linux; macOS and Windows differ, see <em>More detail</em>):
 {{ copy_bar("localhost","docker command","conf-localhost") }}
 <pre class="snippet" id="conf-localhost"><code>docker run --rm --network host caddy:2-alpine caddy reverse-proxy --from :8081 --to 127.0.0.1:8080 --header-down "Content-Security-Policy: {{ csp_override }}"</code></pre></li>
-  <li>Open <a href="http://localhost:8081/login" target="_blank" rel="noopener noreferrer">http://localhost:8081/login</a> (not 8080) and press <em>Sign in with Google</em>. <code>localhost</code> is already in Firebase's <strong>Authorized domains</strong> list, so nothing needs adding there.</li>
-  <li>Stop the proxy with Ctrl+C. Port 8081 applies the policy to every page it serves, which is fine for a test and not for anything else.</li>
+  <li>Open <a href="http://localhost:8081/login" target="_blank" rel="noopener noreferrer">http://localhost:8081/login</a> (not 8080) and press <em>Sign in with Google</em>. Stop it with Ctrl+C.</li>
 </ol>
 </div>
+</div>
 
+{% call more() %}
+<p><strong>Why a second header does nothing:</strong> Browsers enforce <em>all</em> Content-Security-Policy headers of a response together (the intersection): the page may only do what every policy allows. Exactly one policy header must reach the browser for <code>/login</code>: the proxy must hide or remove the app's header and send its own. Every page of this server carries a strict policy; on <code>/login</code> it is only as wide as the app needs for its own Firebase code.</p>
+<p><strong>The risks you accept with alternative 2:</strong> scripts from <code>https://apis.google.com</code> may run on the login page, in this server's origin, with access to what that page holds (the typed password and the login form). Google is a large, trusted party and Firebase's own sample setup needs this, but it is third-party code on the page where people enter credentials. That is why you allow it <strong>only for <code>/login</code></strong>: the signed-in pages (messages, devices, tokens, admin) never get it, and that is what the proxy rule limits. To <strong>revert</strong>, delete the override block from the proxy and reload it; the app's strict policy is then in force again at once, with nothing to change in the app.</p>
+<p><strong>Alternative 3 in detail:</strong> on macOS or Windows replace <code>--network host</code> with <code>-p 8081:8081</code> and <code>127.0.0.1:8080</code> with <code>host.docker.internal:8080</code>. <code>localhost</code> is already in Firebase's <strong>Authorized domains</strong> list, so nothing needs adding there. Nothing is installed besides a Docker image and nothing in this repository changes. Port 8081 applies the policy to every page it serves, which is fine for a test and not for anything else.</p>
 <h3>What you see when the policy blocks Google</h3>
 <ul>
   <li><strong>Symptom:</strong> with Google sign-in switched on and the policy still strict, the browser console (F12) shows <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> because it violates the Content Security Policy, on <strong>every</strong> load of <code>/login</code>. Pressing <em>Sign in with Google</em> then does nothing or shows &ldquo;Google sign-in failed&rdquo;. <strong>Local login still works</strong> throughout.</li>
   <li><strong>Google is contacted on every visit to <code>/login</code>.</strong> With Google sign-in switched on, the login page initialises the Firebase SDK as soon as it loads (so the popup can open from your click): the browser contacts Google (the <code>authDomain</code> helper frame and the sign-in script) on page load, before anyone presses the button. Under the strict policy that attempt is blocked and logs one CSP error in the console per load; local login still works. If you do not want any contact with Google from the login page, leave Google sign-in off (Alternative 1).</li>
   <li>Two policy headers in one response, a proxy rule that does not match <code>/login</code>, and <code>auth/unauthorized-domain</code> are in the <a href="/admin/firebase-guide#login-security">troubleshooting table</a>.</li>
 </ul>
-<p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you have picked one alternative. For alternatives 2 and 3 the check above shows exactly one policy header on <code>/login</code> containing <code>https://apis.google.com</code> in <code>script-src</code>, and <em>Sign in with Google</em> opens the Google popup.</p>
+{% endcall %}
+<p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you picked one alternative; for 2 and 3 the check above shows exactly one policy header on <code>/login</code> with <code>https://apis.google.com</code> in <code>script-src</code>, and <em>Sign in with Google</em> opens the popup.</p>
+{% endcall %}
+
+{{ wizard_close() }}
+
+<section class="card">
+<h2>Current state</h2>
+<p class="status-line" id="auth-overall" role="status" aria-live="polite">Loading the current state&hellip;</p>
 </section>
 
 <section class="card">
@@ -170,7 +189,10 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 <p>The error table (<code>auth/unauthorized-domain</code>, <code>auth/operation-not-allowed</code>, popup blocked, invalid API key, project mismatch, blocked scripts, pending approval, wrong 2FA code, lock-out) is on the <a href="/admin/firebase-guide#login-security">Firebase guide</a>.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='authsteps.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_alts.js') }}"></script>
+<script src="{{ url_for('web.static', filename='authsteps.js') }}"></script>
 <script src="{{ url_for('web.static', filename='admin_auth.js') }}"></script>
 <script src="{{ url_for('web.static', filename='proxytabs.js') }}"></script>
 <script src="{{ url_for('web.static', filename='copyblock.js') }}"></script>

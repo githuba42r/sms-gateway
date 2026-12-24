@@ -77,10 +77,20 @@
       : s && s.source
       ? "A service account is " + (s.source === "file" ? "configured" : "stored") + " but cannot be used (see step 2)."
       : "Not configured yet. Complete step 1 and step 2.";
-    return { step1: step1, step2: step2, allDone: allDone, overall: overall, projectId: projectId, warning: warning, links: deepLinks(projectId) };
+    // step 3 (Verify): both files in AND Google has accepted the key (just now, or the last remembered check was ok)
+    var checkedOk = !!(c.validatedNow || (lc && lc.ok === true));
+    var step3 = allDone && checkedOk && !step2.failed
+      ? { done: true, text: "✓ Setup complete" + DASH + "Google accepted the key (project " + saProject + "). Pairing a phone comes later." }
+      : { done: false, text: "Not done yet: both files saved and Re-initialise ends with a ✓." };
+    return { step1: step1, step2: step2, step3: step3, allDone: allDone, overall: overall, projectId: projectId, warning: warning, links: deepLinks(projectId) };
   }
 
-  var api = { validProjectId: validProjectId, deepLinks: deepLinks, stepsView: stepsView };
+  // The wizard stepper's status per step (same {kind, state} shape as GET /api/v1/admin/setup-status items).
+  function wizardStatuses(v) {
+    return [v.step1, v.step2, v.step3].map(function (x) { return { kind: "required", state: x.done ? "complete" : "todo" }; });
+  }
+
+  var api = { validProjectId: validProjectId, deepLinks: deepLinks, stepsView: stepsView, wizardStatuses: wizardStatuses };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGFcmSteps = api; }
 })(this);

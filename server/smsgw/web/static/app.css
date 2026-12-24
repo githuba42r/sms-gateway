@@ -145,3 +145,48 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .copybar .copy-btn { font-weight: 600; }
 .copybar .copy-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .copymsg.ok { color: var(--ok); font-weight: 600; }
+
+/* Task 30: setup wizards. Nothing below hides content unless the root carries .is-ready (set by admin_wizard.js): without
+   JavaScript the steps stay stacked, each under its own heading. The other steps are hidden with the `hidden` attribute. */
+.wizard-steps { list-style: none; margin: 0 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; counter-reset: none; }
+.wizard-steps li { flex: 1 1 11rem; min-width: 0; }
+.wizard-steps li a { display: flex; align-items: center; gap: .45rem; height: 100%; padding: .5rem .7rem; text-decoration: none;
+  color: var(--fg); background: var(--card); border: 2px solid var(--line); border-radius: 8px; }
+.wizard-steps li a:hover { border-color: var(--accent); }
+.wizard-steps li a:focus-visible, .wizard-heading:focus-visible, .wizard-select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wizard-steps .wizard-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
+  border-radius: 50%; border: 2px solid currentColor; font-size: .85rem; font-weight: 700; }
+.wizard-steps .wizard-title { flex: 1; min-width: 0; font-size: .9rem; line-height: 1.25; overflow-wrap: break-word; hyphens: auto; }
+.wizard-steps .setup-icon { flex: none; font-size: 1.15rem; }
+.wizard-steps li.is-complete a { border-color: var(--setup-ok); }
+.wizard-steps li.is-todo a { border-color: var(--setup-bad); }
+.wizard-steps li.is-optional a { border-color: var(--setup-opt); }
+.wizard-steps li.is-current a { background: var(--bg); box-shadow: 0 3px 0 var(--accent); font-weight: 700; }
+.wizard-steps li.is-current .wizard-num { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.wizard:not(.is-ready) .wizard-compact, .wizard.is-ready .wizard-compact { display: none; }
+.wizard-heading { margin: 0 0 .5rem; font-size: 1.15rem; }
+.wizard-heading:focus { outline: none; }
+.wizard-panel p.purpose { margin: .25rem 0 .75rem; }
+.wizard-pager { display: flex; justify-content: space-between; gap: .75rem; margin: 0 0 1rem; }
+.wizard:not(.is-ready) .wizard-pager { display: none; }
+.wizard.is-ready .wizard-panel:not([hidden]) { animation: wizard-in .18s ease-out; }
+@keyframes wizard-in { from { opacity: .4; } to { opacity: 1; } }
+details.more { margin: .6rem 0; border: 1px solid var(--line); border-radius: 6px; padding: .35rem .75rem; }
+details.more > summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: .15rem 0; }
+details.more[open] > summary { margin-bottom: .4rem; }
+details.more summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.form-grid { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.compact-list { margin: .25rem 0 .5rem; padding-left: 1.3rem; } .compact-list li { margin: .15rem 0; }
+.guide-toc ul { columns: 2; margin: .25rem 0; padding-left: 1.2rem; } .guide-toc li { margin: .2rem 0; }
+@media (max-width: 40rem) {
+  .wizard.is-ready .wizard-steps { display: none; }
+  .wizard.is-ready .wizard-compact { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; margin: 0 0 1rem; }
+  .wizard-compact-text { font-weight: 700; }
+  .wizard-compact { min-width: 0; }
+  .wizard-select { flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; margin-top: 0; }
+  .wizard-pager button { flex: 1; }
+  .guide-toc ul { columns: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .wizard.is-ready .wizard-panel:not([hidden]) { animation: none; } .wizard-steps li a { transition: none; } }
+#csp-picker tr.is-chosen td { background: var(--bg); font-weight: 600; }
+#csp-picker a[aria-current="true"] { text-decoration-thickness: 2px; }

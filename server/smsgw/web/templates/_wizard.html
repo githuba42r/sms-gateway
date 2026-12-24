@@ -1,0 +1,55 @@
+{# The shared setup wizard (Task 30): a stepper along the top, ONE step shown at a time, Back / Next below.
+   Usage in a page:
+     {% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
+     {% set steps = [{"title": "...", "kind": "required|optional|info", "state": "complete|todo", "setup_id": "push"}, ...] %}
+     {{ wizard_open("fcm", steps, "setup") }}
+       {% call wizard_step(1, steps) %} ...step content, ending with its "You're done when" line... {% endcall %}
+     {{ wizard_close() }}
+   Without JavaScript nothing here is hidden: the stepper is a list of links to the stacked steps, the Back/Next buttons and
+   the narrow-screen selector stay hidden, and every step shows under its own heading. static/admin_wizard.js adds
+   `is-ready` to the root; only then does app.css hide the other steps (the `hidden` attribute is set by the script).
+   Status icons follow the Settings hub: green tick = complete, red cross = required and to do, blue diamond = optional.
+   mode "setup": the script fills the status of steps carrying a setup_id from GET /api/v1/admin/setup-status; any other
+   mode: the page script calls SGWizards[id].setStatus(i, {kind, state}) and settle(). #}
+{% macro wizard_open(wid, steps, mode="") -%}
+<div class="wizard" data-wizard="{{ wid }}"{% if mode %} data-wizard-status="{{ mode }}"{% endif %}>
+<nav class="wizard-nav" aria-label="Setup steps">
+<ol class="wizard-steps">
+{%- for s in steps %}
+  <li><a href="#step-{{ loop.index }}" data-step="{{ loop.index }}"><span class="wizard-num">{{ loop.index }}</span> <span class="wizard-title">{{ s.short or s.title }}</span> <span class="setup-icon" aria-hidden="true"></span><span class="visually-hidden wizard-status"></span></a></li>
+{%- endfor %}
+</ol>
+<div class="wizard-compact">
+  <span class="wizard-compact-text">Step 1 of {{ steps|length }}</span>
+  <label class="visually-hidden" for="wizard-select-{{ wid }}">Go to step</label>
+  <select class="wizard-select" id="wizard-select-{{ wid }}">
+  {%- for s in steps %}<option value="{{ loop.index0 }}">{{ loop.index }}. {{ s.short or s.title }}</option>{% endfor -%}
+  </select>
+</div>
+</nav>
+<div class="wizard-panels">
+{%- endmacro %}
+
+{% macro wizard_step(n, steps) -%}
+{%- set s = steps[n - 1] -%}
+<section class="card step wizard-panel" id="step-{{ n }}" data-title="{{ s.title }}" data-short="{{ s.short or s.title }}" data-kind="{{ s.kind }}" data-state="{{ s.state }}"{% if s.setup_id %} data-setup-id="{{ s.setup_id }}"{% endif %}>
+<h2 class="wizard-heading" tabindex="-1">Step {{ n }} of {{ steps|length }} &mdash; {{ s.title }}</h2>
+{{ caller() }}
+</section>
+{%- endmacro %}
+
+{% macro wizard_close() -%}
+</div>
+<div class="wizard-pager">
+  <button type="button" class="secondary wizard-back">Back</button>
+  <button type="button" class="wizard-next">Next</button>
+</div>
+</div>
+{%- endmacro %}
+
+{# Long explanations and troubleshooting: collapsed by default so the default view of a step stays short. #}
+{% macro more(label="More detail") -%}
+<details class="more"><summary>{{ label }}</summary>
+{{ caller() }}
+</details>
+{%- endmacro %}

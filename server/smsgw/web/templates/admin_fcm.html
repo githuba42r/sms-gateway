@@ -1,47 +1,57 @@
 {% extends "base.html" %}
 {% set nav = 'settings' %}
 {% from "_reset_panel.html" import reset_panel with context %}
+{% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
+{% set steps = [
+  {"title": "Client options (google-services.json)", "short": "Client options", "kind": "required", "state": "todo"},
+  {"title": "Service-account key", "kind": "required", "state": "todo"},
+  {"title": "Verify", "kind": "required", "state": "todo", "setup_id": "push"}] %}
 {% block title %}Push (FCM) - SMS Gateway{% endblock %}
 {% block page %}admin-fcm{% endblock %}
 {% block content %}
 <h1>Push notifications (self-hosted Firebase)</h1>
 {% include "_settings_tabs.html" %}
 <section class="card">
-<h2>Status</h2>
-<p>Configured: <strong id="fcm-configured">...</strong></p>
-<p>Project ID: <strong id="fcm-project">-</strong> <span class="muted" id="fcm-source"></span></p>
-<p class="status-line" id="overall-status" role="status" aria-live="polite">Not configured yet. Complete step 1 and step 2.</p>
-</section>
-<section class="card">
-<h2>Setup in two steps</h2>
-<p>Firebase hands out two JSON files that look alike. Each goes into its own step below. The server works without Firebase; it just cannot wake phones to send messages until both steps are done. Extra detail and error help: <a href="/admin/firebase-guide">Firebase guide</a>. Google changes console wording from time to time; the file field names stay the same and the forms below check what you give them.</p>
+<h2>Setup in three steps</h2>
+<p>Firebase hands out two JSON files that look alike; each goes into its own step, then step 3 checks it. The server works without Firebase; it just cannot wake phones to send messages until all three are done. Error help: <a href="/admin/firebase-guide">Firebase guide</a>.</p>
+{% call more() %}
+<p>Google changes console wording from time to time; the file field names stay the same and the forms below check what you give them.</p>
 {% include "_firebase_files_table.html" %}
+{% endcall %}
 </section>
 
-<section class="card step" id="step-1">
-<h2>Step 1 &mdash; Client options (public) from <code>google-services.json</code></h2>
-<p><strong>What it is for:</strong> four public identifiers that the server hands to each phone when it pairs, so the phone app talks to your Firebase project.</p>
+{{ wizard_open("fcm", steps, "fcm") }}
+
+{% call wizard_step(1, steps) %}
+<p class="purpose"><strong>What it is for:</strong> four public identifiers that the server hands to each phone when it pairs, so the phone app talks to your Firebase project.</p>
 <div id="opts-edit">
+<ol class="compact-list">
+  <li>In the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> open the gear icon &rarr; <strong>Project settings</strong> &rarr; <strong>General</strong> &rarr; <strong>Your apps</strong> and select the Android app (none? <em>Add app</em> &rarr; Android, package <code>com.a42r.smsgateway</code>), then press its <strong><code>google-services.json</code></strong> button.</li>
+  <li>Back here, choose the file below &mdash; it loads at once &mdash; or paste its contents and press <em>Load</em>. Check the four values and press <em>Save client options</em>.</li>
+</ol>
+{% call more() %}
 <ol>
   <li>Open the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> and select your project (create one with <em>Add project</em> if you have none; Analytics is not needed).</li>
   <li>Click the <strong>gear icon</strong> (top left, next to <em>Project Overview</em>) &rarr; <strong>Project settings</strong> &rarr; the <strong>General</strong> tab.</li>
   <li>Scroll down to the <strong>Your apps</strong> card and select the Android app. <strong>No Android app listed?</strong> Press <em>Add app</em> &rarr; Android, enter the package name <code>com.a42r.smsgateway</code>, then skip the remaining wizard screens (Next, Next, Continue to console).</li>
   <li>In that app's card press the <strong><code>google-services.json</code></strong> button to download the file.</li>
-  <li>Back here, choose the file below &mdash; it loads at once &mdash; or paste its contents and press <em>Load</em>. Your browser reads it and fills the four fields; nothing else leaves your browser. (Pressing <em>Load</em> with the paste box empty simply re-reads the file you chose.)</li>
-  <li>Check the values and press <em>Save client options</em>.</li>
+  <li>Your browser reads the file and fills the four fields; nothing else leaves your browser. (Pressing <em>Load</em> with the paste box empty simply re-reads the file you chose.)</li>
 </ol>
+{% endcall %}
 <div id="gs-load">
   <label>Choose google-services.json <input type="file" id="gs-file" accept="application/json,.json"></label>
-  <label>or paste its contents <textarea id="gs-text" rows="4" spellcheck="false" autocomplete="off" placeholder='{"project_info": ... }'></textarea></label>
+  <label>or paste its contents <textarea id="gs-text" rows="3" spellcheck="false" autocomplete="off" placeholder='{"project_info": ... }'></textarea></label>
   <button type="button" id="gs-apply">Load from google-services.json</button>
   <p class="inline-status" id="gs-status" role="status" aria-live="polite"><span id="gs-status-text"></span></p>
 </div>
 <h3>Review the values</h3>
 <form id="opts-form">
+  <div class="form-grid">
   <label>projectId <input name="projectId" autocomplete="off"></label>
   <label>applicationId <input name="applicationId" autocomplete="off" placeholder="1:1234567890:android:abc123"></label>
   <label>apiKey <input name="apiKey" autocomplete="off"></label>
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
+  </div>
   <button type="submit" id="opts-submit">Save client options</button>
 </form>
 </div>
@@ -54,26 +64,29 @@
     <dt>apiKey</dt><dd id="ov-apiKey"></dd>
   </dl>
   <p class="muted">These four values are public identifiers (they are also inside every phone app), so they are shown in full. They are read-only so they cannot be changed by accident. To change one: press <em>Reset client options</em>, confirm, then add <code>google-services.json</code> again.</p>
-  {{ reset_panel("opts", "Reset client options\u2026") }}
+  {{ reset_panel("opts", "Reset client options…") }}
 </div>
 <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 <p class="done-when" id="step1-done" role="status" aria-live="polite">You're done when: &ldquo;Client options saved &mdash; project &lt;projectId&gt;&rdquo; shows here.</p>
 <p class="inline-status error" id="project-warning" role="status" aria-live="polite" hidden></p>
-</section>
+{% endcall %}
 
-<section class="card step" id="step-2">
-<h2>Step 2 &mdash; Service-account key (<span class="secret">SECRET</span>): the file the server uses to send</h2>
-<p><strong>What it is for:</strong> a private key that lets this server ask Google to deliver push messages. It is stored encrypted and never shown again. It is a <em>different</em> file from step 1.</p>
-<p class="muted" id="step2-links-note">Complete step 1 first and the links below jump straight into your project; until then they open Google's generic pages and you pick the project there.</p>
+{% call wizard_step(2, steps) %}
+<p class="purpose"><strong>What it is for:</strong> a private key (<span class="secret">SECRET</span>) that lets this server ask Google to deliver push messages. It is stored encrypted and never shown again. It is a <em>different</em> file from step 1.</p>
 
 <div id="sa-howto">
+<ol class="compact-list">
+  <li>Open <a id="lnk-firebase" href="https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk" target="_blank" rel="noopener noreferrer">Firebase console &rarr; Project settings &rarr; Service accounts</a>, scroll below the code snippet and press <strong>Generate new private key</strong>, then <strong>Generate key</strong>. A <code>.json</code> file downloads.</li>
+  <li>Button missing or greyed out? Use Route B under <em>More detail</em>.</li>
+</ol>
+{% call more() %}
+<p class="muted" id="step2-links-note">Complete step 1 first and the links jump straight into your project; until then they open Google's generic pages and you pick the project there.</p>
 <h3>Route A &mdash; Firebase console (try this first)</h3>
 <ol>
-  <li>Open <a id="lnk-firebase" href="https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk" target="_blank" rel="noopener noreferrer">Firebase console &rarr; Project settings &rarr; Service accounts</a> (or: gear icon &rarr; Project settings &rarr; the <strong>Service accounts</strong> tab).</li>
+  <li>Open Firebase console &rarr; Project settings &rarr; the <strong>Service accounts</strong> tab (gear icon &rarr; Project settings &rarr; <strong>Service accounts</strong>).</li>
   <li>In the <strong>Firebase Admin SDK</strong> section scroll <em>below</em> the code snippet to the <strong>Generate new private key</strong> button and press it, then press <strong>Generate key</strong>. A <code>.json</code> file downloads.</li>
   <li>The link on the right that says &ldquo;N service accounts&rdquo; (for example &ldquo;2 service accounts&rdquo;) opens Google Cloud's list of accounts. It is <strong>not</strong> the download; ignore it unless you use Route B.</li>
 </ol>
-
 <h3>Route B &mdash; Google Cloud console (use if the button is missing, greyed out, or says &ldquo;key creation is disabled&rdquo;)</h3>
 <ol>
   <li>Open <a id="lnk-cloud" href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">Google Cloud console &rarr; IAM &amp; Admin &rarr; Service Accounts</a> and check the project selector at the top shows your project.</li>
@@ -83,33 +96,39 @@
 <div class="note-box">
 <strong>If neither route works:</strong> the organisation policy <code>iam.disableServiceAccountKeyCreation</code> blocks key creation (an organisation admin must lift it for this project), or your Google account lacks permission (it needs the Owner role or <em>Service Account Key Admin</em> on the project).
 </div>
+{% endcall %}
 </div>
 
-<h3>Give the key to the server</h3>
 <form id="sa-form">
   <div id="sa-edit">
-    <label>Paste the key JSON <textarea name="sa" id="sa-text" rows="8" spellcheck="false" autocomplete="off" placeholder='{"type": "service_account", ... }'></textarea></label>
+    <label>Paste the key JSON <textarea name="sa" id="sa-text" rows="5" spellcheck="false" autocomplete="off" placeholder='{"type": "service_account", ... }'></textarea></label>
     <label>or upload the file <input type="file" id="sa-file" accept="application/json,.json"></label>
     <button type="submit" id="sa-submit">Validate and store</button>
   </div>
   <div id="sa-done" hidden>
     <p class="inline-status error" id="sa-error" role="alert" hidden></p>
     <label>Service account <textarea id="sa-summary" rows="3" readonly spellcheck="false"></textarea></label>
-    <div class="row">
-      <button type="button" id="sa-reinit">Re-initialise</button>
-    </div>
-    <p class="muted">The key is stored encrypted and is never shown again. It is read-only so it cannot be changed by accident: to use a different key press <em>Reset service-account key</em>, confirm, then add the new file.</p>
-    {{ reset_panel("sa", "Reset service-account key\u2026") }}
+    <p class="muted">The key is stored encrypted and is never shown again. It is read-only so it cannot be changed by accident: to use a different key press <em>Reset service-account key</em>, confirm, then add the new file. Check it in step 3.</p>
+    {{ reset_panel("sa", "Reset service-account key…") }}
   </div>
   <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
   <button type="button" id="sa-use-gs" hidden>Use it for Client options</button>
 </form>
-<p class="done-when" id="step2-done" role="status" aria-live="polite">You're done when: &ldquo;Validated &mdash; Google accepted the key &mdash; project &lt;id&gt;&rdquo; shows here and this box turns into a read-only summary with <em>Re-initialise</em> and <em>Reset service-account key</em> (no paste box or upload stays).</p>
-<p class="muted"><strong>The whole setup is done</strong> when Status above says <strong>Configured: yes</strong> and <em>Re-initialise</em> ends with a &#10003;. Pairing a phone to try a real send comes later, with the Android app.</p>
-</section>
+<p class="done-when" id="step2-done" role="status" aria-live="polite">You're done when: &ldquo;Validated &mdash; Google accepted the key &mdash; project &lt;id&gt;&rdquo; shows here and this box turns into a read-only summary (no paste box or upload stays).</p>
+{% endcall %}
 
-<section class="card" id="advanced-steps">
-<h2>Advanced (usually skip)</h2>
+{% call wizard_step(3, steps) %}
+<p class="purpose"><strong>What it is for:</strong> checking that both files are in and that Google still accepts the key, so the server can wake phones.</p>
+<p>Configured: <strong id="fcm-configured">...</strong> &middot; Project ID: <strong id="fcm-project">-</strong> <span class="muted" id="fcm-source"></span></p>
+<p class="status-line" id="overall-status" role="status" aria-live="polite">Not configured yet. Complete step 1 and step 2.</p>
+<div class="row">
+  <button type="button" id="sa-reinit">Re-initialise</button>
+</div>
+<p class="inline-status" id="verify-status" role="status" aria-live="polite"><span class="spinner" id="verify-spin" hidden></span><span id="verify-status-text"></span></p>
+<p class="done-when" id="step3-done" role="status" aria-live="polite">You're done when: &ldquo;Configured: yes&rdquo; shows above and <em>Re-initialise</em> ends with a &#10003;. Pairing a phone to try a real send (and the <em>Probe</em> button on Devices) comes later, with the Android app.</p>
+{% call more() %}
+<section id="advanced-steps">
+<h3>Advanced (usually skip)</h3>
 <details id="adv-permissions"><summary>Permissions for a dedicated service account</summary>
 <p>Skip this unless you created your own service account instead of using <code>firebase-adminsdk-&hellip;</code>. The default account can already send. The role to grant and what to avoid are in the <a href="/admin/firebase-guide#advanced" target="_blank" rel="noopener">Firebase guide</a>.</p>
 </details>
@@ -120,8 +139,14 @@
 <p>New Firebase projects usually have it on. To check, open <a id="lnk-fcmapi" href="https://console.cloud.google.com/apis/library/fcm.googleapis.com" target="_blank" rel="noopener noreferrer">the Firebase Cloud Messaging API page</a> (select your project at the top if asked). If it says <strong>API enabled</strong> there is nothing to do. If it shows <strong>Enable</strong>, press it.</p>
 </details>
 </section>
+{% endcall %}
+{% endcall %}
+
+{{ wizard_close() }}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_wizard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
 <script src="{{ url_for('web.static', filename='gsjson.js') }}"></script>
 <script src="{{ url_for('web.static', filename='fcmsteps.js') }}"></script>
 <script src="{{ url_for('web.static', filename='admin_fcm.js') }}"></script>{% endblock %}

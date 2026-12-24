@@ -1,4 +1,5 @@
 {% from "_copy_bar.html" import copy_bar %}
+{% from "_wizard.html" import more with context %}
 {# Reverse-proxy configurations as tabs (step 5, alternative 2). Without JavaScript every panel is simply shown, one
    under the other, each under its own heading; static/admin_proxytabs.js adds the tab bar and hides all but one.
    Needs: nginx_full, caddy_full, csp_override (documentation strings, see smsgw/web/proxy_docs.py). #}
@@ -7,32 +8,40 @@
 
 <div class="proxy-panel" id="alt-proxy-nginx" data-tab="nginx" data-label="nginx">
 <h4>nginx: a complete config for the hosted app</h4>
-<p>Save it as <code>/etc/nginx/conf.d/sms.example.com.conf</code>, change what the checklist at the top lists (host name, certificate paths, the app's address), run <code>nginx -t</code>, then <code>nginx -s reload</code>. It redirects port 80 to HTTPS, terminates TLS, sends <code>/login</code> with the replaced policy, proxies everything else to the app with <code>proxy_pass http://127.0.0.1:8080;</code>, and keeps the one-time-token URLs out of the access log. The app itself must run with <code>TRUST_PROXY=true</code> and <code>PUBLIC_URL=https://sms.example.com</code> and listen on <code>127.0.0.1:8080</code> only.</p>
+<p>Save it as <code>/etc/nginx/conf.d/sms.example.com.conf</code>, change what the checklist at the top lists (host name, certificates, the app's address), run <code>nginx -t</code>, then <code>nginx -s reload</code>.</p>
 {{ copy_bar("nginx","nginx config","conf-nginx") }}
 <pre class="snippet" id="conf-nginx" tabindex="0"><code>{{ nginx_full }}</code></pre>
+{% call more() %}
+<p>It redirects port 80 to HTTPS, terminates TLS, sends <code>/login</code> with the replaced policy, proxies everything else to the app with <code>proxy_pass http://127.0.0.1:8080;</code>, and keeps the one-time-token URLs out of the access log. The app itself must run with <code>TRUST_PROXY=true</code> and <code>PUBLIC_URL=https://sms.example.com</code> and listen on <code>127.0.0.1:8080</code> only.</p>
 <p><code>add_header</code> inside a <code>location</code> replaces every <code>add_header</code> inherited from the <code>server</code> block, which is why the optional HSTS line appears twice. <code>always</code> makes nginx send the header on error pages too. Without Google sign-in, delete the <code>location = /login</code> block.</p>
+{% endcall %}
 </div>
 
 <div class="proxy-panel" id="alt-proxy-caddy" data-tab="caddy" data-label="Caddy">
 <h4>Caddy: a complete Caddyfile for the hosted app</h4>
-<p>Caddy obtains the certificate and redirects port 80 by itself. Save it as <code>/etc/caddy/Caddyfile</code>, change the host name, then <code>caddy validate</code> and <code>caddy reload</code>. The same environment notes apply: <code>TRUST_PROXY=true</code>, <code>PUBLIC_URL=https://sms.example.com</code>, app on <code>127.0.0.1:8080</code> only.</p>
+<p>Caddy obtains the certificate and redirects port 80 by itself. Save it as <code>/etc/caddy/Caddyfile</code>, change the host name, then <code>caddy validate</code> and <code>caddy reload</code>.</p>
 {{ copy_bar("caddy","Caddyfile","conf-caddy") }}
 <pre class="snippet" id="conf-caddy" tabindex="0"><code>{{ caddy_full }}</code></pre>
+{% call more() %}
+<p>The same environment notes apply: <code>TRUST_PROXY=true</code>, <code>PUBLIC_URL=https://sms.example.com</code>, app on <code>127.0.0.1:8080</code> only.</p>
 <p>In Caddy a plain <code>header_down Content-Security-Policy "..."</code> <em>replaces</em> the app's header. Do <strong>not</strong> also add a deletion line for that header (a <code>header_down</code> whose field name starts with <code>-</code>) in the same block: Caddy applies deletions after settings, so the header would vanish entirely and the page would run with no policy at all.</p>
+{% endcall %}
 </div>
 
 <div class="proxy-panel" id="alt-proxy-local" data-tab="local" data-label="Local test proxy">
 <h4>Local test proxy: one command, on your own machine</h4>
-<p>For trying Google sign-in on <code>http://localhost:8080</code> before you deploy anything. It starts a throwaway proxy on port 8081 that applies the same override to every page it serves (fine for a test, not for anything else). Linux; on macOS or Windows replace <code>--network host</code> with <code>-p 8081:8081</code> and <code>127.0.0.1:8080</code> with <code>host.docker.internal:8080</code>. Then open <code>http://localhost:8081/login</code> (not 8080). The full walk-through is <a href="#alt-localhost">Alternative 3</a> below.</p>
+<p>For trying Google sign-in on <code>http://localhost:8080</code> before you deploy anything: a throwaway proxy on port 8081. Then open <code>http://localhost:8081/login</code> (not 8080). Walk-through: <a href="#alt-localhost">Alternative 3</a> below.</p>
 {{ copy_bar("local","local test command","conf-local") }}
 <pre class="snippet" id="conf-local" tabindex="0"><code>docker run --rm --network host caddy:2-alpine caddy reverse-proxy --from :8081 --to 127.0.0.1:8080 --header-down "Content-Security-Policy: {{ csp_override }}"</code></pre>
 </div>
 
 <div class="proxy-panel" id="alt-proxy-header" data-tab="header" data-label="Header-only reference">
 <h4>Header-only reference: any other proxy (Traefik, Apache, HAProxy, Cloudflare, ...)</h4>
-<p>The exact syntax differs from proxy to proxy and is not shown here. The rule is the same everywhere: exactly <strong>one</strong> <code>Content-Security-Policy</code> header must reach the browser for <code>/login</code>. The proxy must <strong>replace</strong> the app's header (hide or remove it, then set its own), never just add a second one, because browsers enforce all of them together and a second one can only narrow. Apply it to <code>/login</code> only; every other path keeps the app's strict policy. The value to send:</p>
+<p>The syntax differs per proxy; the rule does not: exactly one <code>Content-Security-Policy</code> header must reach the browser for <code>/login</code>. Replace the app's header, never add a second, and only for <code>/login</code>. The value to send:</p>
 {{ copy_bar("header","policy header value","conf-header") }}
 <pre class="snippet" id="conf-header" tabindex="0"><code>{{ csp_override }}</code></pre>
-<p>Check it with the two <code>curl</code> commands under <em>Check it</em> below: one line for <code>/login</code>, one (strict) line for every other page.</p>
+{% call more() %}
+<p>The proxy must <strong>replace</strong> the app's header (hide or remove it, then set its own), never just add a second one, because browsers enforce all of them together and a second one can only narrow. Every other path keeps the app's strict policy. Check it with the two <code>curl</code> commands under <em>Check it</em> below: one line for <code>/login</code>, one (strict) line for every other page.</p>
+{% endcall %}
 </div>
 </div>

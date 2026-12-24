@@ -21,12 +21,12 @@ def test_auth_page_has_five_ordered_steps_each_with_a_done_line(env):
     ids = [f'id="step-{i}"' for i in range(1, 6)]
     pos = [html.index(i) for i in ids]
     assert pos == sorted(pos)
-    assert html.count('class="card step"') == 5
+    assert html.count('class="card step wizard-panel"') == 5
     assert html.count('class="done-when"') >= 5
     for did in ("done-local", "done-totp", "done-signup", "done-gconfig", "done-genabled", "done-glogin", "done-csp"):
         assert f'id="{did}"' in html, did
     assert html.count("You're done when") >= 7
-    for h in ("Local sign-in", "Two-factor", "Signup policy", "Google sign-in via Firebase Authentication", "login page's security policy"):
+    for h in ("Local sign-in", "Two-factor", "Signup policy", "Google sign-in via Firebase Authentication", "Login-page policy"):
         assert h in html, h
     assert 'id="auth-overall"' in html
 
