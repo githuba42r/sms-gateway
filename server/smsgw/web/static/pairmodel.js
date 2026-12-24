@@ -80,7 +80,8 @@
     return s.split(/[/?#]/)[0].replace(/^[^@]*@/, "").toLowerCase();
   }
 
-  var api = { countdown: countdown, qrText: qrText, isMine: isMine, successText: successText, hostOf: hostOf, QR_MAX_CHARS: QR_MAX_CHARS,
+  var SUCCESS_LINGER_MS = 30000, SUCCESS_FADE_MS = 400;
+  var api = { SUCCESS_LINGER_MS: SUCCESS_LINGER_MS, SUCCESS_FADE_MS: SUCCESS_FADE_MS, countdown: countdown, qrText: qrText, isMine: isMine, successText: successText, hostOf: hostOf, QR_MAX_CHARS: QR_MAX_CHARS,
               statusAction: statusAction, watch: watch, POLL_MS: POLL_MS };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGPairModel = api; }
 })(this);

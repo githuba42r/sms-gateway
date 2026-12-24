@@ -343,3 +343,8 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .send-guard { display: flex; gap: .5rem; align-items: center; justify-content: space-between; margin: .5rem 0; }
 .send-guard[hidden] { display: none; }
 .icon-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+
+/* The pairing panel fades out 30 s after a successful pairing (pairpanel.js adds .is-leaving, then closes it). */
+.pair-panel { transition: opacity .4s ease; }
+.pair-panel.is-leaving { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .pair-panel { transition: none; } }

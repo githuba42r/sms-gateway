@@ -54,7 +54,26 @@
       setStatus(M.successText(data, SG.clean), "ok");
       renew.hidden = false;
       if (refocus) { status.focus(); }
+      leaveLater();
       if (opts.onPaired) { opts.onPaired(data); }
+    }
+    // After a success the panel goes away by itself: it lingers M.SUCCESS_LINGER_MS (30 s), fades out, then closes. Any new code,
+    // a manual close or reopening cancels it.
+    var leaveTimer = null, fadeTimer = null;
+    function cancelLeave() {
+      if (leaveTimer) { clearTimeout(leaveTimer); leaveTimer = null; }
+      if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null; }
+      panel.classList.remove("is-leaving");
+    }
+    function leaveLater() {
+      cancelLeave();
+      leaveTimer = setTimeout(function () {
+        leaveTimer = null;
+        var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (calm) { close(); return; }
+        panel.classList.add("is-leaving");
+        fadeTimer = setTimeout(function () { fadeTimer = null; close(); }, M.SUCCESS_FADE_MS);
+      }, M.SUCCESS_LINGER_MS);
     }
     // live events: handed to the watcher of the code on show (it ignores other codes and anything after the first signal)
     function onPaired(data) { if (watcher) { watcher.paired(data); } }
@@ -76,6 +95,7 @@
     }
 
     function issue() {
+      cancelLeave();
       var my = ++seq;
       stopWatch();
       renew.hidden = true;
@@ -97,11 +117,12 @@
       });
     }
 
-    renew.addEventListener("click", function () { issue(); });
+    renew.addEventListener("click", function () { cancelLeave(); issue(); });
     $("copy-server").addEventListener("click", function (ev) { if (cur) { SG.copyText(cur.server, ev.currentTarget); } });
     $("copy-code").addEventListener("click", function (ev) { if (cur && !cur.expired) { SG.copyText(cur.code, ev.currentTarget); } });
 
     function close() {
+      cancelLeave();
       seq++;
       stopTimer();
       stopWatch();
