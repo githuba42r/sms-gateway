@@ -93,3 +93,23 @@ test("non-JSON error body gives data:null without throwing", async () => {
   const h = harness(false, () => ({ status: 502, ok: false, text: () => Promise.resolve("<html>bad gateway"), json: () => Promise.reject(new Error("x")) }));
   assert.deepStrictEqual(await h.layer.api("GET", "/x"), { status: 502, ok: false, data: null });
 });
+
+test("401 from the token fetch redirects and the write is never sent", async () => {
+  const h = harness(false, () => resp(401, { error: "authentication required" }));
+  const r = await h.layer.api("POST", "/api/v1/tokens", {});
+  assert.deepStrictEqual(h.redirects, ["/login"]);
+  assert.strictEqual(h.calls.length, 1);
+  assert.strictEqual(h.calls[0].url, "/api/v1/auth/csrf");
+  assert.strictEqual(r.status, 401);
+});
+
+test("non-JSON token response yields the real HTTP status, not 0", async () => {
+  const h = harness(false, () => ({ status: 502, ok: false, text: () => Promise.resolve("<html>"), json: () => Promise.reject(new Error("bad json")) }));
+  const r = await h.layer.api("POST", "/api/v1/tokens", {});
+  assert.deepStrictEqual(r, { status: 502, ok: false, data: null });
+  assert.strictEqual(h.calls.length, 1);
+  const h2 = harness(false, (url) => url === "/api/v1/auth/csrf" ? { status: 200, ok: true, json: () => Promise.reject(new Error("bad")) } : resp(200, {}));
+  const r2 = await h2.layer.api("POST", "/x", {});     // 200 with an unusable token body: reported, write not sent
+  assert.deepStrictEqual(r2, { status: 200, ok: false, data: null });
+  assert.strictEqual(h2.calls.length, 1);
+});

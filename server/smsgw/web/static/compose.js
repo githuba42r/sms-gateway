@@ -58,7 +58,7 @@
     });
   }
 
-  // Tracks a job until it reaches a terminal state; cb(state) on every change.
+  // Tracks a job until it reaches a terminal state; cb(state) on every change. Returns stop().
   function track(job, cb) {
     var state = job.state;
     var stop = SG.poll(function () {
@@ -72,6 +72,7 @@
       });
     }, 5000);
     if (TERMINAL[state]) { stop(); }
+    return stop;
   }
 
   window.SGCompose = { mount: mount, track: track };

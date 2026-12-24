@@ -6,7 +6,7 @@ Every pinned Cf (format) code point and every Cc control except newline, carriag
 replaced by a visible marker U+27E6 "U+XXXX" U+27E7.
 """
 
-# Unicode Cf (format) ranges, pinned from Unicode 16.0 (Python) = 17.0 (node); identical in both.
+# Unicode Cf (format) ranges, pinned. Equals the Cf set of Unicode 16.0 and 17.0 (system Python, node 20); the venv's Python (Unicode 15.1) is a subset.
 CF_RANGES = (
     (0x00AD, 0x00AD),
     (0x0600, 0x0605),

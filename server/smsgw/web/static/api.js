@@ -8,11 +8,20 @@
   function create(env) {
     var csrfToken = null;
 
+    var UNAUTH = {};
+    function httpError(status) { var e = new Error("http " + status); e.httpStatus = status; return e; }
+
+    // Resolves the token, or UNAUTH (after redirecting) when there is no session.
     function getCsrf(force) {
       if (csrfToken && !force) { return Promise.resolve(csrfToken); }
       return env.fetch("/api/v1/auth/csrf", { credentials: "same-origin" }).then(function (r) {
-        if (r.status === 401) { env.redirect("/login"); return null; }
-        return r.json().then(function (j) { csrfToken = j.csrf_token; return csrfToken; });
+        if (r.status === 401) { env.redirect("/login"); return UNAUTH; }
+        if (!r.ok) { throw httpError(r.status); }
+        return r.json().then(function (j) {
+          if (!j || !j.csrf_token) { throw httpError(r.status); }
+          csrfToken = j.csrf_token;
+          return csrfToken;
+        }, function () { throw httpError(r.status); });
       });
     }
 
@@ -21,23 +30,29 @@
       var write = method !== "GET" && method !== "HEAD";
       var pre = (write && !env.isPublicPage()) ? getCsrf(false) : Promise.resolve(null);
       return pre.then(function (tok) {
+        if (tok === UNAUTH) { return { status: 401, ok: false, data: null, skipped: true }; }
         var headers = {};
         if (body !== undefined) { headers["Content-Type"] = "application/json"; }
         if (tok) { headers["X-CSRF-Token"] = tok; }
         return env.fetch(path, { method: method, headers: headers, credentials: "same-origin",
                                  body: body === undefined ? undefined : JSON.stringify(body) });
       }).then(function (r) {
+        if (r.skipped) { return { status: 401, ok: false, data: null }; }
         return r.text().then(function (t) {
           var data = null;
           try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
           if (r.status === 401 && !env.isPublicPage()) { env.redirect("/login"); }
           if (r.status === 403 && write && !retried && !env.isPublicPage() && data && /CSRF/i.test(data.error || "")) {
             csrfToken = null;
-            return getCsrf(true).then(function () { return api(method, path, body, true); });
+            return getCsrf(true).then(function (tk) {
+              return tk === UNAUTH ? { status: 401, ok: false, data: null } : api(method, path, body, true);
+            });
           }
           return { status: r.status, ok: r.ok, data: data };
         });
-      }).catch(function () { return { status: 0, ok: false, data: null }; });
+      }).catch(function (e) {
+        return { status: (e && e.httpStatus) || 0, ok: false, data: null };
+      });
     }
 
     return { api: api };

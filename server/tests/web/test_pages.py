@@ -132,3 +132,9 @@ def test_firebase_login_only_when_configured(env, monkeypatch):
     html = app.test_client().get("/login").get_data(as_text=True)
     assert "data-firebase-config" in html and "vendor/firebase" in html
     assert 'name="password"' in html     # local login stays available
+
+
+def test_signup_redirects_when_already_signed_in(env):
+    _, c, _ = env
+    r = c.get("/signup")
+    assert r.status_code == 302 and r.headers["Location"] == "/"

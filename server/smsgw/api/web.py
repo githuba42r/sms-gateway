@@ -85,6 +85,8 @@ def make_web_blueprint(services: Services) -> Blueprint:
     def signup_page():
         if not services.settings.signup_enabled:
             abort(404)
+        if _session_account() is not None:
+            return redirect("/")
         return _public_page("signup.html", requires_approval=services.settings.signup_requires_approval)
 
     @bp.get("/")

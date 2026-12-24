@@ -30,12 +30,18 @@
       // a synced "out" message replaces its pending bubble (matched by body + time, see threadmerge.js)
       var r = window.SGThreadMerge.reconcile(pending, fresh);
       pending = r.pending;
-      r.matched.forEach(function (p) { if (p.li.parentNode) { p.li.parentNode.removeChild(p.li); } if (p.stop) { p.stop(); } });
+      r.matched.forEach(drop);
       fresh.forEach(function (m) { thread.appendChild(bubble(m)); });
       updateEmpty();
       if (atBottom) { window.scrollTo(0, document.body.scrollHeight); }
       if (res.data.next_cursor && guard < 10) { return fetchPage(guard + 1); }
     });
+  }
+
+  function drop(entry) {
+    if (entry.li.parentNode) { entry.li.parentNode.removeChild(entry.li); }
+    if (entry.stop) { entry.stop(); }
+    updateEmpty();
   }
 
   window.SGCompose.mount({
@@ -45,14 +51,20 @@
       var note = SG.el("span", {});
       var li = SG.el("li", { class: "msg out pending" }, SG.el("div", { class: "body", text: SG.clean(text) }),
                      SG.el("div", { class: "meta" }, "sending: ", state, note));
+      var entry = { text: text, createdMs: Date.now(), li: li, failed: false, stop: null };
       thread.appendChild(li);
-      pending.push({ text: text, createdMs: Date.now(), li: li });
+      pending.push(entry);
       updateEmpty();
-      window.SGCompose.track(job, function (s, data) {
+      entry.stop = window.SGCompose.track(job, function (s, data) {
         state.textContent = s; state.className = "badge " + s;
         if (s === "failed" || s === "expired" || s === "unknown") {
+          entry.failed = true;       // never matched against a synced message; stays until dismissed
           li.className = "msg out failed";
-          note.textContent = " - NOT SENT" + (data && data.failure_reason ? ": " + SG.clean(data.failure_reason) : "");
+          note.textContent = " - NOT SENT" + (data && data.failure_reason ? ": " + SG.clean(data.failure_reason) : "") + " ";
+          note.appendChild(SG.el("button", { type: "button", class: "link", text: "Dismiss", onclick: function () {
+            pending = pending.filter(function (p) { return p !== entry; });
+            drop(entry);
+          } }));
         } else if (s === "delivered") { li.className = "msg out"; }
         fetchPage(0);
       });
