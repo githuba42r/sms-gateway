@@ -262,3 +262,38 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
   td.actions-col .row-actions { max-width: 6rem; }
 }
 .secret-erase { margin-top: .75rem; padding-top: .6rem; border-top: 1px dashed var(--border-strong); }
+
+/* ---- Task 41: recipient combobox + chips, contacts sync line, synced-contacts card ------------------------------------------ */
+.small { font-size: .85rem; }
+.recipient > label { margin-bottom: .2rem; }
+.recipient-row { display: flex; gap: .5rem; align-items: flex-start; }
+.recipient-tools { display: flex; gap: .35rem; flex: none; }
+.chipbox { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem;
+  padding: .2rem .35rem; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; }
+.chipbox:focus-within { outline: 3px solid var(--focus); outline-offset: 1px; }
+.chips { display: contents; list-style: none; margin: 0; padding: 0; }
+.rchip { display: inline-flex; align-items: center; max-width: 100%; padding: 0 0 0 .7rem; background: var(--card); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: 999px; font-size: .9rem; }
+.rchip-text { overflow-wrap: anywhere; }
+.rchip .icon-btn { border-radius: 999px; }
+.chipbox input.chip-input { flex: 1 1 9rem; width: auto; min-width: 8rem; margin: 0; padding: .45rem .3rem; border: 0; outline: 0; background: transparent; }
+.listbox { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: .25rem 0; list-style: none;
+  max-height: 20rem; overflow-y: auto; background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 8px;
+  box-shadow: 0 4px 14px var(--shadow); }
+.listbox[hidden] { display: none; }
+.opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; padding: .45rem .75rem; cursor: pointer; border-left: 4px solid transparent; }
+.opt:hover { background: var(--code-bg); }
+.opt[aria-selected="true"] { background: var(--code-bg); border-left-color: var(--accent); outline: 2px solid var(--focus); outline-offset: -2px; }
+.opt-name { font-weight: 600; overflow-wrap: anywhere; }
+.opt-num { font-variant-numeric: tabular-nums; }
+.opt-label, .opt-dev { color: var(--muted); font-size: .8rem; }
+.opt-dev::before { content: "\00b7\00a0"; }
+.field-error { color: var(--danger); margin: .3rem 0; font-size: .9rem; }
+.field-error[hidden] { display: none; }
+.contacts-note.ok { color: var(--ok); } .contacts-note.error { color: var(--danger); }
+.sync-menu { margin: .4rem 0; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.sync-menu li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.contact-rows { list-style: none; padding: 0; margin: .5rem 0 0; }
+.contact-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.contact-rows .contact-info { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 36rem) { .recipient-row { flex-wrap: wrap; } .chipbox { flex-basis: 100%; } }

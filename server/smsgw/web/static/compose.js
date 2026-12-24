@@ -38,19 +38,29 @@
     });
   }
 
-  // opts.number: fixed recipient (thread view); opts.onJob(job, text): called per queued job.
+  // opts.number: fixed recipient (thread view) | opts.recipients: the recipient field (home); opts.onDevices(devices): after the
+  // device list loaded; opts.onJob(job, text): called per queued job.
   function mount(opts) {
     var form = document.getElementById("compose");
     document.getElementById("device").addEventListener("change", fillSims);
-    loadDevices();
+    loadDevices().then(function () { if (opts.onDevices) { opts.onDevices(devices); } });
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var to = opts.number || document.getElementById("to").value.trim();
+      // thread view: a fixed number. Home: the recipient field (chips; commits what is typed, or shows its own message).
+      var to = opts.number || opts.recipients.recipients();
+      if (!to) { return; }
       var text = document.getElementById("text").value;
       var dev = document.getElementById("device").value, sim = document.getElementById("sim").value;
       var body = { to: to, text: text, device_id: dev || null, sim: sim === "" ? null : parseInt(sim, 10) };
       SG.api("POST", "/api/v1/messages", body).then(function (res) {
-        if (!res.ok) { return SG.flash("Send failed: " + SG.errorText(res)); }
+        if (!res.ok) {
+          var code = res.data && res.data.error;
+          if (opts.recipients && code === "bad_number") {
+            return opts.recipients.showError("A recipient number was not accepted by the server. Check each number, including the country code.");
+          }
+          if (opts.recipients && code === "too_many_recipients") { return opts.recipients.showError("Too many recipients: send to at most 20 at once."); }
+          return SG.flash("Send failed: " + SG.errorText(res));
+        }
         SG.flash("", "ok");
         document.getElementById("text").value = "";
         (res.data.jobs || []).forEach(function (j) { opts.onJob(j, text); });

@@ -15,7 +15,10 @@
     });
   }
 
+  var field = window.SGRecipient.mount();
   window.SGCompose.mount({
+    recipients: field,
+    onDevices: field.setDevices,
     onJob: function (job, text) {
       var state = SG.el("span", { class: "badge pending", text: job.state });
       var li = SG.el("li", {}, SG.el("strong", { text: SG.clean(job.to_masked) + ": " }),

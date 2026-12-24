@@ -47,12 +47,44 @@
         })));
   }
 
+  // ---- synced contacts (Task 41): last sync + Sync + Forget per device. Rendered once (and after an action), NOT by the 15 s poll, so an
+  // open "Forget" confirmation is never wiped. Contacts themselves are not loaded here, only the per-device sync status.
+  var C = window.SGContacts, P = window.SGContactsPanel, forget = P.mountForget("contacts-forget"), cbox = document.getElementById("contact-rows");
+  var cdevs = [];
+  function contactRow(d, synced) {
+    var info = SG.el("span", { class: "contact-info" }, SG.el("strong", { text: SG.clean(d.name) }), " ",
+      SG.el("span", { class: "muted", text: C.syncedLine(synced[d.id]) || "No contacts synced yet" }));
+    var note = SG.el("span", { class: "muted small", role: "status" });
+    var syncBtn = act("refresh", "Sync contacts from " + SG.clean(d.name), "default", function () {
+      note.textContent = "";
+      P.syncDevice({ device: d, button: syncBtn, note: function (t, k) { note.textContent = t; note.className = "small " + (k === "ok" ? "ok" : k === "error" ? "danger" : "muted"); },
+                     onFinished: function () { loadContacts(); } });
+    });
+    var forgetBtn = act("trash", "Forget synced contacts from " + SG.clean(d.name), "danger", function () {
+      forget.open({ scope: SG.clean(d.name), request: { method: "DELETE", path: "/api/v1/devices/" + d.id + "/contacts" }, restoreFocus: forgetBtn,
+                    onDone: function () { loadContacts(); } });
+    });
+    return SG.el("li", {}, info, syncBtn, forgetBtn, note);
+  }
+  function loadContacts() {
+    return P.fetchSynced().then(function (synced) {
+      SG.clear(cbox);
+      cdevs.forEach(function (d) { cbox.appendChild(contactRow(d, synced)); });
+      document.getElementById("contacts-empty").hidden = cdevs.length > 0;
+      var any = Object.keys(synced).some(function (k) { return synced[k].last_complete_ts; });
+      document.getElementById("contacts-hint").hidden = any || !cdevs.length;
+    });
+  }
+
+  var firstLoad = true;
   function load() {
     return SG.api("GET", "/api/v1/devices").then(function (res) {
       var devs = (res.data && res.data.devices) || [];
       SG.clear(box);
       document.getElementById("devices-empty").hidden = devs.length > 0;
       devs.forEach(function (d) { box.appendChild(card(d)); });
+      cdevs = devs;
+      if (firstLoad) { firstLoad = false; loadContacts(); }
     });
   }
   load();

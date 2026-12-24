@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
+{% from "_contacts_forget.html" import forget_panel %}
 {% block title %}Messages - SMS Gateway{% endblock %}
 {% block page %}home{% endblock %}
 {% block content %}
@@ -7,7 +8,29 @@
 <section class="card">
 <h2>New message</h2>
 <form id="compose" class="compose">
-  <label>To <input name="to" id="to" placeholder="+61412345678" required autocomplete="off"></label>
+  <div class="field recipient" id="recipient">
+    <label for="to" id="to-label">To</label>
+    <div class="recipient-row">
+      <div class="chipbox" id="to-box">
+        <ul class="chips" id="to-chips" aria-label="Recipients"></ul>
+        <input id="to" name="to" class="chip-input" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
+               aria-expanded="false" aria-controls="to-listbox" aria-describedby="to-help to-error"
+               autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Name or phone number">
+        <ul class="listbox" id="to-listbox" role="listbox" aria-label="Matching contacts" hidden></ul>
+      </div>
+      <div class="recipient-tools">
+        {{ icon_button("contacts-sync", "refresh", "Sync contacts", kind="default") }}
+        {{ icon_button("contacts-forget-reset-open", "trash", "Forget synced contacts", kind="danger") }}
+      </div>
+    </div>
+    <ul class="plain sync-menu" id="contacts-sync-menu" aria-label="Devices to sync contacts from" hidden></ul>
+    <p class="muted small" id="to-help">Type a name or any phone number, then press Enter or comma to add it. Up to 20 recipients.</p>
+    <p class="field-error" id="to-error" role="alert" hidden></p>
+    <div class="visually-hidden" id="to-status" role="status" aria-live="polite"></div>
+    <p class="muted small" id="contacts-status" aria-live="polite"></p>
+    <p class="muted small contacts-note" id="contacts-note" role="status"></p>
+    {{ forget_panel("contacts-forget") }}
+  </div>
   <div class="row">
     <label>Device <select name="device" id="device"></select></label>
     <label>SIM <select name="sim" id="sim"></select></label>
@@ -23,5 +46,9 @@
 <p id="conv-empty" class="muted" hidden>No conversations yet.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactspanel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='recipientfield.js') }}"></script>
+<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='home.js') }}"></script>{% endblock %}

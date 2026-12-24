@@ -1,0 +1,16 @@
+{% from "_macros.html" import icon_button %}
+{# The in-page "Forget synced contacts" confirmation (Task 41; same pattern as _reset_panel.html). static/contactspanel.js fills in
+   the scope (all devices / one device) and shows the panel; ids are <prefix>-reset-* so the lint rule for a final red confirm
+   (".+-reset-confirm") applies. #}
+{% macro forget_panel(prefix) %}
+<div class="reset-panel" id="{{ prefix }}-reset-panel" role="group" aria-labelledby="{{ prefix }}-reset-title" tabindex="-1" hidden>
+  <h3 id="{{ prefix }}-reset-title">Forget synced contacts?</h3>
+  <p><strong>This will delete</strong> the contacts copied from <strong id="{{ prefix }}-reset-scope">your devices</strong> to this server.</p>
+  <p class="reset-consequence">The phone's own address book is not touched. Contacts are copied again only if Contacts sync is still switched on in the phone app (Settings &rarr; Contacts).</p>
+  <label class="inline"><input type="checkbox" id="{{ prefix }}-reset-ack"> <span>I understand</span></label>
+  <div class="actions">
+    {{ icon_button(prefix ~ "-reset-confirm", "trash", "Yes, forget synced contacts", kind="danger-solid", text="Forget", extra_attrs={"disabled": true}) }}
+    {{ icon_button(prefix ~ "-reset-cancel", "x", "Cancel, keep synced contacts") }}
+  </div>
+</div>
+{% endmacro %}

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
+{% from "_contacts_forget.html" import forget_panel %}
 {% block title %}Devices - SMS Gateway{% endblock %}
 {% block page %}devices{% endblock %}
 {% block content %}
@@ -7,5 +8,16 @@
 <p>{{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary") }}</p>
 <div id="devices" class="cards"></div>
 <p id="devices-empty" class="muted" hidden>No devices paired yet.</p>
+<section class="card" id="contacts-card" aria-labelledby="contacts-h">
+<h2 id="contacts-h">Synced contacts</h2>
+<p class="muted small">Contacts the phone copied to this server so the Messages page can suggest recipients. Only you can see them; they are deleted when you unpair the device or forget them here.</p>
+<p class="muted" id="contacts-hint" hidden>No contacts synced yet. Enable Contacts sync in the phone app: Settings &rarr; Contacts.</p>
+<p class="muted" id="contacts-empty" hidden>Pair a device first.</p>
+<ul class="contact-rows" id="contact-rows"></ul>
+{{ forget_panel("contacts-forget") }}
+</section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='devices.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactspanel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='devices.js') }}"></script>{% endblock %}

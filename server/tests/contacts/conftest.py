@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from e2e_helpers import admin_session, make_app, pair_device, user_session
@@ -18,8 +20,17 @@ class World:
 
     def __init__(self, tmp_path, **kw):
         self.clock = Clock()
+        extra = {}
+        url = os.environ.get("TEST_DATABASE_URL")
+        if url:          # run the API tests against PostgreSQL / MariaDB too
+            from conftest import _reset
+            from smsgw.db.engine import make_engine
+            eng = make_engine(url)
+            _reset(eng)
+            eng.dispose()
+            extra["database_url"] = url
         self.app, self.fcm, self.hook = make_app(tmp_path, self.clock,
-                                                 settings={"signup_requires_approval": False, **kw.pop("settings", {})})
+                                                 settings={"signup_requires_approval": False, **extra, **kw.pop("settings", {})})
         self.ns = self.app.extensions["smsgw"]
         self.admin = self.app.test_client()
         self.acsrf = admin_session(self.admin)
