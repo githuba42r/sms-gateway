@@ -5,9 +5,9 @@
 {% block content %}
 <h1>Pair a phone</h1>
 <section class="card narrow">
-<p>Open the SMS Gateway app and scan this code, or enter this server address and code in the app.</p>
+<p>Open the SMS Gateway app and scan this code, or enter this server host and code in the app.</p>
 <dl class="pair-facts">
-  <dt>Server address</dt><dd><code id="landing-server">{{ server_url }}</code></dd>
+  <dt>Server host</dt><dd><code id="landing-server">{{ server_host }}</code></dd>
   <dt>One-time code</dt><dd><strong id="landing-code" class="code">shown in the QR code</strong></dd>
 </dl>
 <p class="muted small">This page does nothing by itself: pairing happens in the app. The code works once and expires after 15 minutes.</p>

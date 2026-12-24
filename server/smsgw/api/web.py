@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, g, jsonify, make_response, redirect, render_template, request
 
@@ -181,8 +182,9 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         """Public landing page of the pairing QR (``https://<host>/pair#code=<CODE>``, Task 48), for a phone that opened
         the QR with its camera instead of the app. Static: the code is in the URL fragment, which the browser never
         sends, so the server cannot see (or log) it; pairlanding.js only shows it next to the server address."""
-        resp = make_response(_public_page("pair_landing.html",
-                                          server_url=services.settings.public_url.rstrip("/")))
+        # Task 50: the host only (host[:port]), exactly what the app's "Server host" field takes
+        host = urlsplit(services.settings.public_url.strip()).netloc.lower()
+        resp = make_response(_public_page("pair_landing.html", server_host=host))
         resp.headers["X-Robots-Tag"] = "noindex, nofollow"
         return resp
 

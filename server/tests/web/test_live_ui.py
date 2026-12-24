@@ -62,7 +62,7 @@ def test_qr_css_is_small_and_white():
 
 def test_pages_subscribe_and_poll_slowly():
     devices = (STATIC / "devices.js").read_text()
-    assert "SG.poll(load, 15000)" not in devices and "SG.live.SAFETY_POLL_MS" in devices
+    assert "SG.poll(load, 15000)" not in devices and "SG.live.pollDue(lastLoad)" in devices   # Task 50: 15 s down / 60 s healthy
     for ev in ("device.paired", "device.updated", "device.removed", "contacts.synced", "resync"):
         assert f'"{ev}"' in devices, ev
     home = (STATIC / "home.js").read_text()
@@ -86,3 +86,20 @@ def test_event_names_match_the_server():
     for ev in ("device.paired", "device.updated", "device.removed", "pairing.expired", "contacts.synced", "message.new",
                "job.updated"):
         assert f'"{ev}"' in server, ev
+
+
+def test_pairing_panel_shows_and_copies_the_host_only(env):
+    """Task 50: the app's "Server host" field takes host[:port]; the panel shows exactly that (the QR keeps the full URL)."""
+    html = _user(env).get("/devices").get_data(as_text=True)
+    assert "<dt>Server host</dt>" in html and "Server address" not in html
+    assert 'aria-label="Copy the server host"' in html
+    js = (STATIC / "pairpanel.js").read_text()
+    assert "server: M.hostOf(d.server_url" in js and "SGQr.draw(qrBox, M.qrText(d))" in js
+    assert '"/api/v1/pairing/" + encodeURIComponent(id)' in js and "M.watch(" in js
+
+
+def test_pair_landing_shows_the_host_only(env):
+    html = env[0].test_client().get("/pair").get_data(as_text=True)
+    assert "<dt>Server host</dt>" in html
+    m = re.search(r'<code id="landing-server">([^<]*)</code>', html)
+    assert m and "://" not in m.group(1) and not m.group(1).endswith("/"), html

@@ -65,7 +65,7 @@ def test_pair_page_is_public_static_and_noindex(env):
     assert "noindex" in r.headers.get("X-Robots-Tag", "")
     assert '<meta name="robots" content="noindex' in html
     assert "Open the SMS Gateway app and scan this code" in html
-    assert "https://sms.example.com" in html
+    assert '<code id="landing-server">sms.example.com</code>' in html   # Task 50: host only, as the app takes it
     assert "<style" not in html and " style=" not in html
     assert not re.search(r"<script(?![^>]*\bsrc=)", html), "inline script"
     assert "onclick" not in html

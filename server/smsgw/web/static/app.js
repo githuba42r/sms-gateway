@@ -172,6 +172,9 @@
     });
   }
 
+  // Background polls (Task 50: the pairing status): the same layer without the "Network error" flash on every failed try.
+  function quietApi(method, path, body) { return layer.api(method, path, body); }
+
   function flash(msg, kind) {
     var box = document.getElementById("flash");
     if (!box) { return; }
@@ -245,5 +248,5 @@
   }
 
   window.SG = { announce: announce, icon: icon, iconButton: iconButton, tabButton: tabButton, setBusy: setBusy, flashIcon: flashIcon, resetIcon: resetIcon, setIcon: setIcon, el: el, clear: clear, api: api, flash: flash, errorText: errorText, fmtTime: fmtTime,
-                poll: poll, copyText: copyText, wireSecret: wireSecret, clean: window.smsgwSanitize };
+                poll: poll, quietApi: quietApi, copyText: copyText, wireSecret: wireSecret, clean: window.smsgwSanitize };
 })();

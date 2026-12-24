@@ -85,7 +85,9 @@
     return el;
   }
 
+  var lastLoad = null;
   function load() {
+    lastLoad = Date.now();
     return Promise.all([SG.api("GET", "/api/v1/devices"), P.fetchSynced()]).then(function (r) {
       var res = r[0], devs = (res.data && res.data.devices) || [];
       synced = r[1];
@@ -98,7 +100,8 @@
     });
   }
   // Task 48: live updates replace the 15 s polling. device.* and contacts.synced re-load the cards (debounced: a heartbeat burst is
-  // one reload); a slow 60 s safety poll covers a dropped stream, a proxy that cuts it, or a multi-process server.
+  // one reload); a safety poll covers a dropped stream, a proxy that cuts or buffers it, or a multi-process server. Task 50: it
+  // runs every 60 s while the stream is healthy and every 15 s while it is down (SG.live.pollDue, checked every 5 s).
   var reload = SG.live.debounce(function () { if (!busyEditing()) { load(); } else { pendingReload = true; } }, 250);
   var pendingReload = false;
   function busyEditing() {
@@ -124,5 +127,5 @@
   }
 
   load();
-  SG.poll(load, SG.live.SAFETY_POLL_MS);
+  SG.poll(function () { if (SG.live.pollDue(lastLoad)) { load(); } }, 5000);
 })();

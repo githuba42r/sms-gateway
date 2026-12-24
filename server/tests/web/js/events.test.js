@@ -45,12 +45,12 @@ test("parseData accepts JSON objects only", () => {
   for (const bad of ["[1]", "null", "3", "nope", undefined, "{"]) { assert.strictEqual(E.parseData(bad), null); }
 });
 
-test("backoff doubles from 1 s to a 60 s ceiling, with jitter in [base/2, base]", () => {
+test("backoff doubles from 1 s to a 30 s ceiling (Task 50), with jitter in [base/2, base]", () => {
   assert.strictEqual(E.backoff(0, () => 1), 1000);
   assert.strictEqual(E.backoff(0, () => 0), 500);
   assert.strictEqual(E.backoff(3, () => 1), 8000);
-  assert.strictEqual(E.backoff(20, () => 1), 60000);
-  assert.strictEqual(E.backoff(20, () => 0), 30000);
+  assert.strictEqual(E.backoff(20, () => 1), 30000);
+  assert.strictEqual(E.backoff(20, () => 0), 15000);
 });
 
 test("withLastId appends the resume id safely", () => {
@@ -101,7 +101,9 @@ test("an error closes the source and reconnects with backoff and the last id", (
   w.advance(1);
   assert.strictEqual(w.sources.length, 3);
   w.sources[2].onopen();
-  assert.strictEqual(s.attempt(), 0, "an open resets the backoff");
+  assert.strictEqual(s.attempt(), 2, "an open alone does not reset the backoff (Task 50)");
+  w.sources[2].emit("ping", "{}");
+  assert.strictEqual(s.attempt(), 0, "the first message does");
   assert.deepStrictEqual(states, ["connecting", "open", "down", "connecting", "down", "connecting", "open"]);
 });
 

@@ -24,8 +24,63 @@
     return (data && data.repaired ? "Paired again successfully: " : "Paired successfully: ") + name;
   }
 
-  function hostOf(url) { var m = /^[a-z]+:\/\/([^/]+)/i.exec(url || ""); return m ? m[1] : (url || ""); }
+  // Task 50: the panel polls GET /api/v1/pairing/<id> while its code is pending (the live event may never get through a proxy).
+  var POLL_MS = 3000;
 
-  var api = { countdown: countdown, qrText: qrText, isMine: isMine, successText: successText, hostOf: hostOf, QR_MAX_CHARS: QR_MAX_CHARS };
+  // What a status-poll answer means: "paired" | "expired" | "stop" (404: not ours / gone; the countdown takes over) | "wait".
+  function statusAction(res) {
+    if (!res) { return "wait"; }
+    if (res.status === 404) { return "stop"; }
+    var d = res.ok && res.data;
+    if (!d) { return "wait"; }
+    if (d.status === "used") { return "paired"; }
+    if (d.status === "expired") { return "expired"; }
+    return "wait";
+  }
+
+  // Watches one pending code through BOTH signals: the live events (call paired(data) / expired(data)) and a status poll every
+  // POLL_MS (never two requests in flight). The first conclusive signal wins: onPaired(data) or onExpired() is called once,
+  // then everything stops. o: {pairingId, fetch(id) -> Promise<{status, ok, data}>, timers, intervalMs, onPaired, onExpired}
+  function watch(o) {
+    var timers = o.timers || { setTimeout: function (f, d) { return setTimeout(f, d); }, clearTimeout: function (h) { clearTimeout(h); } };
+    var ms = o.intervalMs || POLL_MS, done = false, handle = null;
+    function halt() { done = true; if (handle !== null) { timers.clearTimeout(handle); handle = null; } }
+    function finish(kind, data) {
+      if (done) { return false; }
+      halt();
+      if (kind === "paired") { if (o.onPaired) { o.onPaired(data); } } else if (o.onExpired) { o.onExpired(); }
+      return true;
+    }
+    function schedule() { if (!done) { handle = timers.setTimeout(tick, ms); } }
+    function tick() {
+      handle = null;
+      if (done) { return; }
+      var p;
+      try { p = Promise.resolve(o.fetch(o.pairingId)); } catch (e) { p = Promise.reject(e); }
+      p.then(function (res) {
+        if (done) { return; }
+        var a = statusAction(res), d = res && res.data;
+        if (a === "paired") {
+          finish("paired", { pairing_id: o.pairingId, device_id: d.device_id, name: d.name, repaired: !!d.repaired });
+        } else if (a === "expired") { finish("expired"); } else if (a === "stop") { halt(); } else { schedule(); }
+      }, function () { schedule(); });
+    }
+    schedule();
+    return {
+      paired: function (data) { return isMine(data, o.pairingId) ? finish("paired", data) : false; },
+      expired: function (data) { return isMine(data, o.pairingId) ? finish("expired") : false; },
+      stop: halt,
+      done: function () { return done; }
+    };
+  }
+
+  // host[:port] of a URL: no scheme, no path, query, fragment or trailing slash (Task 50: what the app's "Server host" field takes).
+  function hostOf(url) {
+    var s = String(url || "").trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+    return s.split(/[/?#]/)[0].replace(/^[^@]*@/, "").toLowerCase();
+  }
+
+  var api = { countdown: countdown, qrText: qrText, isMine: isMine, successText: successText, hostOf: hostOf, QR_MAX_CHARS: QR_MAX_CHARS,
+              statusAction: statusAction, watch: watch, POLL_MS: POLL_MS };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGPairModel = api; }
 })(this);
