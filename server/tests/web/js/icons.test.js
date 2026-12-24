@@ -138,3 +138,19 @@ test("tip: moving to another button switches target; unknown events change nothi
   assert.deepStrictEqual(I.tipReduce(s, { type: "nope" }), s);
   assert.strictEqual(I.TIP_GRACE_MS > 50 && I.TIP_GRACE_MS < 500, true);
 });
+
+// Task 39: a trigger re-rendered by a live update or a poll leaves the page WITHOUT any pointer/focus/scroll event; the glue
+// asks tipDetached on every DOM mutation, so neither the bubble nor a pending grace timer nor the "dismissed" memory keeps
+// pointing at a detached node.
+test("tip: tipDetached spots a visible, pending or dismissed trigger that left the document", () => {
+  const live = { isConnected: true }, dead = { isConnected: false };
+  assert.strictEqual(I.tipDetached(I.tipInit()), false);
+  assert.strictEqual(I.tipDetached(run({ type: "enter", node: live })), false);
+  assert.strictEqual(I.tipDetached(run({ type: "enter", node: dead })), true);                       // bubble showing
+  assert.strictEqual(I.tipDetached(run({ type: "enter", node: dead }, { type: "leave" })), true);    // grace timer pending
+  assert.strictEqual(I.tipDetached(run({ type: "focus", node: dead, visible: true }, { type: "escape" })), true);  // dismissed
+  assert.strictEqual(I.tipDetached(run({ type: "enter", node: { id: "token" } })), false);           // non-DOM test tokens
+  const after = I.tipReduce(run({ type: "enter", node: dead }, { type: "leave" }), { type: "gone" });
+  assert.deepStrictEqual(after, I.tipInit());
+  assert.strictEqual(I.tipDetached(after), false);
+});

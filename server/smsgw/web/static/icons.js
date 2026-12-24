@@ -88,7 +88,17 @@
     return n;
   }
 
+  // Task 39: a trigger re-rendered by a live update or a poll (devices.js, the admin tables) is removed from the page without
+  // any pointer, focus or scroll event. The DOM glue asks this on every DOM mutation: true when the bubble's trigger, the
+  // trigger of a pending grace timer, or the remembered dismissed trigger is an element that is no longer in the document
+  // (then it sends "gone", so nothing keeps showing for, or holding on to, a detached node).
+  function tipDetached(st) {
+    function dead(x) { return !!x && x.isConnected === false; }
+    return !!st && (dead(st.target) || dead(st.dismissed));
+  }
+
   var api = { ICON_NAMES: ICON_NAMES, KINDS: KINDS, hasIcon: hasIcon, href: href, buttonSpec: buttonSpec, busySpec: busySpec,
-              tipPosition: tipPosition, tipInit: tipInit, tipReduce: tipReduce, TIP_GRACE_MS: TIP_GRACE_MS };
+              tipPosition: tipPosition, tipInit: tipInit, tipReduce: tipReduce, tipDetached: tipDetached,
+              TIP_GRACE_MS: TIP_GRACE_MS };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGIcons = api; }
 })(this);

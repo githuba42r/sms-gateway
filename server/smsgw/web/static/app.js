@@ -120,6 +120,7 @@
     if (tipSt.visible && tipSt.target) { showTip(tipSt.target); } else { hideTip(); }
   }
   function showTip(btn) {
+    if (!btn.isConnected) { hideTip(); return; }
     var text = btn.getAttribute("data-tip");
     // a visible word needs no bubble (Task 46: the main-nav words are clipped on wide screens, so those links DO get one there)
     var word = btn.classList.contains("has-text") ? btn.querySelector(".btn-text") : null;
@@ -155,6 +156,12 @@
   }
   window.addEventListener("scroll", followTip, true);
   window.addEventListener("resize", followTip);
+  // Task 39: live updates and polls re-render tables while the pointer rests on a button; no pointer/scroll event follows, so
+  // watch the DOM itself: a removed trigger (or the trigger of a pending grace timer) takes its bubble with it at once.
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(function () { if (I.tipDetached(tipSt)) { tipSend({ type: "gone" }); } })
+      .observe(document.documentElement, { childList: true, subtree: true });
+  }
   // The label of a button can change while its bubble is up (copy -> "Copied"): repaint it.
   function refreshTip(btn) { if (tipFor === btn) { if (!btn.isConnected) { tipSend({ type: "gone" }); } else { showTip(btn); } } }
 

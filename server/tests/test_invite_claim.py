@@ -583,3 +583,21 @@ def test_acceptance_doc_banner_text_equals_the_rendered_banner(tmp_path):
     p = re.search(r'<div id="invite-claim-banner"[^>]*>\s*<p>(.*?)</p>', page, re.S).group(1)
     rendered = " ".join(_html.unescape(re.sub(r"<[^>]+>", "", p)).split())
     assert m.group(1) == rendered, (m.group(1), rendered)
+
+
+# ---------------- Task 39: the acceptance doc quotes the closed-signup message exactly ----------------
+def _closed_signup_quote(doc):
+    m = re.search(r'"You signed in as g\*\*\*@gmail\.com\. (Signups are closed[^"]+)"', doc)
+    return m.group(1) if m else None
+
+
+def test_acceptance_doc_closed_signup_text_equals_the_login_message():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    doc = (root / "docs" / "acceptance-phase1.md").read_text()
+    js = (root / "server" / "smsgw" / "web" / "static" / "googlelogin.js").read_text()
+    quoted = _closed_signup_quote(doc)
+    assert quoted, "the acceptance doc no longer quotes the closed-signup message"
+    real = re.search(r'signup_disabled: "([^"]+)"', js).group(1)
+    assert quoted == real, (quoted, real)
+    assert "Continue with Google" not in doc          # the button's visible word is "Google"
