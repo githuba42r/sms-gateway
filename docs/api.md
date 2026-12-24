@@ -444,8 +444,14 @@ Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id
 
 Body `{"service_account": <JSON object or JSON string>, "client_options": {projectId, applicationId, apiKey, gcmSenderId}}`
 (either or both). The service account is validated by minting a token, then stored encrypted. `200` status;
-`422 invalid_service_account | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound:
+`422 invalid_service_account | wrong_file_google_services | wrong_file_oauth_client | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound:
 `504 network_timeout` (nothing stored) or `502 network_error` when Google cannot be reached; `detail` is a readable message with no secrets.
+
+Wrong-file detection (checked before anything else, nothing stored, no file content echoed): a JSON with `project_info` and
+`client` is `google-services.json` and gets `422 wrong_file_google_services`; a JSON with an `installed` or `web` key (OAuth client
+secret) gets `422 wrong_file_oauth_client`. Both `detail`s explain where the service-account key comes from (Project settings,
+Service accounts, Generate new private key). Any other JSON lacking `type`, `project_id`, `private_key` or `client_email` gets
+`422 invalid_service_account` with the missing field names plus a plain-words description of what a service-account key contains.
 
 ### `POST /api/v1/admin/fcm/reinit`
 

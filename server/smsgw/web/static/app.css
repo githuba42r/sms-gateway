@@ -79,3 +79,14 @@ a.chip:hover { border-color: var(--accent); }
 .spinner { width: 1rem; height: 1rem; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: sg-spin .8s linear infinite; }
 @keyframes sg-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+.filetable { width: 100%; border-collapse: collapse; margin: .5rem 0; }
+.filetable caption { text-align: left; font-weight: 600; padding-bottom: .25rem; }
+.filetable th[scope="row"] { white-space: nowrap; }
+.done-when { color: var(--muted); border-left: 3px solid var(--muted); padding-left: .5rem; margin: .75rem 0; }
+.done-when.ok { color: var(--ok); border-left-color: var(--ok); font-weight: 600; }
+.status-line { margin: .5rem 0; }
+.status-line.ok { color: var(--ok); font-weight: 600; }
+.secret { color: var(--danger); }
+.note-box { border: 1px solid var(--line); border-radius: .4rem; padding: .5rem .75rem; margin: .75rem 0; }
+.card.step h3 { margin-top: 1rem; }
+a.button { text-decoration: none; }

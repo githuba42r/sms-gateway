@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var SG = window.SG, L = window.SGFcmLogic, OPTS = ["projectId", "applicationId", "apiKey", "gcmSenderId"];
+  var SG = window.SG, L = window.SGFcmLogic, G = window.SGGoogleServices, ST = window.SGFcmSteps, OPTS = ["projectId", "applicationId", "apiKey", "gcmSenderId"];
   var CLIENT_TIMEOUT_MS = 30000;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -25,7 +25,7 @@
   var optsStatus = Status("opts", ["opts-submit"]);
 
   // Sends the request under a client-side timeout and reports through the status region and the top flash.
-  function run(status, what, request, onOk) {
+  function run(status, what, request, onOk, onFail) {
     if (status.busy()) { return; }
     status.dispatch({ type: "start", what: what });
     L.withTimeout(request(), CLIENT_TIMEOUT_MS).then(function (res) {
@@ -36,12 +36,33 @@
       if (!res.ok) {
         var t = SG.errorText(res);
         status.dispatch({ type: "failure", message: t });
+        if (onFail) { onFail(res); }
         return SG.flash(t);
       }
       var msg = onOk(res.data);
       status.dispatch({ type: "success", message: msg });
       SG.flash(msg, "ok");
     });
+  }
+
+  var validatedNow = false;   // true right after "Validate and store" succeeded in this page view
+
+  // The two "You're done when ..." lines, the overall status and the project-specific console links. The links are
+  // only ever built from a project id that passed the strict pattern in fcmsteps.js.
+  var WHEN = {};   // the static "You're done when ..." sentences from the page, shown until a step is done
+  ["step1-done", "step2-done"].forEach(function (id) { WHEN[id] = $(id).textContent; });
+  function renderSteps(s) {
+    var v = ST.stepsView(s, { validatedNow: validatedNow });
+    [["step1-done", v.step1], ["step2-done", v.step2]].forEach(function (p) {
+      $(p[0]).textContent = p[1].done ? p[1].text : WHEN[p[0]];
+      $(p[0]).className = "done-when" + (p[1].done ? " ok" : "");
+    });
+    $("overall-status").textContent = v.overall;
+    $("overall-status").className = "status-line" + (v.allDone ? " ok" : "");
+    $("lnk-firebase").href = v.links.firebase;
+    $("lnk-cloud").href = v.links.cloud;
+    $("lnk-fcmapi").href = v.links.fcmApi;
+    $("step2-links-note").hidden = v.links.specific;
   }
 
   function render(s) {
@@ -61,6 +82,7 @@
     if (v.configured) { $("sa-text").value = ""; $("sa-file").value = ""; }   // never keep the secret in the page
     var f = $("opts-form");
     OPTS.forEach(function (k) { f[k].value = (s.client_options && s.client_options[k]) || ""; });
+    renderSteps(s);
     saStatus.refresh();
   }
 
@@ -80,12 +102,47 @@
       saStatus.dispatch({ type: "failure", message: "Paste the service-account JSON or choose the file first." });
       return;
     }
+    $("sa-use-gs").hidden = true;
     run(saStatus, "Validating with Google", function () {
       return SG.api("PUT", "/api/v1/admin/fcm", { service_account: text });
     }, function (data) {
+      validatedNow = true;
       render(data);
       return L.successMessage(data.project_id, true);
+    }, function (res) {
+      // The pasted text is google-services.json: offer to reuse it client-side for Client options.
+      $("sa-use-gs").hidden = !(res.data && res.data.error === "wrong_file_google_services");
     });
+  });
+
+  // Load from google-services.json: parsed here (gsjson.js); only the four public values reach the form fields.
+  function gsStatus(ok, text) {
+    $("gs-status").className = "inline-status" + (ok ? " ok" : " error");
+    $("gs-status-text").textContent = (ok ? "\u2713 " : "") + text;
+  }
+  function applyGoogleServices(text) {
+    var r = G.parse(text);
+    if (!r.ok) { gsStatus(false, r.message); return false; }
+    var f = $("opts-form");
+    OPTS.forEach(function (k) { f[k].value = r.options[k]; });
+    gsStatus(true, G.successText(r.options, r.warning));
+    return true;
+  }
+  $("gs-file").addEventListener("change", function (e) {
+    var file = e.target.files[0];
+    if (!file) { return; }
+    if (!G.checkSize(file.size)) { gsStatus(false, G.parse("x".repeat(G.MAX_BYTES + 1)).message); return; }
+    file.text().then(function (t) { $("gs-text").value = ""; applyGoogleServices(t); },
+      function () { gsStatus(false, "Could not read that file."); });
+  });
+  $("gs-apply").addEventListener("click", function () { applyGoogleServices($("gs-text").value); });
+  $("sa-use-gs").addEventListener("click", function () {
+    var text = $("sa-text").value;
+    if (applyGoogleServices(text)) {
+      $("sa-text").value = ""; $("sa-file").value = ""; $("sa-use-gs").hidden = true;
+      saStatus.dispatch({ type: "success", message: "Moved to Client options below: review the four values and press Save client options." });
+      $("gs-status").scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
   });
 
   $("sa-reinit").addEventListener("click", function () {
@@ -100,6 +157,7 @@
     run(saStatus, "Resetting", function () {
       return SG.api("DELETE", "/api/v1/admin/fcm" + (clear ? "" : "?keep_client_options=1"));
     }, function (data) {
+      validatedNow = false;
       render(data);
       return data.configured
         ? "Stored key removed, but push is still configured from the FCM_SERVICE_ACCOUNT file."

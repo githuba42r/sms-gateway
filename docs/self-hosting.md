@@ -139,21 +139,36 @@ and that it is the only path in.
 
 ## Firebase (push)
 
-Sending needs FCM: the server cannot make a phone fetch a job otherwise. The signed-in administrator gets a step-by-step
-guide with links at **`/admin/firebase-guide`** (the links and console names are from the author's knowledge and may have moved
-since). In short:
+Sending needs FCM: the server cannot make a phone fetch a job otherwise. The signed-in administrator does the whole setup on
+one page, **`/admin/fcm`** (Push messaging settings), in two steps. Firebase hands out two JSON files that look alike; each goes
+into its own step. Extra detail and an error table are at `/admin/firebase-guide`. Google changes console wording over time; the
+file field names are stable and the forms validate what you give them.
 
-1. Create a Firebase project (console.firebase.google.com). Analytics is not needed.
-2. Enable the **Firebase Cloud Messaging API (V1)** for the project in Google Cloud.
-3. Add an **Android app** to the project with package name `com.a42r.smsgateway`. Note its four public client options:
-   project ID, application ID, web API key, project number (sender id).
-4. Create a **service account key** (Project settings, Service accounts, Generate new private key). The default
-   `firebase-adminsdk` account can already send; a dedicated account needs `roles/firebasecloudmessaging.admin`
-   (never Owner/Editor).
-5. Open **`/admin/fcm`**: paste/upload the service-account JSON (the server validates it by minting a token, stores it
-   encrypted, and never shows it again) and enter the four client options. The client options are handed to each phone at
-   pairing, so the phone app talks to your project, not anyone else's.
-6. Pair a phone and press *Probe* on the Devices page to confirm.
+1. **Step 1: client options (public) from `google-services.json`.** Firebase console, gear icon, Project settings, *General*
+   tab, *Your apps* card, select the Android app, press the *google-services.json* button. No Android app listed? Press *Add
+   app*, Android, package name `com.a42r.smsgateway`, and skip the remaining wizard screens. On `/admin/fcm` choose the file
+   under *Load from google-services.json* (it is read in your browser; only the four values are used), review the fields and
+   press *Save client options*. Done when the page says "Client options saved, project <id>". The values are handed to each
+   phone at pairing, so the phone app talks to your project, not anyone else's.
+2. **Step 2: service-account key (SECRET), the file the server uses to send.**
+   Route A: Firebase console, gear icon, Project settings, *Service accounts* tab, *Firebase Admin SDK* section, scroll below the
+   code snippet to *Generate new private key*, then *Generate key*. (The link on the right showing "N service accounts" opens
+   Google Cloud's list; it is not the download.)
+   Route B, if the button is missing, greyed out or says key creation is disabled: Google Cloud console, IAM & Admin, Service
+   Accounts, click the account whose email starts `firebase-adminsdk-`, *Keys* tab, *Add key*, *Create new key*, JSON, *Create*.
+   If neither works the organisation policy `iam.disableServiceAccountKeyCreation` blocks key creation (an organisation admin
+   must lift it) or your Google account lacks permission (it needs Owner or Service Account Key Admin).
+   Paste or upload the downloaded JSON under *Service-account key* and press *Validate and store*: the server validates it by
+   minting a token with Google, stores it encrypted and never shows it again. Done when "Validated, Google accepted the key" shows
+   and the box becomes a read-only summary with *Re-initialise* and *Reset*. Pasting the wrong file (google-services.json, an
+   OAuth client secret) gets a targeted message and nothing is stored.
+
+The whole setup is done when **Status: Configured: yes** and *Re-initialise* ends with a tick. Pairing a phone to try a real
+send comes later, with the Android app. Usually skippable: IAM role for a dedicated service account
+(`roles/firebasecloudmessaging.admin`, never Owner/Editor), API-key restrictions/SHA-1, and checking the Firebase Cloud
+Messaging API (V1) is enabled (new projects normally have it on); see "Advanced" on those pages.
+
+Never commit either file: `.gitignore` excludes `*google-services*.json`, `*firebase-adminsdk*.json` and `*service-account*.json`.
 
 `FCM_SERVICE_ACCOUNT=/path/to/file.json` is an alternative to uploading; an uploaded key takes precedence. The service-account
 key is a secret: treat it like the master key.

@@ -1,5 +1,7 @@
 .superpowers/
 *service-account*.json
+*google-services*.json
+*firebase-adminsdk*.json
 *.keystore
 keystore.properties
 google-services.json
@@ -9,3 +11,7 @@ local.properties
 build/
 __pycache__/
 *.egg-info/
+.env.development
+server/data-dev/
+# public, fake-valued test fixture (must stay tracked)
+!server/tests/web/js/fixtures/google-services.sample.json

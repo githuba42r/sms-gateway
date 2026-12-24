@@ -1,0 +1,65 @@
+// DOM-free view-model for the two setup steps on /admin/fcm: deep links built from the saved project id and the
+// "You're done when ..." lines. Runs under node (tests/web/js/fcmsteps.test.js) and in the browser (window.SGFcmSteps).
+(function (root) {
+  "use strict";
+
+  var PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+  var DASH = " — ";
+
+  function validProjectId(id) { return typeof id === "string" && PROJECT_ID.test(id); }
+
+  // Specific links only for a well-formed project id (it ends up in an href); otherwise the generic ones.
+  function deepLinks(projectId) {
+    if (validProjectId(projectId)) {
+      return {
+        specific: true,
+        firebase: "https://console.firebase.google.com/project/" + projectId + "/settings/serviceaccounts/adminsdk",
+        cloud: "https://console.cloud.google.com/iam-admin/serviceaccounts?project=" + projectId,
+        fcmApi: "https://console.cloud.google.com/apis/library/fcm.googleapis.com?project=" + projectId
+      };
+    }
+    return {
+      specific: false,
+      firebase: "https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk",
+      cloud: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+      fcmApi: "https://console.cloud.google.com/apis/library/fcm.googleapis.com"
+    };
+  }
+
+  // s = GET /api/v1/admin/fcm; ctx = {validatedNow: true} right after a successful "Validate and store".
+  function stepsView(s, ctx) {
+    var c = ctx || {};
+    var co = s && s.client_options && typeof s.client_options.projectId === "string" ? s.client_options : null;
+    var coProject = co && co.projectId ? co.projectId : null;
+    var saProject = s && s.configured && s.project_id ? s.project_id : null;
+    var projectId = coProject || saProject || null;
+
+    var step1 = coProject
+      ? { done: true, text: "✓ Client options saved" + DASH + "project " + coProject }
+      : { done: false, text: "Not done yet: load google-services.json, check the four values and press Save client options." };
+
+    var step2;
+    if (s && s.configured) {
+      if (s.source === "file") {
+        step2 = { done: true, text: "✓ Key loaded from the server's FCM_SERVICE_ACCOUNT file" + DASH + "project " + saProject };
+      } else if (c.validatedNow) {
+        step2 = { done: true, text: "✓ Validated" + DASH + "Google accepted the key" + DASH + "project " + saProject };
+      } else {
+        step2 = { done: true, text: "✓ Key stored and validated" + DASH + "project " + saProject + ". Use Re-initialise to re-check it." };
+      }
+    } else {
+      step2 = { done: false, text: "Not done yet: paste or upload the service-account key and press Validate and store." };
+    }
+
+    var allDone = step1.done && step2.done;
+    var overall = s && s.configured
+      ? "Configured: yes. Press Re-initialise to confirm Google still accepts the key (a ✓ means setup is complete). " +
+        "Pairing a phone to test sending comes later, with the Android app."
+      : "Not configured yet. Complete step 1 and step 2.";
+    return { step1: step1, step2: step2, allDone: allDone, overall: overall, projectId: projectId, links: deepLinks(projectId) };
+  }
+
+  var api = { validProjectId: validProjectId, deepLinks: deepLinks, stepsView: stepsView };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  else { root.SGFcmSteps = api; }
+})(this);

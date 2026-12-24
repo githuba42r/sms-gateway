@@ -1,0 +1,9 @@
+<table class="filetable" id="which-file">
+  <caption>Which file is which?</caption>
+  <thead><tr><th></th><th><code>google-services.json</code></th><th>Service-account key</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Goes into</th><td><strong>Step 1</strong>, Client options</td><td><strong>Step 2</strong>, Service-account key</td></tr>
+    <tr><th scope="row">Secret or public?</th><td>Public client identifiers (safe to share)</td><td><strong>SECRET</strong>: never share it, never commit it</td></tr>
+    <tr><th scope="row">Looks like</th><td><code>{"project_info": {...}, "client": [...]}</code></td><td><code>{"type": "service_account", "private_key": "...", "client_email": "..."}</code></td></tr>
+  </tbody>
+</table>

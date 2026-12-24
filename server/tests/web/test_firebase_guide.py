@@ -2,11 +2,17 @@ import json
 
 from test_tokens_and_fcm import GOOD_SA, OPTS, _no_file_env
 
-LINKS = [
-    "https://console.firebase.google.com/",
+from pathlib import Path
+
+TEMPLATES = Path(__file__).resolve().parents[2] / "smsgw" / "web" / "templates"
+GUIDE_LINKS = [
     "https://console.cloud.google.com/apis/library/fcm.googleapis.com",
-    "https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk",
     "https://console.cloud.google.com/iam-admin/iam",
+]
+SETTINGS_LINKS = [
+    "https://console.firebase.google.com/",
+    "https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk",
+    "https://console.cloud.google.com/iam-admin/serviceaccounts",
 ]
 
 
@@ -19,21 +25,76 @@ def test_firebase_guide_page_links_and_admin_only(env, user_client):
     r = c.get("/admin/firebase-guide")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "text/html" in r.headers["Content-Type"]
-    for link in LINKS:
+    for link in GUIDE_LINKS:
         assert f'href="{link}"' in html, link
-    for needle in ("com.a42r.smsgateway", "roles/firebasecloudmessaging.admin", "Firebase Cloud Messaging API (V1)",
-                   "Project ID", "applicationId", "apiKey", "gcmSenderId", "SHA-1", "Probe",
-                   "push_unavailable", "works without Firebase", "Never Owner", "may have moved"):
+    for needle in ("roles/firebasecloudmessaging.admin", "Firebase Cloud Messaging API (V1)", "SHA-1",
+                   "push_unavailable", "works without Firebase", "Never Owner", "Google changes console wording",
+                   "iam.disableServiceAccountKeyCreation", "no client for package com.a42r.smsgateway",
+                   "Start at Push messaging settings", 'id="troubleshooting"', 'id="advanced"', 'id="google-signin-setup"'):
         assert needle in html, needle
     assert "target=\"_blank\"" in html and 'rel="noopener noreferrer"' in html
     assert "<script>" not in html
+    assert 'href="/admin/fcm#step-1"' in html
     assert "/admin/firebase-guide" in c.get("/admin/fcm").get_data(as_text=True)
+
+
+def test_guide_has_no_duplicated_numbered_steps(env):
+    _, c, _ = env
+    html = c.get("/admin/firebase-guide").get_data(as_text=True)
+    assert "<ol" not in html
+    assert 'class="steps"' not in html
+    assert "Generate new private key" in html            # only in table / troubleshooting text, not as a step list
+    assert "Probe" not in html
+
+
+def test_settings_page_has_exactly_two_steps_with_done_lines_and_links(env):
+    _, c, _ = env
+    html = c.get("/admin/fcm").get_data(as_text=True)
+    assert html.count('class="card step"') == 2
+    assert html.index('id="step-1"') < html.index('id="step-2"')
+    assert "Step 1" in html and "Step 2" in html
+    assert html.count('class="done-when') == 2
+    for link in SETTINGS_LINKS:
+        assert f'href="{link}"' in html, link
+    for needle in ("Route A", "Route B", "firebase-adminsdk-", "Generate new private key", "N service accounts",
+                   "iam.disableServiceAccountKeyCreation", "Service Account Key Admin", "Add app",
+                   "com.a42r.smsgateway", "Load from google-services.json", "Review the values",
+                   "Validate and store", "Re-initialise", "Pairing a phone", 'id="adv-api-enabled"'):
+        assert needle in html, needle
+    assert html.count("<details") >= 1 and "Advanced (usually skip)" in html
+    assert 'id="step1-done"' in html and 'id="step2-done"' in html and 'id="overall-status"' in html
+    # deep links are built client-side, only from a validated id
+    assert 'id="lnk-firebase"' in html and 'id="lnk-cloud"' in html and 'id="lnk-fcmapi"' in html
+    assert "fcmsteps.js" in html
+    assert 'href="/admin/firebase-guide#advanced"' in html or 'href="/admin/firebase-guide#troubleshooting"' in html
+
+
+def test_both_pages_share_the_files_table_partial(env):
+    _, c, _ = env
+    assert (TEMPLATES / "_firebase_files_table.html").is_file()
+    for page in ("admin_fcm.html", "firebase_guide.html"):
+        src = (TEMPLATES / page).read_text()
+        assert '{% include "_firebase_files_table.html" %}' in src, page
+        assert "Which file is which?" not in src, page       # single source: only the partial carries the text
+    assert "Which file is which?" in (TEMPLATES / "_firebase_files_table.html").read_text()
+    for path in ("/admin/fcm", "/admin/firebase-guide"):
+        html = c.get(path).get_data(as_text=True)
+        assert html.count('id="which-file"') == 1 and "Which file is which?" in html, path
+        assert "Service-account key" in html and "google-services.json" in html
+
+
+def test_guide_does_not_duplicate_advanced_notes_on_settings_page(env):
+    _, c, _ = env
+    guide = c.get("/admin/firebase-guide").get_data(as_text=True)
+    settings = c.get("/admin/fcm").get_data(as_text=True)
+    assert "roles/firebasecloudmessaging.admin" in guide and "roles/firebasecloudmessaging.admin" not in settings
+    assert "SHA-1" in guide and "SHA-1" not in settings
 
 
 def test_banner_shown_while_push_unconfigured_and_hidden_after(tmp_path, clock):
     app, c, csrf = _no_file_env(tmp_path, clock)
     html = c.get("/admin/users").get_data(as_text=True)
-    assert 'id="push-banner"' in html and 'href="/admin/firebase-guide"' in html
+    assert 'id="push-banner"' in html and 'href="/admin/fcm#step-1"' in html
     assert 'id="push-banner-dismiss"' in html
     for path in ("/admin/settings", "/admin/fcm", "/admin/audit"):
         assert 'id="push-banner"' in c.get(path).get_data(as_text=True), path

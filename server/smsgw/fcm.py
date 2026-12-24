@@ -143,6 +143,29 @@ class ServiceAccountError(ValueError):
         self.code = code
 
 
+WRONG_FILE_GOOGLE_SERVICES = (
+    'This is google-services.json (public client config), not a service-account key. Put it in the Client '
+    'options box (use "Load from google-services.json"). The service-account key comes from Project '
+    'settings \u2192 Service accounts \u2192 Generate new private key.')
+WRONG_FILE_OAUTH_CLIENT = (
+    'This is an OAuth client secret file (Google Cloud \u2192 Credentials), not a service-account key. '
+    'The service-account key comes from Firebase console \u2192 Project settings \u2192 Service accounts \u2192 '
+    'Generate new private key.')
+MISSING_FIELDS_HELP = (
+    ' A service-account key is a JSON file with "type": "service_account", a project_id, a private_key '
+    'and a client_email. Download it from Firebase console \u2192 Project settings \u2192 Service accounts '
+    '\u2192 Generate new private key.')
+
+
+def classify_wrong_file(info: dict) -> Optional[ServiceAccountError]:
+    """Recognise the other Firebase/Google JSON files by shape (never echoes any content)."""
+    if "project_info" in info and "client" in info:
+        return ServiceAccountError(WRONG_FILE_GOOGLE_SERVICES, "wrong_file_google_services")
+    if ("installed" in info or "web" in info) and not info.get("private_key"):
+        return ServiceAccountError(WRONG_FILE_OAUTH_CLIENT, "wrong_file_oauth_client")
+    return None
+
+
 def describe_mint_error(e: BaseException) -> ServiceAccountError:
     """Map an exception from minting an OAuth token to a readable message. Never includes exception text
     (it can echo key material); only the exception type is used to choose the wording."""
@@ -191,9 +214,12 @@ def validate_service_account(src, token_source_factory: Callable[[dict], TokenSo
         info = _load_info(src)
     except ValueError as e:
         raise ServiceAccountError(str(e)) from e
+    wrong = classify_wrong_file(info)
+    if wrong:
+        raise wrong
     missing = [k for k in _REQUIRED if not info.get(k)]
     if missing:
-        raise ServiceAccountError("service account missing fields: " + ", ".join(missing))
+        raise ServiceAccountError("service account missing fields: " + ", ".join(missing) + "." + MISSING_FIELDS_HELP)
     if info["type"] != "service_account":
         raise ServiceAccountError("service account type must be 'service_account'")
     try:
