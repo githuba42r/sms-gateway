@@ -65,7 +65,7 @@ def test_heartbeat_updates_sims(client, dsign, repos, device, services):
     assert sims[5].is_default and not sims[9].is_default   # default preserved for sub 5
     assert sims[5].label == "H2"
     assert services.crypto.decrypt(sims[9].number_enc, device.id.encode()) == b"+61400000002"
-    assert repos.devices.get(device.id).default_sim == 5
+    assert repos.devices.get(device.id).default_sim is None   # fixture device has no phone default
 
 
 def test_heartbeat_without_sims_keeps_sims(client, dsign, repos, device):
@@ -257,3 +257,101 @@ def test_unpair_revokes_and_keeps_history(client, token, dsign, repos, device, a
     assert d is not None and d.status == "revoked" and d.fcm_token is None
     assert repos.accounts.get(account.id).default_device_id is None
     assert hb(client, dsign, battery=1).status_code == 401
+
+
+# ---- fix round 1 ----
+def test_pending_disabled_cannot_heartbeat(client, dsign, repos, device):
+    for st in ("pending", "disabled"):
+        repos.devices.update_status(device.id, st)
+        assert hb(client, dsign, battery=1).status_code == 401, st
+        assert repos.devices.get(device.id).status == st
+
+
+def test_unreachable_heartbeat_becomes_active(client, dsign, repos, device):
+    repos.devices.update_status(device.id, "unreachable")
+    assert hb(client, dsign, battery=1).status_code == 200
+    assert repos.devices.get(device.id).status == "active"
+
+
+def _job(repos, device, jid, state):
+    from smsgw.db.repos import Job
+    return repos.jobs.create(Job(id=jid, account_id=device.account_id, device_id=device.id,
+                                 to_enc=b"t", to_blind="b", text_enc=b"x", state=state,
+                                 created_ts=1, updated_ts=1))
+
+
+def test_unpair_fails_queued_keeps_leased_then_unknown(client, token, repos, device, jobs, clock):
+    _job(repos, device, "jq", "queued")
+    _job(repos, device, "jl", "queued")
+    leased = repos.jobs.lease_next(device.id, int(clock.t), 120)
+    # lease_next picks the oldest/first; make sure exactly one is leased, one queued
+    queued_id = "jq" if leased.id == "jl" else "jl"
+    assert client.delete(f"/api/v1/devices/{device.id}", headers=auth(token)).status_code == 200
+    q, l = repos.jobs.get(queued_id), repos.jobs.get(leased.id)
+    assert (q.state, q.failure_reason) == ("failed", "device_revoked")
+    assert l.state == "leased"
+    jobs.expire_sweep(int(clock.t) + 121)
+    assert repos.jobs.get(leased.id).state == "unknown"
+
+
+def test_restricted_token_cannot_patch_default_flag(client, services, repos, device, account):
+    tok = services.tokens.issue_token(account.id, {"send"}, device.id, "t")
+    assert client.patch(f"/api/v1/devices/{device.id}", json={"default": True},
+                        headers=auth(tok)).status_code == 403
+    assert repos.accounts.get(account.id).default_device_id is None
+
+
+def test_heartbeat_removing_default_sim_clears_it(client, dsign, repos, device):
+    repos.devices.set_default_sim(device.id, 5)
+    hb(client, dsign, sims=[{"subscription_id": 3, "number": "1", "label": "W"}])
+    assert repos.devices.get(device.id).default_sim is None
+    assert [s.is_default for s in repos.devices.list_sims(device.id)] == [False]
+
+
+def test_heartbeat_keeps_phone_default_null(client, dsign, repos, device):
+    repos.devices.set_default_sim(device.id, None)
+    hb(client, dsign, sims=[{"subscription_id": 3}, {"subscription_id": 5}])
+    assert repos.devices.get(device.id).default_sim is None
+    assert not any(s.is_default for s in repos.devices.list_sims(device.id))
+
+
+def test_sweep_probe_does_not_overwrite_racing_heartbeat(devsvc, repos, device, clock, monkeypatch):
+    devsvc.probe(repos.devices.get(device.id))
+    stale_view = repos.devices.get(device.id)
+    clock.t += 100
+    repos.devices.update_heartbeat(device.id, int(clock.t))     # lands after the listing
+    monkeypatch.setattr(repos.devices, "list_by_status", lambda st: [stale_view])
+    assert devsvc.sweep_probes(clock.t) == 0
+    assert repos.devices.get(device.id).status == "active"
+
+
+def test_sweep_boundaries(devsvc, repos, device, events, clock):
+    devsvc.probe(repos.devices.get(device.id))
+    devsvc.sweep_probes(clock.t + 60)
+    assert repos.devices.get(device.id).status == "active"          # exactly 60 s: not yet
+    devsvc.sweep_probes(clock.t + 61)
+    assert repos.devices.get(device.id).status == "unreachable"
+    events.events.clear()
+    repos.devices.update_status(device.id, "active")
+    repos.devices.set_offline_notified(device.id, False)
+    repos.devices.update_heartbeat(device.id, int(clock.t))
+    devsvc.sweep_offline(clock.t + 7200)                            # exactly 2x interval
+    assert events.events == []
+    devsvc.sweep_offline(clock.t + 7201)
+    assert len(events.events) == 1
+
+
+def test_migration_down_up_on_sqlite(tmp_path):
+    from alembic import command
+    from sqlalchemy import inspect
+    from smsgw.db.engine import alembic_config, make_engine, run_migrations
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    run_migrations(url)
+    command.downgrade(alembic_config(url), "0001")
+    e = make_engine(url)
+    assert "probe_sent_ts" not in {c["name"] for c in inspect(e).get_columns("devices")}
+    e.dispose()
+    run_migrations(url)
+    e = make_engine(url)
+    assert {"probe_sent_ts", "offline_notified"} <= {c["name"] for c in inspect(e).get_columns("devices")}
+    e.dispose()

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from . import schema as s
 from .repos import Account, Conflict, Device, Sim
@@ -96,12 +96,20 @@ class SqlDeviceRepo(Base):
     def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
                          app_version=None, unrestricted_battery=None):
         # a heartbeat also re-arms the one-shot offline notification
-        vals = {"last_heartbeat_ts": ts, "offline_notified": False, "heartbeat_interval_s": interval_s, "battery": battery,
+        vals = {"last_heartbeat_ts": ts, "offline_notified": False,
+                "heartbeat_interval_s": interval_s, "battery": battery,
                 "network": network, "app_version": app_version,
                 "unrestricted_battery": unrestricted_battery}
         self._set(device_id, **{k: v for k, v in vals.items() if v is not None})
 
     def rename(self, device_id, name): self._set(device_id, name=name)
+    def mark_unreachable(self, device_id, probe_ts):
+        t = s.devices
+        return bool(self._exec(update(t).where(
+            t.c.id == device_id, t.c.status == "active", t.c.probe_sent_ts == probe_ts,
+            or_(t.c.last_heartbeat_ts.is_(None), t.c.last_heartbeat_ts <= probe_ts)
+        ).values(status="unreachable")))
+
     def record_probe(self, device_id, ts): self._set(device_id, probe_sent_ts=ts)
     def set_offline_notified(self, device_id, notified): self._set(device_id, offline_notified=notified)
 

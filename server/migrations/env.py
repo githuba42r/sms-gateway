@@ -9,7 +9,8 @@ config = context.config
 def run() -> None:
     engine = make_engine(config.attributes["url"])
     with engine.connect() as conn:
-        context.configure(connection=conn, target_metadata=metadata, compare_type=True)
+        context.configure(connection=conn, target_metadata=metadata, compare_type=True,
+                          render_as_batch=True)
         with context.begin_transaction():
             context.run_migrations()
     engine.dispose()

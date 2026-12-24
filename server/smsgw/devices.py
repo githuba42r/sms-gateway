@@ -64,7 +64,7 @@ class DeviceService:
         self._r.devices.update_heartbeat(device.id, ts, interval_s=interval, battery=battery,
                                          network=network, app_version=app_version,
                                          unrestricted_battery=unres)
-        if device.status != "active":
+        if device.status == "unreachable":
             self._r.devices.update_status(device.id, "active")
         if sims is not None:
             self._replace_sims(device, sims)
@@ -89,16 +89,17 @@ class DeviceService:
 
     def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]]) -> None:
         aad = device.id.encode()
-        keep = device.default_sim if any(s[0] == device.default_sim for s in sims) else None
-        if keep is None and sims:
-            keep = sims[0][0]
+        new_ids = {s[0] for s in sims}
+        # per-SIM default flags survive only for SIMs that still exist; never invent a default
+        keep = next((o.subscription_id for o in self._r.devices.list_sims(device.id)
+                     if o.is_default and o.subscription_id in new_ids), None)
         rows = [Sim(device_id=device.id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
                     label=label, is_default=(sid == keep))
                 for sid, num, label in sims]
         self._r.devices.replace_sims(device.id, rows)
-        if keep is not None and keep != device.default_sim:
-            self._r.devices.set_default_sim(device.id, keep)
+        if device.default_sim is not None and device.default_sim not in new_ids:
+            self._r.devices.set_default_sim(device.id, None)  # no dangling subscription id
 
     # ---- probe / sweeps ----
     def push_configured(self) -> bool:
@@ -126,7 +127,9 @@ class DeviceService:
                 continue
             if d.last_heartbeat_ts is not None and d.last_heartbeat_ts > p:
                 continue
-            self._r.devices.update_status(d.id, "unreachable")
+            # conditional: a heartbeat landing since the listing wins
+            if not self._r.devices.mark_unreachable(d.id, p):
+                continue
             if not d.offline_notified:
                 self._offline(d)
             n += 1

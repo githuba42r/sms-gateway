@@ -19,5 +19,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column('devices', 'offline_notified')
-    op.drop_column('devices', 'probe_sent_ts')
+    with op.batch_alter_table('devices') as batch:  # portable (SQLite) column drop
+        batch.drop_column('offline_notified')
+        batch.drop_column('probe_sent_ts')
