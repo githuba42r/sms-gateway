@@ -1,0 +1,20 @@
+{
+  "doorbell": [
+    {
+      "expected": {
+        "i": "J+DAJU38l3uDw1Vk",
+        "p": "HZD+lRa4pSU9KdpVTbtaVbFTNJx6Do9aQ59zW11vutNLC2fvQQECUasR4PsTudLIPfIpwii9aSg3Oo7LOvu8VftP1wzB346G28wcPqHQiZaSf98iLS8oukWXMKZgo29ZMqw7HlLWp+QdiFwFWEVDnwP8VR3UKmX2p4RtSBJ/QTBI1GbUHI/e/4qjxNRsFZkvGWGdi3vIWtetE4dp9QsJNQWMJbagCA6tm7Tm7NUTIPM0OxDBFOC485rpKmvySNRpXqEFTbb7m5A7+s2CHA0Z8fV83rYoKQqdfwpq4L7NvR+AcBh/Lo6q81f0gWIDv70C6OL93IaiKZAmRIsX0/82RYPEkC/JNlf7kxxWOlkWxftpAuzuLojGEbLdHtzLyJH05VzILbmltUYv8Eci4enLtOKb6Oinywv9c0jWn9o6+HV5faUjsuWLTpz9RJy0MuXHjYyo35aFJiacaXljLxywqoQk1xbNEKQRgvlAk4cCBloTTvdhxpoiYeanxgM7awHbKvVFDoqpfwRJJWJB/FJjL0MqAiE234Gi7KexsUWvhGTeAmpaVcWBui2ORY46nfxR3+eUGaZDtg01lWjFPJShd+KJRdAOvFhMBKu+gGdpogQ+kOnkhmOxuMIVN53rxigS20Xc5a1M9dUL8BRuu1wknbHY2cwR9RFp2F+4PsG52WsOEAOOgx5KEWxkl6laHVUm"
+      },
+      "notes": "same sealing as docs/test-vectors.json; type=contacts asks the phone to upload its contacts snapshot",
+      "payload": {
+        "challenge_key": "chal-abc123",
+        "push_id": "contacts-0001",
+        "server_url": "https://sms.example.com",
+        "type": "contacts",
+        "v": 1
+      },
+      "push_id": "contacts-0001",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ]
+}

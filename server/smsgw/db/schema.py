@@ -129,6 +129,34 @@ messages = Table(
     Index("ix_messages_account_ts", "account_id", "ts_ms"),
 )
 
+# Synced phone contacts (Task 41). PRIVATE user data: name/numbers are EnvelopeCrypto blobs (aad = row id); the blind
+# index list is a JSON array of per-account HMACs of the numbers. ``sync_id`` marks the snapshot a row last belonged to.
+contacts = Table(
+    "contacts", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), nullable=False),
+    Column("source_id", String(128), nullable=False),
+    Column("sync_id", String(64), nullable=False),
+    Column("name_enc", LargeBinary, nullable=False),
+    Column("numbers_enc", LargeBinary, nullable=False),
+    Column("number_blinds", Text, nullable=False),
+    Column("updated_ts", BigInteger, nullable=False),
+    UniqueConstraint("device_id", "source_id", name="uq_contacts_device_source"),
+    Index("ix_contacts_account", "account_id"),
+    Index("ix_contacts_device_sync", "device_id", "sync_id"),
+)
+
+contact_syncs = Table(
+    "contact_syncs", metadata,
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), primary_key=True),
+    Column("sync_id", String(64), nullable=False),
+    Column("started_ts", BigInteger, nullable=False),
+    Column("updated_ts", BigInteger, nullable=False),
+    Column("last_complete_ts", BigInteger),
+    Column("count", Integer, nullable=False, server_default="0"),
+)
+
 webhooks = Table(
     "webhooks", metadata,
     Column("id", _ID, primary_key=True),

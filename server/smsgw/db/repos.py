@@ -115,6 +115,29 @@ class Message:
 
 
 @dataclass(frozen=True)
+class Contact:
+    id: str
+    account_id: str
+    device_id: str
+    source_id: str
+    sync_id: str
+    name_enc: bytes
+    numbers_enc: bytes
+    number_blinds: str
+    updated_ts: int
+
+
+@dataclass(frozen=True)
+class ContactSync:
+    device_id: str
+    sync_id: str
+    started_ts: int
+    updated_ts: int
+    last_complete_ts: Optional[int] = None
+    count: int = 0
+
+
+@dataclass(frozen=True)
 class Webhook:
     id: str
     account_id: str
@@ -339,6 +362,18 @@ class MessageRepo(Protocol):
     def max_device_ts(self, device_id: str) -> Optional[int]: ...
 
 
+class ContactRepo(Protocol):
+    def ids_for_sources(self, device_id: str, source_ids: Sequence[str]) -> dict[str, str]: ...
+    def apply_page(self, device_id: str, account_id: str, sync_id: str, seq: int, rows: Sequence[Contact],
+                   final: bool, now: int, max_total: int) -> tuple[str, int, int]: ...  # (status, marked, removed)
+    def list_page(self, account_id: str, *, device_id: Optional[str] = None, after: Optional[str] = None,
+                  limit: int = 500) -> list[Contact]: ...
+    def sync_states(self, account_id: str, device_id: Optional[str] = None) -> list[ContactSync]: ...
+    def count_for_device(self, device_id: str) -> int: ...
+    def delete_for_device(self, device_id: str) -> int: ...
+    def delete_for_account(self, account_id: str) -> tuple[int, int]: ...  # (devices touched, contacts deleted)
+
+
 class WebhookRepo(Protocol):
     def create(self, webhook: Webhook) -> Webhook: ...
     def get(self, webhook_id: str) -> Optional[Webhook]: ...
@@ -401,3 +436,4 @@ class Repos:
     account_tokens: AccountTokenRepo
     outbox: OutboxRepo
     audit: AuditRepo = None  # type: ignore[assignment]
+    contacts: ContactRepo = None  # type: ignore[assignment]

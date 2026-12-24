@@ -16,11 +16,13 @@ from .adminops import AdminOps
 from .api.v1_account import make_account_blueprint
 from .api.v1_admin import make_admin_console_blueprint
 from .api.v1_client import make_client_blueprint
+from .api.v1_contacts import make_contacts_blueprint, make_contacts_device_blueprint
 from .api.v1_device import make_device_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
 from .config import Settings
+from .contacts import ContactService
 from .crypto.signing import ServerKey
 from .db.engine import make_engine, run_migrations
 from .db.sql_repos import build_repos
@@ -114,11 +116,14 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock)
     messages = MessageService(repos, services.crypto, settings, events, bell, clock)
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock)
+    contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock)
 
     app = Flask("smsgw", static_folder=None)   # static files are served by the web blueprint
     app.register_blueprint(make_admin_blueprint(services))
     app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks))
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
+    app.register_blueprint(make_contacts_blueprint(services, contacts))
+    app.register_blueprint(make_contacts_device_blueprint(services, contacts))
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
@@ -142,7 +147,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, engine=engine, fcm=fcm, adminops=ops)
+        webhooks=webhooks, doorbell=bell, contacts=contacts, engine=engine, fcm=fcm, adminops=ops)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

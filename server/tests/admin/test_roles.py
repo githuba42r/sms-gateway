@@ -27,7 +27,7 @@ ROUTES = {
     ("PUT", "/api/v1/device/fcm-token"): "device",
     ("POST", "/api/v1/device/heartbeat"): "device", ("POST", "/api/v1/device/jobs/pull"): "device",
     ("POST", "/api/v1/device/jobs/<job_id>/report"): "device", ("POST", "/api/v1/device/messages"): "device",
-    ("GET", "/api/v1/device/sync-cursor"): "device",
+    ("GET", "/api/v1/device/sync-cursor"): "device", ("POST", "/api/v1/device/contacts"): "device",
     # ---- shared ----
     ("GET", "/account/security"): "shared", ("POST", "/api/v1/auth/logout"): "shared",
     ("GET", "/api/v1/auth/csrf"): "shared", ("GET", "/api/v1/account/security"): "shared",
@@ -66,6 +66,9 @@ ROUTES = {
     ("PATCH", "/api/v1/devices/<device_id>"): "user", ("DELETE", "/api/v1/devices/<device_id>"): "user",
     ("POST", "/api/v1/devices/<device_id>/probe"): "user", ("POST", "/api/v1/devices/<device_id>/resync"): "user",
     ("PUT", "/api/v1/account/default-device"): "user",
+    ("GET", "/api/v1/contacts"): "user", ("DELETE", "/api/v1/contacts"): "user",
+    ("POST", "/api/v1/devices/<device_id>/contacts/sync"): "user",
+    ("DELETE", "/api/v1/devices/<device_id>/contacts"): "user",
     ("POST", "/api/v1/messages"): "user", ("GET", "/api/v1/messages"): "user",
     ("GET", "/api/v1/messages/<job_id>"): "user", ("GET", "/api/v1/conversations"): "user",
     ("GET", "/api/v1/search"): "user",

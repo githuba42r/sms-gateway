@@ -5,15 +5,15 @@ Self-hosting is covered in [self-hosting.md](self-hosting.md).
 
 **Roles are disjoint.** An `admin` account manages the *server* only (users, devices as metadata, Firebase/FCM/SMTP
 settings, the audit log). A `user` account owns devices, messages, API tokens and webhooks. An administrator (session or
-a token that predates the split) calling any user feature (pairing, devices, messages, conversations, search, webhooks,
+a token that predates the split) calling any user feature (pairing, devices, messages, conversations, search, contacts, webhooks,
 tokens) gets `403 {"error":"admin_cannot_use_user_features"}`; a user calling any `/api/v1/admin/*` route gets
-`403 {"error":"admin only"}`. Whoever needs both uses two accounts. Admin responses never contain message content, SIM
+`403 {"error":"admin only"}`. Whoever needs both uses two accounts. Admin responses never contain message content, synced contacts, SIM
 numbers, webhook URLs or secrets, API-token values or pairing codes.
 
 `server/tests/test_api_docs.py` fails if a route registered under `/api/v1` has no `### \`METHOD /path\`` heading in
 this file (and if a heading names a route that no longer exists). Keep the headings in that exact form.
 
-Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | [Messages](#messages) | [Devices](#devices) |
+Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | [Messages](#messages) | [Devices](#devices) | [Contacts](#contacts) |
 [Webhooks](#webhooks) | [API tokens](#api-tokens) | [Account security](#account-security) | [Admin](#admin) |
 [Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) | [Webhook format](#webhook-format-and-verification)
 
@@ -245,6 +245,71 @@ errors as for probe.
 
 **session or token** (scope `send`; refused for device-bound tokens). Body `{"device_id": "<id>"|null}`.
 `200 {"default_device_id": ...}`; `400`; `404 not_found`.
+
+## Contacts
+
+Synced phone contacts let the web compose field suggest recipients. They are **private user data** (third parties' names
+and numbers): names, numbers and labels are encrypted at rest (AES-256-GCM, per-row data key, AAD = row id), numbers also
+get a per-account blind index, nothing is logged, **administrators get `403 admin_cannot_use_user_features` on every
+route below and no admin endpoint, page or audit entry contains a contact name or number** (the audit log records counts
+only: `contacts.sync` `contacts=N removed=M`, `contacts.forget` `devices=D contacts=N`). Contacts are deleted when the
+device is unpaired, removed or deleted, when the user is deleted, and by "Forget synced contacts". The browser keeps them
+in page memory only. Uploading is opt-in on the phone (Settings -> Contacts); the server never asks a phone that did not
+enable it, and a phone that did not grant READ_CONTACTS simply does not answer the `contacts` doorbell.
+
+**Snapshot semantics.** A phone uploads its whole address book as a numbered series of pages sharing a `sync_id`.
+Each page upserts its contacts by `(device, id)` and marks them with that `sync_id`. Nothing is deleted until the page
+with `final: true`, which, in the same transaction, deletes the device's contacts that are not marked with this `sync_id`
+(people removed on the phone) and records `last_complete_ts` and `count`. An abandoned partial sync deletes nothing and its
+rows are cleaned up by the next completed sync. A page with `seq: 0` and a new `sync_id` supersedes any unfinished sync;
+a later page (`seq > 0`) of a `sync_id` that is no longer the device's current one gets `409 sync_superseded` (start over
+with a new `sync_id`). Re-sending a page is harmless. Numbers are normalised with `DEFAULT_REGION`: valid ones are stored
+as E.164, anything else keeps its digits and is flagged invalid (hidden from suggestions and from the default listing);
+identical numbers on one contact are merged.
+
+### `POST /api/v1/device/contacts`
+
+**device** (an `active` device whose owner is `active`; `unregistered`, `blocked`, `revoked`, `disabled`, `pending` and
+disabled owners get the generic `401 {"error":"device authentication failed"}`). Body
+`{"sync_id": "<8..64 chars>", "seq": <int >= 0>, "final": <bool>, "contacts": [{"id": "<1..128 chars, the phone's contact id>",
+"name": "<0..200 chars>", "numbers": [{"number": "<1..40 chars>", "label": "<0..40 chars>"}]}]}` (max 500 contacts per page, max 20
+numbers per contact, body at most 1 MB, at most 20 000 contacts per device in one snapshot; control characters are refused).
+The page is all-or-nothing. `200 {"ok": true, "stored": <contacts in this page>, "page_seq": <seq>}`.
+Errors: `400 bad_request` (not a JSON object); `409 sync_superseded`; `413 payload_too_large`; `422` with
+`bad_sync_id | bad_seq | bad_final | bad_contacts | bad_contact | bad_contact_id | bad_name | bad_numbers | bad_number |
+too_many_numbers | too_many_contacts | contact_limit_exceeded` (`detail` is `contacts[i]` at most: offending content is never
+echoed); `429 rate_limited` (12 new snapshots, i.e. `seq: 0` pages, per hour per device, plus a cap of 600 page requests per
+hour; `Retry-After`). Audited once per completed snapshot as `contacts.sync` (counts only).
+
+### `GET /api/v1/contacts`
+
+**session or token** (scope `read`; a device-bound token sees only its device, another `device_id` is `403 token_device_restricted`).
+Query: `device_id`, `limit` (default 500, max 1000), `cursor`, `include_invalid=1`, `q`.
+`200 {"contacts": [{"id", "device_id", "name", "numbers": [{"number": "+E164", "label"}]}], "synced": {"<device_id>":
+{"last_complete_ts": <ts|null>, "count": <n>}}, "next_cursor": "<opaque>"|null}`. Only valid E.164 numbers are returned
+unless `include_invalid=1` (then each number also has `"valid": bool`); contacts left without a number are omitted.
+`id` is an opaque server id. Pages are ordered by that id, so a cursor never repeats a contact and never skips one that
+still exists. Every response carries `Cache-Control: no-store` and an `ETag` computed from the devices' sync state and the
+query; `If-None-Match` with it gets `304`. With `q` (max 100 chars) the server searches instead and returns at most 50
+contacts (no cursor), best first: every query word a prefix of a name word, then the query inside the name, then the query's
+digits inside a number (a leading national `0` is ignored); case- and accent-insensitive. `404 not_found` (a device that is
+not yours), `400` (`bad_cursor`, bad `limit`, empty `q`).
+
+### `POST /api/v1/devices/{device_id}/contacts/sync`
+
+Ask the phone to upload its contacts (FCM doorbell type `contacts`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
+`409 device_not_pushable`, `502 push_failed`, `503 push_unavailable` (FCM not configured), `404 not_found`,
+`429 rate_limited` (6 per hour per device). The phone uploads only if its owner enabled Contacts sync.
+
+### `DELETE /api/v1/devices/{device_id}/contacts`
+
+"Forget synced contacts" for one device. **session only** (+ CSRF; tokens get `401`). Body `{"confirm":"forget"}` (or
+`?confirm=forget`), otherwise `422 confirmation_required`. `200 {"ok": true, "deleted": <n>}`; `404 not_found`.
+Audited as `contacts.forget` (counts only).
+
+### `DELETE /api/v1/contacts`
+
+"Forget synced contacts" for all of the user's devices. Same rules as above. `200 {"ok": true, "deleted": <n>, "devices": <d>}`.
 
 ## Webhooks
 
@@ -666,11 +731,12 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
-  (probe). Unknown `type` values must be ignored (`v` is the format version).
+  (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
+  Contacts sync; `push_id` is a random id). Unknown `type` values must be ignored (`v` is the format version).
 
-Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json`.
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) and `docs/test-vectors-contacts.json` (type `contacts`).
 
 ## Webhook format and verification
 

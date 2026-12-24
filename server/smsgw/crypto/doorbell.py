@@ -7,6 +7,9 @@ import json
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 PAD_SIZE = 512
+# Doorbell types. ``contacts`` (Task 41) asks the phone to upload its contacts snapshot; the payload is otherwise
+# unchanged. Older apps do not know it and ignore it.
+DOORBELL_TYPES = ("send", "sync", "ping", "contacts")
 
 
 def _iv(push_key: bytes, push_id: str) -> bytes:
@@ -16,6 +19,8 @@ def _iv(push_key: bytes, push_id: str) -> bytes:
 def seal_doorbell(push_key: bytes, push_id: str, payload: dict) -> dict:
     if len(push_key) != 32:
         raise ValueError("push_key must be 32 bytes")
+    if payload.get("type") not in DOORBELL_TYPES:
+        raise ValueError(f"unknown doorbell type (expected one of {', '.join(DOORBELL_TYPES)})")
     if payload.get("push_id") != push_id:
         raise ValueError("payload push_id must equal push_id (IV is derived from it)")
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()

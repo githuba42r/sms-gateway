@@ -236,6 +236,7 @@ class DeviceService:
     def unpair(self, device: Device) -> None:
         self._r.devices.update_status(device.id, "revoked")
         self._r.devices.update_fcm_token(device.id, None)
+        self._r.contacts.delete_for_device(device.id)       # synced contacts do not outlive the pairing
         self.set_default_device(device.account_id, None, only_if=device.id)
         now = int(self._now())
         for job in self._r.jobs.list_queued_for_device(device.id):
