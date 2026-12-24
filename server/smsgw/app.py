@@ -125,7 +125,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
             return jsonify(ok=False, version=version), 503
         return jsonify(ok=True, version=version)
 
-    scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail)
+    scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail,
+                          housekeeping=services.lifecycle)
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,

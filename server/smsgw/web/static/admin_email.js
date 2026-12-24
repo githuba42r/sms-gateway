@@ -13,6 +13,7 @@
     f.user.value = s.user || "";
     f.from.value = s.from || "";
     f.password.value = "";
+    byId("pw-clear").checked = false;
     byId("pw-state").textContent = s.password_set
       ? "A password is stored. Leave the field empty to keep it; type a new one to replace it."
       : "No password is stored.";
@@ -25,6 +26,7 @@
     var body = { host: f.host.value.trim(), security: f.security.value, user: f.user.value.trim(), from: f.from.value.trim() };
     if (f.port.value.trim()) { body.port = parseInt(f.port.value, 10); }
     if (f.password.value) { body.password = f.password.value; }
+    else if (byId("pw-clear").checked) { body.password = ""; }      // explicit: remove the stored password
     SG.api("PUT", "/api/v1/admin/email", body).then(function (res) {
       if (!res.ok) { return SG.flash("Not saved: " + SG.errorText(res)); }
       SG.flash("Saved. The password is stored encrypted.", "ok");

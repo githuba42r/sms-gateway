@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Mapping
@@ -59,6 +60,7 @@ class Settings:
     smtp_password: str | None = field(default=None, repr=False)
     smtp_from: str | None = None
     smtp_security: str = "starttls"
+    smtp_allow_insecure_auth: bool = False   # permit AUTH without TLS to a non-local host
 
 
 _SMTP_SECURITIES = ("starttls", "ssl", "none")
@@ -71,6 +73,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
     provider = env.get("IDENTITY_PROVIDER") or "local"
     if provider not in _PROVIDERS:
         raise ValueError(f"IDENTITY_PROVIDER must be one of {_PROVIDERS}, got {provider!r}")
+    if smtp_security == "none" and env.get("SMTP_HOST") and (env.get("SMTP_USER") or env.get("SMTP_PASSWORD")):
+        logging.getLogger(__name__).warning(
+            "SMTP_SECURITY=none with SMTP credentials set: they would cross the network unencrypted "
+            "(the mailer refuses this for non-local hosts unless SMTP_ALLOW_INSECURE_AUTH=true)")
     fcm = env.get("FCM_SERVICE_ACCOUNT")
     return Settings(
         public_url=_required(env, "PUBLIC_URL"),
@@ -97,4 +103,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         smtp_password=env.get("SMTP_PASSWORD") or None,
         smtp_from=env.get("SMTP_FROM") or None,
         smtp_security=smtp_security,
+        smtp_allow_insecure_auth=_bool(env, "SMTP_ALLOW_INSECURE_AUTH", False),
     )

@@ -161,14 +161,16 @@ class FirebaseIdentity:
         cand = self._accounts.by_email(norm)
         if cand is None or cand.status != "invited":
             return None
+        # the invitation must still be live (7-day lifetime, not revoked/replaced): consume it atomically first.
+        # An expired or revoked invitation is simply "not linkable" (the caller answers a generic 403).
+        if self._tokens is None or self._tokens.consume_live_for_account(cand.id, "invite", int(self._now())) is None:
+            return None
         try:
-            won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid)
+            won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid, email_verified=True)
         except Conflict:
             return None
         if not won:
             return self._accounts.by_external_id(uid)       # lost a race to another sign-in
-        if self._tokens is not None:                        # the emailed invitation link is now void
-            self._tokens.revoke(cand.id, "invite", int(self._now()))
         fresh = self._accounts.get(cand.id)
         if self._on_event is not None and fresh is not None:
             self._on_event("invitation_accepted", fresh)

@@ -11,7 +11,7 @@ from flask import Blueprint, g, jsonify, request
 
 from ..db.repos import Conflict, EmailTaken
 from ..invites import meta_of, user_view
-from ..mail import DEFAULT_PORTS, SECURITIES, check_header, normalise_email
+from ..mail import DEFAULT_PORTS, LOCAL_HOSTS, SECURITIES, check_header, normalise_email
 from ..ratelimit import client_key, rate_limit
 from .admin import Services, abort_json, enforce_csrf, resolve_principal, start_session
 
@@ -83,10 +83,15 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
             if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
                 raise ValueError("port must be 1-65535")
             user = _clean(b.get("user"), "user", maxlen=255)
-            sender = normalise_email(b.get("from"))
+            normalise_email(b.get("from"))
+            sender = b["from"].strip()           # shown as typed; only comparisons are case-folded
             pw = b.get("password")
             if pw is not None:
                 pw = _clean(pw, "password", maxlen=1024)
+            if (security == "none" and user and not services.settings.smtp_allow_insecure_auth
+                    and host.strip().lower() not in LOCAL_HOSTS):
+                raise ValueError("credentials without TLS are only allowed for a local host "
+                                 "(or set SMTP_ALLOW_INSECURE_AUTH=true)")
         except ValueError as e:
             return jsonify(error="invalid", detail=str(e)), 422
         mail.update(host=host, port=port, user=user, sender=sender, security=security, password=pw)

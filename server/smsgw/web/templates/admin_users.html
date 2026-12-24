@@ -17,7 +17,7 @@
   <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
   <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
 </div>
-<p class="muted">There is no separate "forgot password" flow: resending an invitation, or <code>python -m smsgw admin reset-password</code> on the server, resets a password.</p>
+<p class="muted">There is no "forgot password" flow yet. Resending an invitation only works for invitations that have not been accepted. To reset the password of an active user, run <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the server.</p>
 </section>
 <section class="card"><h2>Accounts</h2>
 <div class="scroll"><table id="users"><thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>

@@ -18,6 +18,7 @@ import logging
 import re
 import smtplib
 import ssl
+import threading
 import time
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -32,6 +33,8 @@ OUTBOX_AAD = b"outbox"
 SECURITIES = ("starttls", "ssl", "none")
 DEFAULT_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 SMTP_TIMEOUT_S = 10
+SEND_DEADLINE_S = 15                # hard wall-clock limit for one outbox send (the socket is shut down after it)
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 MAX_ATTEMPTS = 3
 BACKOFF_S = (60, 300)
 CLAIM_S = 120                      # a claimed row that never finishes (crash) is retried after this
@@ -66,6 +69,11 @@ class SmtpConfig:
     security: str = "starttls"
     user: Optional[str] = None
     password: Optional[str] = None
+    allow_insecure_auth: bool = False   # SMTP_ALLOW_INSECURE_AUTH: permit AUTH without TLS to a non-local host
+
+    def insecure_auth_refused(self) -> bool:
+        return bool(self.security == "none" and self.user and not self.allow_insecure_auth
+                    and self.host.strip().lower() not in LOCAL_HOSTS)
 
     def __repr__(self) -> str:        # never print the password
         return f"SmtpConfig(host={self.host!r}, port={self.port}, user={self.user!r}, security={self.security!r})"
@@ -75,6 +83,20 @@ class SmtpMailer:
     def __init__(self, config: SmtpConfig, *, ssl_context: Optional[ssl.SSLContext] = None,
                  timeout: float = SMTP_TIMEOUT_S, local_hostname: str = "localhost"):
         self._c, self._ctx, self._timeout, self._local = config, ssl_context, timeout, local_hostname
+        self._smtp = None
+
+    def _insecure_auth_ok(self) -> bool:
+        return not self._c.insecure_auth_refused()
+
+    def abort(self) -> None:
+        """Shuts the live socket (called by the delivery deadline); the blocked send then fails."""
+        smtp = self._smtp
+        try:
+            if smtp is not None and smtp.sock is not None:
+                smtp.sock.shutdown(2)
+                smtp.sock.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _build(self, to: str, subject: str, text: str, html: Optional[str]) -> EmailMessage:
         msg = EmailMessage()
@@ -90,11 +112,14 @@ class SmtpMailer:
     def send(self, to, subject, text, html=None) -> None:
         msg = self._build(to, subject, text, html)
         c = self._c
+        if not self._insecure_auth_ok():
+            raise ValueError("refusing to send credentials without TLS to a non-local host")
         ctx = self._ctx or ssl.create_default_context()
         if c.security == "ssl":
             smtp = smtplib.SMTP_SSL(c.host, c.port, local_hostname=self._local, timeout=self._timeout, context=ctx)
         else:
             smtp = smtplib.SMTP(c.host, c.port, local_hostname=self._local, timeout=self._timeout)
+        self._smtp = smtp
         with smtp:
             if c.security == "starttls":
                 smtp.starttls(context=ctx)          # no silent downgrade: a server without STARTTLS is an error
@@ -130,7 +155,33 @@ def config_from_env(settings) -> Optional[SmtpConfig]:
     sec = settings.smtp_security or "starttls"
     return SmtpConfig(host=settings.smtp_host, port=settings.smtp_port or DEFAULT_PORTS.get(sec, 587),
                       sender=settings.smtp_from, security=sec, user=settings.smtp_user or None,
-                      password=settings.smtp_password or None)
+                      password=settings.smtp_password or None,
+                      allow_insecure_auth=bool(getattr(settings, "smtp_allow_insecure_auth", False)))
+
+
+def _send_with_deadline(mailer, *args) -> None:
+    """Runs ``mailer.send`` in a worker thread and gives up after ``SEND_DEADLINE_S`` of wall-clock time: the
+    mailer's socket is shut down (``abort``) and TimeoutError raised, so one slow server cannot outlive the
+    scheduler lease. (SMTP's own 10 s timeouts apply per socket operation, not to the whole conversation.)"""
+    box: list = []
+
+    def run():
+        try:
+            mailer.send(*args)
+            box.append(None)
+        except BaseException as e:  # noqa: BLE001
+            box.append(e)
+
+    t = threading.Thread(target=run, name="smsgw-mail-send", daemon=True)
+    t.start()
+    t.join(SEND_DEADLINE_S)
+    if t.is_alive():
+        abort = getattr(mailer, "abort", None)
+        if abort:
+            abort()
+        raise TimeoutError("mail send exceeded its deadline")
+    if box and box[0] is not None:
+        raise box[0]
 
 
 class MailService:
@@ -153,7 +204,8 @@ class MailService:
             if d.get("password_enc"):
                 pw = self._crypto.decrypt(base64.b64decode(d["password_enc"]), PASSWORD_AAD).decode()
             return SmtpConfig(host=d["host"], port=int(d["port"]), sender=d["from"], security=d["security"],
-                              user=d.get("user") or None, password=pw)
+                              user=d.get("user") or None, password=pw,
+                              allow_insecure_auth=bool(getattr(self._settings, "smtp_allow_insecure_auth", False)))
         except Exception as e:  # noqa: BLE001
             log.error("mail: stored SMTP settings unusable: %s", type(e).__name__)
             return None
@@ -233,7 +285,7 @@ class MailService:
                 m = self._mailer()
                 if m is None:
                     raise RuntimeError("smtp not configured")
-                m.send(d["to"], d["subject"], d["text"], d.get("html"))
+                _send_with_deadline(m, d["to"], d["subject"], d["text"], d.get("html"))
             except Exception as e:  # noqa: BLE001  (type only: messages may carry addresses)
                 if attempt >= MAX_ATTEMPTS:
                     self._outbox.fail(row.id)

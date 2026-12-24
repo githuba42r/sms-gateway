@@ -40,14 +40,15 @@ class SecurityNotifier:
 
     def _send(self, kind: str, acct, info: dict) -> None:
         notice = _NOTICES.get(kind)
-        if kind == "email_changed" and acct is not None and not acct.email and info.get("new_email"):
-            return                                        # a first address: nobody to warn
-        if notice is None or acct is None or not acct.email or not acct.email_verified:
+        if notice is None or acct is None:
             return
-        subject, body = notice
-        text = body.format(name=acct.username, new_email=info.get("new_email", "")) + \
-            _FOOTER.format(url=self._settings.public_url.rstrip("/"))
-        self._mail.send(acct.email, f"[SMS Gateway] {subject}", text)
+        old = acct.email if (acct.email and acct.email_verified) else None
+        to = [old] if old else []
         new = info.get("new_email")
-        if kind == "email_changed" and new and new.strip().lower() != acct.email.strip().lower():
-            self._mail.send(new, f"[SMS Gateway] {subject}", text)     # the old address is told, and so is the new
+        if kind == "email_changed" and new and new.strip().lower() != (acct.email or "").strip().lower():
+            to.append(new)                                 # the new address is told even if the old was unverified
+        subject, body = notice
+        text = body.format(name=acct.username, new_email=new or "") + \
+            _FOOTER.format(url=self._settings.public_url.rstrip("/"))
+        for addr in to:
+            self._mail.send(addr, f"[SMS Gateway] {subject}", text)

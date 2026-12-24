@@ -17,6 +17,7 @@ from typing import Callable, Optional
 from .db.repos import Account, AccountToken, Conflict, EmailTaken, Repos
 from .identity import FIREBASE_PREFIX, AccountService, hash_password
 from .mail import MailService, normalise_email
+from .twofactor import TwoFactorService
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,8 @@ INVITE_TTL_S = 7 * 86400
 VERIFY_TTL_S = 24 * 3600
 RECOVER_TTL_S = 30 * 60
 EMAIL_CHANGE_TTL_S = 24 * 3600
+SQUAT_AFTER_S = VERIFY_TTL_S          # an unverified/rejected holder this old (its link has expired) can be displaced
+PURGE_UNVERIFIED_AFTER_S = 48 * 3600
 ROLES = ("admin", "user")
 
 PATHS = {"invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
@@ -83,6 +86,7 @@ class AccountLifecycle:
         normalise_email(email)                                  # validates; the address is stored as typed
         em = email.strip()
         verify = self._mail.configured()
+        self._reclaim(em)
         try:
             acct = self._accounts.signup(username, password, email=em, verify_email=verify)
         except EmailTaken:
@@ -90,6 +94,16 @@ class AccountLifecycle:
         if verify:
             self._send_verify(acct, em)
         return acct.status
+
+    def _reclaim(self, email: str) -> None:
+        """Frees an address held only by a stale ``unverified``/``rejected`` account (older than the 24 h
+        verification window), so nobody can park a victim's address. An active, invited or young holder stays."""
+        self._repos.accounts.reclaim_email(normalise_email(email), ("unverified", "rejected"),
+                                           int(self._now()) - SQUAT_AFTER_S)
+
+    def purge_unverified(self, now: float) -> tuple[int, int]:
+        """Scheduler housekeeping: drop unverified accounts older than 48 h, clear rejected accounts' email."""
+        return self._repos.accounts.purge_stale(int(now) - PURGE_UNVERIFIED_AFTER_S)
 
     def _send_verify(self, acct: Account, email: str) -> None:
         raw = self.tokens.issue(acct.id, "verify_email", VERIFY_TTL_S)
@@ -114,14 +128,18 @@ class AccountLifecycle:
                 return None
             self._repos.accounts.set_email(acct.id, acct.email or "", verified=True)
             return {"status": nxt}
-        new = meta_of(tok).get("email")
+        meta = meta_of(tok)
+        new, bound = meta.get("email"), meta.get("h")
         if not new or acct.status != "active":
             return None
+        if bound is not None and bound != TwoFactorService.password_tag(acct):
+            return None                                    # the password changed since the request
         try:
             self._repos.accounts.set_email(acct.id, new, verified=True)
         except Conflict:
             return None
-        self._on_event("email_changed", acct, new_email=new)
+        if new.strip().lower() != (acct.email or "").strip().lower():     # re-verifying one's own address changes nothing
+            self._on_event("email_changed", acct, new_email=new)
         return {"email": new}
 
     # ---- invitations ----
@@ -134,12 +152,14 @@ class AccountLifecycle:
         username = (username or "").strip() if isinstance(username, str) else ""
         if not username or len(username) > 150 or username.lower().startswith(FIREBASE_PREFIX):
             raise ValueError("invalid username")
+        self._reclaim(em)
         acct = self._repos.accounts.create(username, role=role, status="invited", email=em,
                                            now=int(self._now()))
         return acct, self._send_invite(acct)
 
     def _send_invite(self, acct: Account) -> Optional[str]:
-        raw = self.tokens.issue(acct.id, "invite", INVITE_TTL_S)
+        # meta records whether the link goes by email: only then does using it prove control of the mailbox
+        raw = self.tokens.issue(acct.id, "invite", INVITE_TTL_S, meta={"emailed": self._mail.configured()})
         link = self.link("invite", raw)
         if self._mail.send(acct.email, "[SMS Gateway] You have been invited",
                            f"An administrator invited you to SMS Gateway as {acct.username}. Open this link to set "
@@ -174,7 +194,8 @@ class AccountLifecycle:
         if acct is None or acct.status != "invited":
             return None
         if not self._repos.accounts.activate_invited(acct.id, password_hash=hash_password(pw, self._iterations),
-                                                     external_id=None):
+                                                     external_id=None,
+                                                     email_verified=meta_of(tok).get("emailed") is True):
             return None
         fresh = self._repos.accounts.get(acct.id)
         self._on_event("invitation_accepted", fresh)
@@ -188,9 +209,10 @@ class AccountLifecycle:
         normalise_email(new_email)                              # ValueError if invalid
         new = new_email.strip()
         other = self._repos.accounts.by_email(new)
-        if other is not None:
-            return False
-        raw = self.tokens.issue(acct.id, "email_change", EMAIL_CHANGE_TTL_S, meta={"email": new})
+        if other is not None and (other.id != acct.id or acct.email_verified):
+            return False                          # someone else's, or already ours and verified: nothing to do
+        raw = self.tokens.issue(acct.id, "email_change", EMAIL_CHANGE_TTL_S,
+                                meta={"email": new, "h": TwoFactorService.password_tag(acct)})
         return self._mail.send(new, "[SMS Gateway] Confirm your new email address",
                                f"Confirm this address for your SMS Gateway account {acct.username}:\n\n"
                                f"{self.link('email_change', raw)}\n\nThe link works once and expires in 24 hours. "

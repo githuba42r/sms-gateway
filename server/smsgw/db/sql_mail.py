@@ -28,6 +28,19 @@ class SqlAccountTokenRepo(Base):
             return None
         return self._one(AccountToken, select(t).where(t.c.token_hash == token_hash))
 
+    def consume_live_for_account(self, account_id, kind, now):
+        t = s.account_tokens
+        with self.engine.begin() as c:
+            row = c.execute(select(t.c.id).where(t.c.account_id == account_id, t.c.kind == kind, t.c.used_ts.is_(None),
+                                                 t.c.expires_ts > now).order_by(t.c.created_ts.desc()).limit(1)).first()
+            if row is None:
+                return None
+            won = c.execute(update(t).where(t.c.id == row[0], t.c.used_ts.is_(None), t.c.expires_ts > now)
+                            .values(used_ts=now)).rowcount
+            if won != 1:
+                return None
+        return self._one(AccountToken, select(t).where(t.c.id == row[0]))
+
     def revoke(self, account_id, kind, now):
         t = s.account_tokens
         self._exec(update(t).where(t.c.account_id == account_id, t.c.kind == kind, t.c.used_ts.is_(None))

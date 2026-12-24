@@ -66,9 +66,31 @@ class SqlAccountRepo(Base):
         t = s.accounts
         return self._exec(delete(t).where(t.c.id == account_id, t.c.status == status)) == 1
 
-    def activate_invited(self, account_id, *, password_hash, external_id) -> bool:
+    def reclaim_email(self, email_norm, statuses, created_before) -> bool:
         t = s.accounts
-        vals = {"status": "active", "email_verified": True}
+        with self.engine.begin() as c:
+            ids = [r[0] for r in c.execute(select(t.c.id).where(
+                t.c.email_norm == email_norm, t.c.status.in_(list(statuses)), t.c.created_ts <= created_before))]
+            for i in ids:
+                c.execute(delete(s.account_tokens).where(s.account_tokens.c.account_id == i))
+                c.execute(delete(t).where(t.c.id == i, t.c.status.in_(list(statuses))))
+        return bool(ids)
+
+    def purge_stale(self, unverified_before) -> tuple[int, int]:
+        t = s.accounts
+        with self.engine.begin() as c:
+            ids = [r[0] for r in c.execute(select(t.c.id).where(t.c.status == "unverified",
+                                                                 t.c.created_ts <= unverified_before))]
+            for i in ids:
+                c.execute(delete(s.account_tokens).where(s.account_tokens.c.account_id == i))
+                c.execute(delete(t).where(t.c.id == i, t.c.status == "unverified"))
+            cleared = c.execute(update(t).where(t.c.status == "rejected", t.c.email_norm.is_not(None))
+                                .values(email=None, email_norm=None, email_verified=False)).rowcount
+        return len(ids), cleared
+
+    def activate_invited(self, account_id, *, password_hash, external_id, email_verified) -> bool:
+        t = s.accounts
+        vals = {"status": "active", "email_verified": bool(email_verified)}
         if password_hash is not None:
             vals["password_hash"] = password_hash
         if external_id is not None:

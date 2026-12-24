@@ -45,13 +45,13 @@ def test_set_email_conflict_and_cas_helpers(repos):
 
 def test_activate_invited_is_a_single_winner(repos):
     a = repos.accounts.create("a", status="invited", email="a@example.com")
-    assert repos.accounts.activate_invited(a.id, password_hash="h", external_id=None) is True
+    assert repos.accounts.activate_invited(a.id, password_hash="h", external_id=None, email_verified=False) is True
     got = repos.accounts.get(a.id)
-    assert (got.status, got.password_hash, got.email_verified) == ("active", "h", True)
-    assert repos.accounts.activate_invited(a.id, password_hash="other", external_id=None) is False
+    assert (got.status, got.password_hash, got.email_verified) == ("active", "h", False)
+    assert repos.accounts.activate_invited(a.id, password_hash="other", external_id=None, email_verified=True) is False
     assert repos.accounts.get(a.id).password_hash == "h"
     g = repos.accounts.create("g", status="invited", email="g@example.com")
-    assert repos.accounts.activate_invited(g.id, password_hash=None, external_id="uid-1") is True
+    assert repos.accounts.activate_invited(g.id, password_hash=None, external_id="uid-1", email_verified=True) is True
     assert repos.accounts.by_external_id("uid-1").id == g.id
 
 
@@ -130,3 +130,19 @@ def test_outbox_claim_retry_and_fail(repos):
     assert repos.outbox.get(oid).status == "failed" and repos.outbox.get(oid).payload_enc == b""
     repos.outbox.delete(oid)
     assert repos.outbox.get(oid) is None
+
+
+def test_reclaim_email_and_purge_stale_repo_ops(repos):
+    u = repos.accounts.create("u", status="unverified", email="u@example.com", now=100)
+    act = repos.accounts.create("act", status="active", email="a@example.com", now=100)
+    young = repos.accounts.create("y", status="unverified", email="y@example.com", now=500)
+    repos.account_tokens.issue(u.id, "verify_email", "hu", expires_ts=10**9, now=100)
+    assert repos.accounts.reclaim_email("a@example.com", ("unverified", "rejected"), 10**9) is False   # active: never
+    assert repos.accounts.reclaim_email("y@example.com", ("unverified", "rejected"), 499) is False     # too young
+    assert repos.accounts.reclaim_email("u@example.com", ("unverified", "rejected"), 400) is True
+    assert repos.accounts.get(u.id) is None and repos.account_tokens.consume("hu", ("verify_email",), now=101) is None
+    rej = repos.accounts.create("r", status="rejected", email="r@example.com", now=1)
+    assert repos.accounts.purge_stale(unverified_before=499) == (0, 1)
+    assert repos.accounts.get(rej.id).email_norm is None and repos.accounts.get(act.id).email_norm == "a@example.com"
+    assert repos.accounts.purge_stale(unverified_before=500) == (1, 0)
+    assert repos.accounts.get(young.id) is None
