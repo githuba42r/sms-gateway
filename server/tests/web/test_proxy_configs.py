@@ -49,7 +49,7 @@ def test_nginx_full_has_every_required_piece(docs):
     text = docs.nginx_full()
     code = _strip_comments(text)
     assert _balanced(code)
-    for needle in ("listen 80;", "return 301 https://$host$request_uri;", "listen 443 ssl;", "http2 on;",
+    for needle in ("listen 80;", "return 301 https://$host$request_uri;", "listen 443 ssl http2;", "listen [::]:443 ssl http2;",
                    "ssl_certificate     /etc/letsencrypt/live/sms.example.com/fullchain.pem;",
                    "ssl_certificate_key /etc/letsencrypt/live/sms.example.com/privkey.pem;",
                    "ssl_protocols       TLSv1.2 TLSv1.3;", "location = /login {", "location / {",
@@ -169,7 +169,7 @@ def test_ui_scripts_are_progressive_and_clipboard_guarded():
     assert "execCommand" in cp and "env.clipboard" in cp and "MANUAL_MESSAGE" in cp and "btn.hidden = false" in cp
 
 
-COPY_IDS = {"nginx": "conf-nginx", "caddy": "conf-caddy", "local": "conf-local", "header": "conf-header",
+COPY_IDS = {"nginx": "conf-nginx", "caddy": "conf-caddy", "local": "conf-local",
             "strict": "conf-strict", "google": "conf-google", "override": "conf-override", "check": "conf-check",
             "localhost": "conf-localhost"}
 

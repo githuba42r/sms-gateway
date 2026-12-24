@@ -151,3 +151,14 @@ test("statusFor merges a setup-status item by id and leaves other steps alone", 
   assert.deepStrictEqual(out[0], base[0]);
   assert.deepStrictEqual(base[1], st("optional", "todo"));    // input untouched
 });
+
+// ---- Task 31: where a deep link into a nested tab bar scrolls the page ----
+test("scrollPlan: stepper to the top when stepper..tab bar fit one screen, else the tab bar to the top", () => {
+  // viewport coordinates: navTop = top of the stepper, barBottom = bottom of the tab bar
+  assert.deepStrictEqual(W.scrollPlan(100, 560, 800), { to: "stepper" });
+  assert.deepStrictEqual(W.scrollPlan(-640, -43 + 41, 800), { to: "stepper" });           // everything above the viewport: bring the stepper back
+  assert.deepStrictEqual(W.scrollPlan(-640, 300 + 41, 800), { to: "bar" });                // 981 px apart: too tall for one screen
+  assert.deepStrictEqual(W.scrollPlan(0, 900, 800), { to: "bar" });                       // does not fit: the tab bar wins
+  assert.deepStrictEqual(W.scrollPlan(-20, 770, 800), { to: "stepper" });                 // 790 <= 800 - 8 margin? 790 > 792? -> fits
+  assert.deepStrictEqual(W.scrollPlan(NaN, 5, 800), { to: "bar" });                       // missing measurement: safe default
+});

@@ -119,32 +119,42 @@ the `authDomain` changes; and it keeps `/login` loosened even after Google sign-
 
 For any other proxy (Traefik, Apache, HAProxy, Cloudflare, ...) the syntax differs, the rule does not: exactly **one**
 `Content-Security-Policy` header must reach the browser for `/login`, so the proxy must *replace* the app's header (the *Header-only
-reference* tab shows just the value), never add a second one.
+reference* tab shows the current and the replacement policy), never add a second one.
 
 ### Full nginx example
 
+Works on every nginx version (tested with nginx 1.22 and 1.27): it uses `listen 443 ssl http2;`, not the `http2 on;` directive that
+nginx before 1.25.1 (Debian 12, Ubuntu 24.04) rejects.
+
 ```nginx
-# =====================================================================================================================
+# =================================================================================================
 # SMS Gateway behind nginx: a complete, copy-ready config for a hosted server.
-# Save as /etc/nginx/conf.d/sms.example.com.conf (a file nginx includes inside its `http { }` block), then:
-#   nginx -t && nginx -s reload
+# Save as /etc/nginx/conf.d/sms.example.com.conf (nginx includes that folder inside `http { }`),
+# then:   nginx -t && nginx -s reload
 #
 # WHAT TO CHANGE (everything else can stay as it is):
-#   [ ] sms.example.com            -> your own host name (3 places: both server_name lines and the redirect target)
-#   [ ] ssl_certificate(_key) path -> your certificate (Let's Encrypt via certbot puts it in /etc/letsencrypt/live/, in a folder named after your host)
-#   [ ] 127.0.0.1:8080             -> where the SMS Gateway container/process listens (the compose files publish 127.0.0.1:8080)
-#   [ ] the Firebase authDomain    -> appears in the login-page policy below (frame-src). The Settings -> Authentication
-#                                     page fills in the one you saved in step 4; otherwise replace the placeholder
-#                                     shown in angle brackets. Without Google sign-in delete the whole
-#                                     `location = /login { ... }` block.
-#   [ ] the app's environment      -> PUBLIC_URL=https://sms.example.com   and   TRUST_PROXY=true
-#                                     (TRUST_PROXY only because this nginx is the ONLY way to reach the app and it
-#                                     OVERWRITES X-Forwarded-For / X-Forwarded-Proto, as it does below.)
-# =====================================================================================================================
+#   [ ] sms.example.com  -> your own host name, in 6 places: 2 server_name lines, 2 certificate
+#                           paths and 2 log paths (the redirect uses $host and needs no change)
+#   [ ] certificate paths -> your certificate (certbot: /etc/letsencrypt/live/YOUR-HOST/)
+#   [ ] 127.0.0.1:8080   -> where the app listens (the compose files publish 127.0.0.1:8080)
+#   [ ] the Firebase authDomain -> appears in the login-page policy below (frame-src). The
+#                           Settings -> Authentication page fills in the one you saved in step 4;
+#                           otherwise replace the placeholder shown in angle brackets. Without
+#                           Google sign-in delete the whole `location = /login { ... }` block.
+#   [ ] the app's environment -> PUBLIC_URL=https://sms.example.com   and   TRUST_PROXY=true
+#                           (TRUST_PROXY only because this nginx is the ONLY way to reach the app
+#                           and it OVERWRITES X-Forwarded-For / X-Forwarded-Proto, as below.)
+#   [ ] IPv6             -> delete both `listen [::]:...` lines if this host has IPv6 disabled;
+#                           nginx refuses to start when it cannot bind them.
+# =================================================================================================
 
-# Do not write the one-time-token URLs (invitation, email verification, authenticator recovery) to the access log:
-# a token in a log file is usable until it expires or is used. $request_uri is the whole URI, so this also covers
-# anything after the prefix. `map` lives at the top level of this file (http context), outside the server blocks.
+# Do not write the one-time-token URLs (invitation, email verification, authenticator recovery) to
+# the access log: a token in a log file is usable until it expires or is used. $request_uri is the
+# whole URI, so this also covers anything after the prefix. `map` lives at the top level of this
+# file (http context), outside the server blocks.
+# Caveat: nginx's error.log can still hold request lines (for example "connect() failed ... request:
+# "GET /invite/TOKEN") while the upstream is down. Keep error.log readable by root only, raise its
+# level (`error_log ... crit;`) or accept that those lines exist.
 map $request_uri $smsgw_loggable {
     default              1;
     ~^/invite/           0;
@@ -152,15 +162,16 @@ map $request_uri $smsgw_loggable {
     ~^/totp/recover/     0;
 }
 
-# --- Port 80: send everybody to HTTPS ---------------------------------------------------------------------------------
+# --- Port 80: send everybody to HTTPS ----------------------------------------------------------
 server {
     listen 80;
-    listen [::]:80;
+    listen [::]:80;                                    # delete if IPv6 is disabled on this host
     server_name sms.example.com;                       # CHANGE
 
-    access_log /var/log/nginx/sms.example.com.access.log combined if=$smsgw_loggable;
+    access_log /var/log/nginx/sms.example.com.access.log combined if=$smsgw_loggable;   # CHANGE
 
-    # Certificate issuing with certbot --webroot would answer its challenge here, before the redirect, e.g.:
+    # Certificate issuing with certbot --webroot would answer its challenge here, before the
+    # redirect, e.g.:
     #   location /.well-known/acme-challenge/ { root /var/www/certbot; }
     # (Not needed with `certbot --nginx` or the standalone mode; delete this comment if unused.)
 
@@ -169,11 +180,14 @@ server {
     }
 }
 
-# --- Port 443: TLS, then proxy to the app -----------------------------------------------------------------------------
+# --- Port 443: TLS, then proxy to the app ------------------------------------------------------
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    http2 on;                                          # nginx 1.25.1 or newer; older: write `listen 443 ssl http2;` instead
+    # `http2` on the listen line works on EVERY nginx version. The separate `http2 on;` directive
+    # is only understood from nginx 1.25.1 (Debian 12 has 1.22, Ubuntu 24.04 has 1.24: `nginx -t`
+    # fails there). From 1.25.1 the listen form only logs a deprecation warning; once your nginx
+    # is that new you may drop `http2` here and add the line `http2 on;` instead.
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;                         # delete if IPv6 is disabled on this host
     server_name sms.example.com;                       # CHANGE
 
     ssl_certificate     /etc/letsencrypt/live/sms.example.com/fullchain.pem;   # CHANGE
@@ -183,50 +197,60 @@ server {
     ssl_session_timeout 1d;
     ssl_session_tickets off;
 
-    access_log /var/log/nginx/sms.example.com.access.log combined if=$smsgw_loggable;
+    access_log /var/log/nginx/sms.example.com.access.log combined if=$smsgw_loggable;   # CHANGE
 
-    # The largest thing this app accepts is a small JSON document (for example a Firebase service-account key, a few kB),
-    # so 1 MB is generous and keeps oversized uploads away from the app. nginx's default is 1m too; stated here on purpose.
+    # The largest thing this app accepts is a small JSON document (for example a Firebase
+    # service-account key, a few kB), so 1 MB is generous and keeps oversized uploads away from
+    # the app. nginx's default is 1m too; stated here on purpose.
     client_max_body_size 1m;
 
-    # OPTIONAL: HSTS makes browsers refuse plain HTTP for this host for a year. Enable it only once HTTPS works for good
-    # (a bad certificate can then no longer be clickthrough-ed, and it cannot be undone from the server side before it expires).
-    # If you enable it here, enable the same line inside `location = /login` below: add_header in a location REPLACES
-    # every add_header inherited from the server block.
+    # OPTIONAL: HSTS makes browsers refuse plain HTTP for this host for a year. Enable it only once
+    # HTTPS works for good (a bad certificate can then no longer be clicked through, and it cannot
+    # be undone from the server side before it expires). If you enable it here, enable the same
+    # line inside `location = /login` below: add_header in a location REPLACES every add_header
+    # inherited from the server block.
     #add_header Strict-Transport-Security "max-age=31536000" always;
 
-    # Login page only: allow Google's sign-in helper script by REPLACING the app's Content-Security-Policy header with
-    # the same policy plus https://apis.google.com in script-src. Exactly ONE Content-Security-Policy header must reach
-    # the browser (browsers enforce all of them together, so a second one can only narrow, never widen):
-    # proxy_hide_header drops the app's header, add_header sends ours. Delete this block if you do not use Google sign-in.
-    # A regex-free `location =` wins over `location /`, so /login is matched here and nothing else is.
+    # Login page only: allow Google's sign-in helper script by REPLACING the app's
+    # Content-Security-Policy header with the same policy plus https://apis.google.com in
+    # script-src. Exactly ONE Content-Security-Policy header must reach the browser (browsers
+    # enforce all of them together, so a second one can only narrow, never widen):
+    # proxy_hide_header drops the app's header, add_header sends ours. Delete this block if you do
+    # not use Google sign-in. A regex-free `location =` wins over `location /`, so /login is
+    # matched here and nothing else is.
     location = /login {
         proxy_pass http://127.0.0.1:8080;                          # same address as below
         proxy_http_version 1.1;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $remote_addr;           # overwrite, never append a client-supplied value
+        proxy_set_header X-Forwarded-For   $remote_addr;           # overwrite, never append
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 60s;
 
         proxy_hide_header Content-Security-Policy;
+        # The policy is ONE long line on purpose: do not wrap it, and copy it exactly.
         add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'" always;
-        # Anything you set with add_header in the server block above must be repeated here (see the HSTS note):
+        # Anything you set with add_header in the server block must be repeated here (HSTS note):
         #add_header Strict-Transport-Security "max-age=31536000" always;
-        # The app's own X-Content-Type-Options and Referrer-Policy headers pass through proxy_pass untouched.
+        # The app's own X-Content-Type-Options and Referrer-Policy headers pass through untouched.
     }
 
     # Everything else: plain proxying, the app's own strict policy stays in force.
     location / {
-        proxy_pass http://127.0.0.1:8080;                          # CHANGE if the app listens elsewhere. The app must
-                                                                   # listen on 127.0.0.1 only (not on a public interface).
+        proxy_pass http://127.0.0.1:8080;                          # CHANGE if the app listens
+                                                                   # elsewhere; it must listen on
+                                                                   # 127.0.0.1 only, not publicly
         proxy_http_version 1.1;
-        proxy_set_header Host              $host;                  # the app builds links from PUBLIC_URL and checks the host
+        proxy_set_header Host              $host;                  # the app builds links from
+                                                                   # PUBLIC_URL and checks the host
         proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $remote_addr;           # OVERWRITE (not $proxy_add_x_forwarded_for): the app,
-                                                                   # started with TRUST_PROXY=true, trusts exactly this one hop
-        proxy_set_header X-Forwarded-Proto $scheme;                # tells the app the browser used https (secure cookies)
-        proxy_read_timeout 60s;                                    # phones long-poll briefly; 60 s is plenty
+        proxy_set_header X-Forwarded-For   $remote_addr;           # OVERWRITE, not
+                                                                   # $proxy_add_x_forwarded_for: the
+                                                                   # app (TRUST_PROXY=true) trusts
+                                                                   # exactly this one hop
+        proxy_set_header X-Forwarded-Proto $scheme;                # browser used https (secure
+                                                                   # cookies)
+        proxy_read_timeout 60s;                                    # phones long-poll briefly
     }
 }
 ```
@@ -234,27 +258,33 @@ server {
 ### Full Caddyfile
 
 ```caddyfile
-# =====================================================================================================================
-# SMS Gateway behind Caddy: a complete, copy-ready Caddyfile for a hosted server (Caddy 2.8 or newer).
-# Caddy gets and renews the HTTPS certificate by itself and redirects port 80 to HTTPS; there is nothing to add for that.
-# Save as /etc/caddy/Caddyfile, then:   caddy validate --config /etc/caddy/Caddyfile && caddy reload --config /etc/caddy/Caddyfile
+# =================================================================================================
+# SMS Gateway behind Caddy: a complete, copy-ready Caddyfile for a hosted server (Caddy 2.8+).
+# Caddy gets and renews the HTTPS certificate by itself and redirects port 80 to HTTPS; there is
+# nothing to add for that. Save as /etc/caddy/Caddyfile, then:
+#   caddy validate --config /etc/caddy/Caddyfile && caddy reload --config /etc/caddy/Caddyfile
 #
 # WHAT TO CHANGE:
-#   [ ] sms.example.com            -> your own host name (it must resolve to this machine; ports 80 and 443 reachable)
-#   [ ] 127.0.0.1:8080             -> where the SMS Gateway listens (loopback only)
-#   [ ] the Firebase authDomain    -> appears in the login-page policy below (frame-src). The Settings -> Authentication
-#                                     page fills in the one you saved in step 4; otherwise replace the placeholder
-#                                     shown in angle brackets. Without Google sign-in delete the whole
-#                                     `handle /login { ... }` block.
-#   [ ] the app's environment      -> PUBLIC_URL=https://sms.example.com   and   TRUST_PROXY=true
-#                                     (Caddy overwrites X-Forwarded-For and X-Forwarded-Proto for the app, which is what
-#                                     TRUST_PROXY needs; the app must not be reachable except through Caddy.)
-# =====================================================================================================================
+#   [ ] sms.example.com  -> your own host name (it must resolve to this machine; ports 80 and 443
+#                           reachable)
+#   [ ] 127.0.0.1:8080   -> where the SMS Gateway listens (loopback only)
+#   [ ] the Firebase authDomain -> appears in the login-page policy below (frame-src). The
+#                           Settings -> Authentication page fills in the one you saved in step 4;
+#                           otherwise replace the placeholder shown in angle brackets. Without
+#                           Google sign-in delete the whole `handle /login { ... }` block.
+#   [ ] the app's environment -> PUBLIC_URL=https://sms.example.com   and   TRUST_PROXY=true
+#                           (Caddy overwrites X-Forwarded-For and X-Forwarded-Proto for the app,
+#                           which is what TRUST_PROXY needs; the app must not be reachable except
+#                           through Caddy.)
+# =================================================================================================
 
 # CHANGE the host name on the next line:
 sms.example.com {
-	# Do not write the one-time-token URLs (invitation, email verification, authenticator recovery) to the access log:
-	# a token in a log file is usable until it expires or is used.
+	# Do not write the one-time-token URLs (invitation, email verification, authenticator
+	# recovery) to the access log: a token in a log file is usable until it expires or is used.
+	# `log_skip` needs Caddy 2.8 or newer. On Caddy 2.7 and older it is called `skip_log` (an
+	# alias of the same directive, `skip_log @tokens`); if `caddy validate` rejects log_skip,
+	# use that spelling.
 	@tokens path /invite/* /verify-email/* /totp/recover/*
 	log {
 		output stdout
@@ -268,13 +298,16 @@ sms.example.com {
 		max_size 1MB
 	}
 
-	# Login page only: REPLACE the app's Content-Security-Policy with the same policy plus https://apis.google.com in
-	# script-src. Exactly ONE header must reach the browser (browsers enforce all of them together, so a second one can
-	# only narrow). A plain `header_down Content-Security-Policy "..."` replaces the app's header. Do NOT also add a
-	# deleting line (a header_down whose field name starts with a minus sign) next to it: Caddy runs deletions after
-	# settings, so the header would vanish entirely and the page would have no policy at all.
+	# Login page only: REPLACE the app's Content-Security-Policy with the same policy plus
+	# https://apis.google.com in script-src. Exactly ONE header must reach the browser (browsers
+	# enforce all of them together, so a second one can only narrow). A plain
+	# `header_down Content-Security-Policy "..."` replaces the app's header. Do NOT also add a
+	# deleting line (a header_down whose field name starts with a minus sign) next to it: Caddy
+	# runs deletions after settings, so the header would vanish entirely and the page would have
+	# no policy at all.
 	handle /login {
 		reverse_proxy 127.0.0.1:8080 {
+			# The policy is ONE long line on purpose: do not wrap it, and copy it exactly.
 			header_down Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'"
 		}
 	}
@@ -285,7 +318,8 @@ sms.example.com {
 		reverse_proxy 127.0.0.1:8080
 	}
 
-	# Optional HSTS (browsers then refuse plain HTTP for this host for a year; enable only once HTTPS works for good):
+	# Optional HSTS (browsers then refuse plain HTTP for this host for a year; enable only once
+	# HTTPS works for good):
 	#header Strict-Transport-Security "max-age=31536000"
 }
 ```
@@ -580,12 +614,17 @@ Summary:
    Browsers enforce **all** `Content-Security-Policy` headers of a response together (the intersection), so a proxy that merely
    *adds* a second header loosens nothing: the proxy must hide or remove the app's header and send its own. nginx (the excerpt below is the `/login`
    part of the [full nginx example](#full-nginx-example); the page shows the complete configs in tabs; keep your normal
-   `location /` for everything else):
+   `location /` for everything else; the four `proxy_*` header/version lines must be the same as in that location, because a
+   separate `location` does not inherit them from it):
 
    ```nginx
    location = /login {
        proxy_pass http://127.0.0.1:8080;
-       proxy_set_header Host $host;
+       proxy_http_version 1.1;
+       proxy_set_header Host              $host;
+       proxy_set_header X-Real-IP         $remote_addr;
+       proxy_set_header X-Forwarded-For   $remote_addr;
+       proxy_set_header X-Forwarded-Proto $scheme;
        proxy_hide_header Content-Security-Policy;
        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'" always;
    }

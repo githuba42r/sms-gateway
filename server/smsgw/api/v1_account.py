@@ -186,8 +186,12 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             saved = (repos.settings.set_if_absent(CLIENT_OPTIONS_KEY, value) if opts_raw is None
                      else repos.settings.compare_and_set(CLIENT_OPTIONS_KEY, opts_raw, value))
             if not saved:       # another administrator saved between our check and our write: never overwrite it
+                if info_json is not None:       # a combined PUT: the key WAS stored above, so it is audited like any save
+                    services.audit.record(g.account.id, "settings.fcm.update", "settings", "fcm", "fields=service_account")
                 return jsonify(error="already_configured", detail=(
-                    "client options were saved meanwhile. Reset them first (Reset, then add the new file).")), 409
+                    "client options were saved meanwhile. Reset them first (Reset, then add the new file)." +
+                    (" The service account key WAS saved (it was validated and stored before the client options lost the race)."
+                     if info_json is not None else ""))), 409
         services.audit.record(g.account.id, "settings.fcm.update", "settings", "fcm",
                               "fields=" + ",".join(n for n, v in (("service_account", info_json), ("client_options", clean)) if v is not None))
         return jsonify(_status())

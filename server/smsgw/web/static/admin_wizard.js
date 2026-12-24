@@ -10,6 +10,18 @@
   var reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   window.SGWizards = {};
 
+  // Deep link into a nested tab bar (also used by admin_proxytabs.js once its tabs have changed the layout). Instant, no animation.
+  window.SGWizardScroll = {
+    toTabs: function (bar) {
+      var nav = document.querySelector(".wizard-nav") || bar;
+      var tabs = bar.querySelector(".tablist") || bar;       // only the tab BAR counts, not the (very tall) panel under it
+      var plan = W.scrollPlan(nav.getBoundingClientRect().top, tabs.getBoundingClientRect().bottom, window.innerHeight);
+      var el = plan.to === "stepper" ? nav : tabs;
+      var y = el.getBoundingClientRect().top + (window.pageYOffset || 0) - 8;
+      window.scrollTo(0, Math.max(0, y));
+    }
+  };
+
   function all(el, sel) { return Array.prototype.slice.call(el.querySelectorAll(sel)); }
 
   function init(rootEl) {
@@ -70,7 +82,10 @@
       } else if (o.focus === "stepper" && links[cur]) { links[cur].focus(); }
       if (o.target) {
         var t = document.getElementById(o.target);
-        if (t && t.scrollIntoView) { t.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }); }
+        // a link to one proxy tab scrolls the stepper/heading/tab bar into view, never the panel under the tab bar
+        var bar = t && t.closest ? t.closest(".proxytabs") : null;
+        if (bar) { window.SGWizardScroll.toTabs(bar); }
+        else if (t && t.scrollIntoView) { t.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" }); }
       }
     }
     function user(i, opts) { touched = true; show(i, opts); }
@@ -121,7 +136,7 @@
       SI.load().then(function (payload) {
         var by = SS.byId(payload);
         panels.forEach(function (p, i) {
-          var item = by[p.getAttribute("data-setup-id")];
+          var item = by[p.getAttribute("data-wizard-setup-id")];
           if (item) { statuses = W.applyItem(statuses, i, item); }
         });
         render();

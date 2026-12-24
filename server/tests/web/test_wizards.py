@@ -127,14 +127,14 @@ def test_auth_steps_carry_the_status_kinds_the_stepper_shows(env):
     kinds = [(p["attrs"]["data-kind"], p["attrs"]["data-state"]) for p in t.panels]
     assert kinds[:3] == [("info", "complete")] * 3
     assert kinds[3][0] == "optional" and kinds[4][0] == "optional"
-    assert t.panels[3]["attrs"].get("data-setup-id") == "authentication"
+    assert t.panels[3]["attrs"].get("data-wizard-setup-id") == "authentication"
 
 
 def test_auth_deep_link_targets_all_live_inside_step_5(env):
     t = _tree(_page(env, "/admin/auth"))
     ids = _ids(t.panels[4])
     for want in ("alt-local", "alt-proxy", "alt-proxy-nginx", "alt-proxy-caddy", "alt-proxy-local", "alt-proxy-header",
-                 "alt-localhost", "proxy-tabs", "conf-nginx", "conf-caddy", "conf-local", "conf-header", "conf-strict",
+                 "alt-localhost", "proxy-tabs", "conf-nginx", "conf-caddy", "conf-local", "conf-strict",
                  "conf-google", "conf-override", "conf-check", "conf-localhost", "csp-picker", "done-csp"):
         assert want in ids, want
     for want in ("done-gconfig", "done-genabled", "done-glogin", "lnk-providers", "lnk-general", "lnk-domains", "fb-form"):
@@ -145,7 +145,7 @@ def test_auth_deep_link_targets_all_live_inside_step_5(env):
 
 def test_auth_every_copy_button_is_still_present_with_its_block(env):
     html = _page(env, "/admin/auth")
-    for name, target in (("nginx", "conf-nginx"), ("caddy", "conf-caddy"), ("local", "conf-local"), ("header", "conf-header"),
+    for name, target in (("nginx", "conf-nginx"), ("caddy", "conf-caddy"), ("local", "conf-local"),
                          ("strict", "conf-strict"), ("google", "conf-google"), ("override", "conf-override"),
                          ("check", "conf-check"), ("localhost", "conf-localhost")):
         assert f'id="copy-{name}"' in html and f'data-copy-target="{target}"' in html, name
@@ -193,6 +193,7 @@ def test_each_proxy_tab_has_a_short_lead_text(env):
     for m in re.finditer(r'<div class="proxy-panel" id="(alt-proxy-[a-z]+)".*?(?=<div class="proxy-panel"|</div>\s*</div>\s*<div class="note-box")', html, re.S):
         s = re.sub(r'<details class="more">.*?</details>', "", m.group(0), flags=re.S)
         s = re.sub(r"<pre\b.*?</pre>", "", s, flags=re.S)
+        s = re.sub(r'<span class="muted copy-hint".*?</span>', "", s, flags=re.S)     # the no-JS hint; the script removes it
         words = len(re.sub(r"<[^>]+>", " ", s).split())
         assert words <= 80, (m.group(1), words)
 
@@ -228,7 +229,7 @@ def test_email_keeps_the_required_wording(env):
     html = _page(env, "/admin/email")
     assert "<strong>Required</strong> &mdash; needed to email invitations, verification links and two-factor recovery" in html
     t = _tree(html)
-    assert t.panels[0]["attrs"]["data-kind"] == "required" and t.panels[0]["attrs"].get("data-setup-id") == "email"
+    assert t.panels[0]["attrs"]["data-kind"] == "required" and t.panels[0]["attrs"].get("data-wizard-setup-id") == "email"
     assert {"mail-form", "mail-configured"} <= _ids(t.panels[0]) and "test-form" in _ids(t.panels[1])
 
 

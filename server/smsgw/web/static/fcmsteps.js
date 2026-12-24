@@ -77,11 +77,18 @@
       : s && s.source
       ? "A service account is " + (s.source === "file" ? "configured" : "stored") + " but cannot be used (see step 2)."
       : "Not configured yet. Complete step 1 and step 2.";
-    // step 3 (Verify): both files in AND Google has accepted the key (just now, or the last remembered check was ok)
-    var checkedOk = !!(c.validatedNow || (lc && lc.ok === true));
-    var step3 = allDone && checkedOk && !step2.failed
-      ? { done: true, text: "✓ Setup complete" + DASH + "Google accepted the key (project " + saProject + "). Pairing a phone comes later." }
-      : { done: false, text: "Not done yet: both files saved and Re-initialise ends with a ✓." };
+    // step 3 (Verify): the same truth as setup-status `push` (both files saved, key usable). last_check lives in memory and is
+    // null after every restart, so a check is only a bonus line; only a FAILED check turns the step red.
+    var failedCheck = !!(s && s.configured && lc && lc.ok === false);
+    var step3;
+    if (failedCheck) {
+      step3 = { done: false, failed: true, text: "✗ The last check failed" + DASH + (lc.error || "check failed") + " Press Re-initialise to try again." };
+    } else if (allDone && !step2.failed) {
+      var when = lc && lc.ok === true ? " Last checked " + fmt(lc.ts) + "." : " Press Re-initialise to re-check.";
+      step3 = { done: true, failed: false, text: "✓ Setup complete" + DASH + "key stored for project " + saProject + "." + when + " Pairing a phone comes later." };
+    } else {
+      step3 = { done: false, failed: false, text: "Not done yet: both files saved and the stored key accepted by Google." };
+    }
     return { step1: step1, step2: step2, step3: step3, allDone: allDone, overall: overall, projectId: projectId, warning: warning, links: deepLinks(projectId) };
   }
 

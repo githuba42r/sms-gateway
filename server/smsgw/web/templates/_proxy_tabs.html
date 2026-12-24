@@ -2,13 +2,13 @@
 {% from "_wizard.html" import more with context %}
 {# Reverse-proxy configurations as tabs (step 5, alternative 2). Without JavaScript every panel is simply shown, one
    under the other, each under its own heading; static/admin_proxytabs.js adds the tab bar and hides all but one.
-   Needs: nginx_full, caddy_full, csp_override (documentation strings, see smsgw/web/proxy_docs.py). #}
+   Needs: nginx_full, caddy_full, csp_google, csp_override (documentation strings, see smsgw/web/proxy_docs.py). #}
 <div class="proxytabs" id="proxy-tabs">
-<p class="muted" id="proxy-tabs-hint">Pick your proxy. (Without JavaScript all four are listed below, one after the other.) The tab you choose is kept in the address (<code>#alt-proxy-nginx</code>, <code>#alt-proxy-caddy</code>, <code>#alt-proxy-local</code>, <code>#alt-proxy-header</code>), so you can bookmark or share the link to it.</p>
+<p class="muted" id="proxy-tabs-hint">Pick your proxy (without JavaScript all four are listed). The tab is kept in the address, e.g. <code>#alt-proxy-nginx</code>.</p>
 
 <div class="proxy-panel" id="alt-proxy-nginx" data-tab="nginx" data-label="nginx">
 <h4>nginx: a complete config for the hosted app</h4>
-<p>Save it as <code>/etc/nginx/conf.d/sms.example.com.conf</code>, change what the checklist at the top lists (host name, certificates, the app's address), run <code>nginx -t</code>, then <code>nginx -s reload</code>.</p>
+<p>Save as <code>/etc/nginx/conf.d/sms.example.com.conf</code>, change what the checklist at the top lists, then <code>nginx -t &amp;&amp; nginx -s reload</code>.</p>
 {{ copy_bar("nginx","nginx config","conf-nginx") }}
 <pre class="snippet" id="conf-nginx" tabindex="0"><code>{{ nginx_full }}</code></pre>
 {% call more() %}
@@ -37,9 +37,12 @@
 
 <div class="proxy-panel" id="alt-proxy-header" data-tab="header" data-label="Header-only reference">
 <h4>Header-only reference: any other proxy (Traefik, Apache, HAProxy, Cloudflare, ...)</h4>
-<p>The syntax differs per proxy; the rule does not: exactly one <code>Content-Security-Policy</code> header must reach the browser for <code>/login</code>. Replace the app's header, never add a second, and only for <code>/login</code>. The value to send:</p>
-{{ copy_bar("header","policy header value","conf-header") }}
-<pre class="snippet" id="conf-header" tabindex="0"><code>{{ csp_override }}</code></pre>
+<p>The syntax differs per proxy, the rule does not: exactly one <code>Content-Security-Policy</code> header must reach the browser for <code>/login</code>, so <strong>replace</strong> the app's, never add a second. The app sends today:</p>
+{{ copy_bar("google","current /login policy","conf-google") }}
+<pre class="snippet" id="conf-google" tabindex="0"><code>{{ csp_google }}</code></pre>
+<p>Your proxy sends instead (adds <code>https://apis.google.com</code> to <code>script-src</code>{% if csp_override and '<authDomain>' in csp_override %}; <code>&lt;authDomain&gt;</code> is the one from step 4{% endif %}):</p>
+{{ copy_bar("override","replacement policy","conf-override") }}
+<pre class="snippet" id="conf-override" tabindex="0"><code>{{ csp_override }}</code></pre>
 {% call more() %}
 <p>The proxy must <strong>replace</strong> the app's header (hide or remove it, then set its own), never just add a second one, because browsers enforce all of them together and a second one can only narrow. Every other path keeps the app's strict policy. Check it with the two <code>curl</code> commands under <em>Check it</em> below: one line for <code>/login</code>, one (strict) line for every other page.</p>
 {% endcall %}

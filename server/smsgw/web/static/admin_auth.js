@@ -33,7 +33,7 @@
     byId("lnk-domains").href = v.links.domains;
     byId("step4-links-note").hidden = v.links.specific;
     var all = byId("auth-overall");
-    all.textContent = v.local.text + " " + v.signup.text + " Google sign-in: " + (v.allDone ? "ready" : (d.firebase_enabled ? "not ready yet" : "off (optional)")) + ".";
+    all.textContent = "Current state: " + v.local.text + " " + v.signup.text + " Google sign-in: " + (v.allDone ? "ready" : (d.firebase_enabled ? "not ready yet" : "off (optional)")) + ".";
     all.className = "status-line ok";
   }
 

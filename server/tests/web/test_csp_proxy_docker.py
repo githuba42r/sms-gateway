@@ -92,7 +92,7 @@ def test_full_nginx_config_from_the_docs(live_app):
     """The complete config printed in docs/self-hosting.md: nginx -t, ONE csp header on /login, tokens not logged."""
     conf = (_snippet("nginx", "map $request_uri $smsgw_loggable").replace("listen 80;", "listen %d;" % (NGINX_PORT + 10))
             .replace("listen [::]:80;", "listen [::]:%d;" % (NGINX_PORT + 10))
-            .replace("listen 443 ssl;", "listen %d ssl;" % NGINX_PORT).replace("listen [::]:443 ssl;", "listen [::]:%d ssl;" % NGINX_PORT)
+            .replace("listen 443 ssl http2;", "listen %d ssl http2;" % NGINX_PORT).replace("listen [::]:443 ssl http2;", "listen [::]:%d ssl http2;" % NGINX_PORT)
             .replace("127.0.0.1:8080", f"127.0.0.1:{APP_PORT}").replace("<authDomain>", CFG["authDomain"]))
     with tempfile.TemporaryDirectory() as d:                      # throw-away self-signed certificate, never committed
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=sms.example.com",

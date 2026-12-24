@@ -80,7 +80,14 @@
     return out;
   }
 
-  var api = { clamp: clamp, move: move, pager: pager, compactText: compactText, hashFor: hashFor, parseHash: parseHash,
+  // Deep link into the nested tab bar: show the stepper, the step heading AND the tab bar together when they fit on one screen
+  // (scroll the stepper to the top), otherwise at least the tab bar at the top. Arguments are viewport coordinates (px).
+  function scrollPlan(navTop, barBottom, viewportH) {
+    var span = barBottom - navTop;
+    return { to: isFinite(span) && isFinite(viewportH) && span <= viewportH - 8 ? "stepper" : "bar" };
+  }
+
+  var api = { scrollPlan: scrollPlan, clamp: clamp, move: move, pager: pager, compactText: compactText, hashFor: hashFor, parseHash: parseHash,
               initialStep: initialStep, keyTarget: keyTarget, stepViews: stepViews, rootState: rootState, applyItem: applyItem };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGWizard = api; }

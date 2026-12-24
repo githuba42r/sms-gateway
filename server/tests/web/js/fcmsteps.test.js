@@ -150,21 +150,42 @@ const SX = require(require("node:path").join(__dirname, "../../../smsgw/web/stat
 const FULL = { configured: true, source: "db", project_id: "demo-proj-1", stored_ts: 1,
   client_options: { projectId: "demo-proj-1", applicationId: "1:1:android:a", apiKey: "K", gcmSenderId: "1" }, last_check: null };
 
-test("step 3 is done only when both files are in AND the key was checked (validated now, or last check ok)", () => {
-  assert.strictEqual(SX.stepsView(FULL, {}).step3.done, false);
+test("step 3 is done when the setup is complete AND the last check has not failed (a check is a bonus, not a requirement)", () => {
+  // restart case: key stored and valid, in-memory last_check is null -> done (same truth as setup-status push)
+  const restart = SX.stepsView(FULL, {});
+  assert.strictEqual(restart.step3.done, true);
+  assert.match(restart.step3.text, /^✓/);
+  assert.match(restart.step3.text, /Re-initialise to re-check/);
   assert.strictEqual(SX.stepsView(FULL, { validatedNow: true }).step3.done, true);
-  assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { last_check: { ok: true, ts: 5 } }), {}).step3.done, true);
-  assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { last_check: { ok: false, ts: 5, error: "x" } }), { validatedNow: true }).step3.done, false);
+  const ok = SX.stepsView(Object.assign({}, FULL, { last_check: { ok: true, ts: 5 } }), { fmt: () => "T5" });
+  assert.strictEqual(ok.step3.done, true);
+  assert.match(ok.step3.text, /Last checked T5/);
+  // a FAILED last check: red with the error, never done
+  const bad = SX.stepsView(Object.assign({}, FULL, { last_check: { ok: false, ts: 5, error: "boom" } }), { validatedNow: true });
+  assert.strictEqual(bad.step3.done, false);
+  assert.strictEqual(bad.step3.failed, true);
+  assert.match(bad.step3.text, /^✗/);
+  assert.match(bad.step3.text, /boom/);
+  // incomplete setups are not done
   assert.strictEqual(SX.stepsView(Object.assign({}, FULL, { client_options: null }), { validatedNow: true }).step3.done, false);
-  assert.match(SX.stepsView(FULL, { validatedNow: true }).step3.text, /^✓/);
-  assert.match(SX.stepsView(FULL, {}).step3.text, /Re-initialise/);
+  assert.strictEqual(SX.stepsView({ configured: false, source: null, client_options: FULL.client_options }, {}).step3.done, false);
 });
 
 test("wizard statuses: required steps, complete exactly when their own condition holds", () => {
   let w = SX.wizardStatuses(SX.stepsView({ configured: false, source: null, client_options: null }, {}));
   assert.deepStrictEqual(w, [{ kind: "required", state: "todo" }, { kind: "required", state: "todo" }, { kind: "required", state: "todo" }]);
   w = SX.wizardStatuses(SX.stepsView(FULL, {}));
-  assert.deepStrictEqual(w.map((x) => x.state), ["complete", "complete", "todo"]);
+  assert.deepStrictEqual(w.map((x) => x.state), ["complete", "complete", "complete"]);
+  w = SX.wizardStatuses(SX.stepsView(Object.assign({}, FULL, { last_check: { ok: false, ts: 1, error: "x" } }), {}));
+  assert.deepStrictEqual(w.map((x) => x.state), ["complete", "todo", "todo"]);
   w = SX.wizardStatuses(SX.stepsView(FULL, { validatedNow: true }));
   assert.deepStrictEqual(w.map((x) => x.state), ["complete", "complete", "complete"]);
+});
+
+test("a fully configured server after a restart opens on step 1, not step 3", () => {
+  const W = require(require("node:path").join(__dirname, "../../../smsgw/web/static/wizard.js"));
+  const st = SX.wizardStatuses(SX.stepsView(FULL, {}));
+  assert.strictEqual(W.initialStep(st, null), 0);
+  const half = SX.wizardStatuses(SX.stepsView({ configured: false, source: null, client_options: FULL.client_options }, {}));
+  assert.strictEqual(W.initialStep(half, null), 1);
 });

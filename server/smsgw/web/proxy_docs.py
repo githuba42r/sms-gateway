@@ -17,7 +17,8 @@ MARKER = "@@CSP_OVERRIDE@@"
 
 def _render(name: str, auth_domain: Optional[str]) -> str:
     text = (_DIR / name).read_text(encoding="utf-8")
-    assert text.count(MARKER) == 1, name
+    if text.count(MARKER) != 1:
+        raise ValueError(f"{name}: expected exactly one {MARKER} marker")
     return text.replace(MARKER, csp_docs.override_policy(auth_domain))
 
 

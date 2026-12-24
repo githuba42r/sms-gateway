@@ -33,7 +33,6 @@
     var p = panels[t.id];
     p.setAttribute("role", "tabpanel");
     p.setAttribute("aria-labelledby", b.id);
-    p.tabIndex = 0;
   });
   wrap.insertBefore(tablist, panels[T.TABS[0].id]);
   wrap.classList.add("enhanced");
@@ -63,13 +62,17 @@
     if (!p.inSection) { return; }
     apply(T.initialTab(location.hash, last));
     if (scroll) {
-      // the browser could not scroll to a panel that was hidden when the page loaded
-      var target = p.tab ? panels[p.tab] : document.getElementById("alt-proxy");
-      if (target && target.scrollIntoView) { target.scrollIntoView(); }
+      // the browser could not scroll to a panel that was hidden when the page loaded, and showing one tab changed the layout.
+      // Scroll to the TAB BAR (not the panel) so the stepper, step heading and tab bar stay visible together when they fit.
+      if (window.SGWizardScroll) { window.SGWizardScroll.toTabs(wrap); }
+      else if (wrap.scrollIntoView) { wrap.scrollIntoView({ block: "start" }); }
     }
   }
 
   apply(T.initialTab(location.hash, null));
   fromHash(true);
   window.addEventListener("hashchange", function () { fromHash(true); });
+  // The browser performs its own jump to #alt-proxy-<tab> once the page has loaded, which would land on the panel (tab bar
+  // scrolled away). Run our scroll again right after that.
+  window.addEventListener("load", function () { setTimeout(function () { fromHash(true); }, 60); });
 })();

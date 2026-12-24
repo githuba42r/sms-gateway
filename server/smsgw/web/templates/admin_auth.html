@@ -19,6 +19,7 @@
 <section class="card">
 <h2>Login security setup</h2>
 <p>Five short steps cover how people sign in. Steps 1 to 3 need nothing from Google; 4 and 5 are optional. Open any step in any order. Error help: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>.</p>
+<p class="status-line" id="auth-overall" role="status" aria-live="polite"><strong>Current state:</strong> loading&hellip;</p>
 </section>
 
 {{ wizard_open("auth", steps, "setup") }}
@@ -109,14 +110,13 @@
 {% endcall %}
 
 {% call wizard_step(5, steps) %}
-<p class="purpose"><strong>Why this step exists:</strong> Google's sign-in script comes from <code>https://apis.google.com</code>, which the strict Content-Security-Policy (CSP) on <code>/login</code> does <strong>not</strong> allow. This server never loosens that by itself: you choose below, and any change is made at your reverse proxy.</p>
+<p class="purpose"><strong>Why this step exists:</strong> Google's sign-in script comes from <code>https://apis.google.com</code>, which the strict Content-Security-Policy on <code>/login</code> does <strong>not</strong> allow. The server never loosens it: you choose below, and changes are made at your reverse proxy.</p>
 <table class="filetable" id="csp-picker">
-  <caption>Which alternative should I pick? (Without JavaScript all three are listed below.)</caption>
-  <thead><tr><th>Your situation</th><th>Pick</th></tr></thead>
+  <caption>Which alternative should I pick?</caption>
   <tbody>
-    <tr><td>I do not need Google sign-in (or I am not sure yet)</td><td><a href="#alt-local">Alternative 1: Local sign-in only</a></td></tr>
-    <tr><td>I want Google sign-in on a server people really use (production)</td><td><a href="#alt-proxy">Alternative 2: Allow Google on <code>/login</code> via your reverse proxy</a></td></tr>
-    <tr><td>I want to try Google sign-in on my own computer before deploying</td><td><a href="#alt-localhost">Alternative 3: Try it on your own machine (localhost)</a></td></tr>
+    <tr><td>No Google sign-in needed (or not sure yet)</td><td><a href="#alt-local">1: Local sign-in only</a></td></tr>
+    <tr><td>Google sign-in on a server people really use</td><td><a href="#alt-proxy">2: Reverse proxy for <code>/login</code></a></td></tr>
+    <tr><td>Try Google sign-in on my own computer first</td><td><a href="#alt-localhost">3: Localhost test proxy</a></td></tr>
   </tbody>
 </table>
 
@@ -130,21 +130,8 @@
 
 <div class="alt-choice" id="alt-proxy">
 <h3>Alternative 2 &mdash; Allow Google on the login page via your reverse proxy</h3>
-<p><strong>Recommended when</strong> this is a production server and you want <em>Sign in with Google</em>: your proxy <strong>replaces</strong> the app's policy header for <code>/login</code> only.</p>
-<p><strong>The app sends today</strong> on <code>/login</code> (step 4 on):</p>
-{{ copy_bar("google","current /login policy","conf-google") }}
-<pre class="snippet" id="conf-google"><code>{{ csp_google }}</code></pre>
-<p><strong>Your proxy should send instead</strong>, for <code>/login</code> only: the same plus <code>https://apis.google.com</code> in <code>script-src</code> (<code>frame-src</code> names your <code>authDomain</code> from step 4{% if csp_override and '<authDomain>' in csp_override %}; <code>&lt;authDomain&gt;</code> stands for it until you save step 4{% endif %}):</p>
-{{ copy_bar("override","replacement policy","conf-override") }}
-<pre class="snippet" id="conf-override"><code>{{ csp_override }}</code></pre>
-<div class="note-box" id="csp-intersection">
-<strong>Replace the header, do not add a second one:</strong> browsers enforce <em>all</em> policy headers together, so an added second header loosens nothing.
-</div>
+<p><strong>Recommended when</strong> this is a production server with Google sign-in. The proxy must <strong>replace</strong> the policy header for <code>/login</code>, not add a second one (browsers enforce all together).</p>
 {% include "_proxy_tabs.html" %}
-<div class="note-box" id="proxy-maintenance">
-<strong>Remember:</strong> the override hard-codes your <code>authDomain</code> (update the proxy if it changes) and stays loosened after Google sign-in is switched off (remove it then).
-</div>
-<h4>Check it</h4>
 {{ copy_bar("check","check commands","conf-check") }}
 <pre class="snippet" id="conf-check"><code>curl -sI https://your-host/login  | grep -i content-security   # exactly ONE line, script-src 'self' https://apis.google.com
 curl -sI https://your-host/signup | grep -i content-security   # the strict policy, unchanged</code></pre>
@@ -166,6 +153,7 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 {% call more() %}
 <p><strong>Why a second header does nothing:</strong> Browsers enforce <em>all</em> Content-Security-Policy headers of a response together (the intersection): the page may only do what every policy allows. Exactly one policy header must reach the browser for <code>/login</code>: the proxy must hide or remove the app's header and send its own. Every page of this server carries a strict policy; on <code>/login</code> it is only as wide as the app needs for its own Firebase code.</p>
 <p><strong>The risks you accept with alternative 2:</strong> scripts from <code>https://apis.google.com</code> may run on the login page, in this server's origin, with access to what that page holds (the typed password and the login form). Google is a large, trusted party and Firebase's own sample setup needs this, but it is third-party code on the page where people enter credentials. That is why you allow it <strong>only for <code>/login</code></strong>: the signed-in pages (messages, devices, tokens, admin) never get it, and that is what the proxy rule limits. To <strong>revert</strong>, delete the override block from the proxy and reload it; the app's strict policy is then in force again at once, with nothing to change in the app.</p>
+<p id="proxy-maintenance"><strong>Remember:</strong> the override hard-codes your <code>authDomain</code> (update the proxy if it changes) and stays loosened after Google sign-in is switched off (remove it then).</p>
 <p><strong>Alternative 3 in detail:</strong> on macOS or Windows replace <code>--network host</code> with <code>-p 8081:8081</code> and <code>127.0.0.1:8080</code> with <code>host.docker.internal:8080</code>. <code>localhost</code> is already in Firebase's <strong>Authorized domains</strong> list, so nothing needs adding there. Nothing is installed besides a Docker image and nothing in this repository changes. Port 8081 applies the policy to every page it serves, which is fine for a test and not for anything else.</p>
 <h3>What you see when the policy blocks Google</h3>
 <ul>
@@ -178,11 +166,6 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 {% endcall %}
 
 {{ wizard_close() }}
-
-<section class="card">
-<h2>Current state</h2>
-<p class="status-line" id="auth-overall" role="status" aria-live="polite">Loading the current state&hellip;</p>
-</section>
 
 <section class="card">
 <h2>Something went wrong?</h2>

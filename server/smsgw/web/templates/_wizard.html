@@ -32,7 +32,7 @@
 
 {% macro wizard_step(n, steps) -%}
 {%- set s = steps[n - 1] -%}
-<section class="card step wizard-panel" id="step-{{ n }}" data-title="{{ s.title }}" data-short="{{ s.short or s.title }}" data-kind="{{ s.kind }}" data-state="{{ s.state }}"{% if s.setup_id %} data-setup-id="{{ s.setup_id }}"{% endif %}>
+<section class="card step wizard-panel" id="step-{{ n }}" data-title="{{ s.title }}" data-short="{{ s.short or s.title }}" data-kind="{{ s.kind }}" data-state="{{ s.state }}"{% if s.setup_id %} data-wizard-setup-id="{{ s.setup_id }}"{% endif %}>
 <h2 class="wizard-heading" tabindex="-1">Step {{ n }} of {{ steps|length }} &mdash; {{ s.title }}</h2>
 {{ caller() }}
 </section>
