@@ -11,7 +11,10 @@
     });
   }
 
+  var remove = window.SGDeviceRemove.mountRemove("device-remove");
+
   function card(d) {
+    var removeBtn;
     var simSel = SG.el("select", { "aria-label": "Default SIM" }, SG.el("option", { value: "", text: "Phone default" }));
     d.sims.forEach(function (s) {
       simSel.appendChild(SG.el("option", { value: String(s.subscription_id),
@@ -40,10 +43,8 @@
         }),
         act("activity", "Probe " + SG.clean(d.name) + " (ask the phone to answer)", "default", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
         act("refresh", "Resync " + SG.clean(d.name), "default", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
-        act("unlink", "Unpair " + SG.clean(d.name), "danger", function () {
-          if (window.confirm("Unpair " + SG.clean(d.name) + "? Queued messages for it will fail.")) {
-            call("DELETE", "/api/v1/devices/" + d.id, undefined, "Device unpaired.");
-          }
+        removeBtn = act("unlink", "Remove " + SG.clean(d.name), "danger", function () {
+          remove.open({ device: d, restoreFocus: removeBtn, onDone: function () { load().then(loadContacts); } });
         })));
   }
 

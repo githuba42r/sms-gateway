@@ -1,0 +1,16 @@
+{% from "_macros.html" import icon_button %}
+{# The in-page "Remove device" confirmation (Task 43; same pattern as _contacts_forget.html). static/deviceremove.js fills in the
+   device name and consequence and shows the panel; ids are <prefix>-reset-* so the lint rule for a final red confirm
+   (".+-reset-confirm") applies. #}
+{% macro remove_panel(prefix) %}
+<div class="reset-panel" id="{{ prefix }}-reset-panel" role="group" aria-labelledby="{{ prefix }}-reset-title" tabindex="-1" hidden>
+  <h3 id="{{ prefix }}-reset-title">Remove device?</h3>
+  <p><strong>This will remove</strong> <strong id="{{ prefix }}-reset-scope">the device</strong> from this server.</p>
+  <p class="reset-consequence" id="{{ prefix }}-reset-consequence"></p>
+  <label class="inline"><input type="checkbox" id="{{ prefix }}-reset-ack"> <span>I understand</span></label>
+  <div class="actions">
+    {{ icon_button(prefix ~ "-reset-confirm", "trash", "Yes, remove the device", kind="danger-solid", text="Remove", extra_attrs={"disabled": true}) }}
+    {{ icon_button(prefix ~ "-reset-cancel", "x", "Cancel, keep the device") }}
+  </div>
+</div>
+{% endmacro %}
