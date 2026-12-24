@@ -187,6 +187,8 @@ class PairingToken:
     code: str
     expires_ts: int
     used: bool = False
+    device_id: Optional[str] = None     # set in the registration's own transaction (Task 39)
+    repaired: bool = False
 
 
 @dataclass(frozen=True)
@@ -299,15 +301,18 @@ class OutboxRepo(Protocol):
 
 
 class DeviceRepo(Protocol):
-    def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False) -> Device: ...
+    def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False,
+               pairing_id: Optional[str] = None) -> Device: ...
     # Conflict on (account, hardware_id). claim_default: IN THE SAME TRANSACTION make it the account's default device
-    # when the account has no default and no other device row (the "first device" rule).
+    # when the account has no default and no other device row (the "first device" rule). pairing_id (create and
+    # repair): record the outcome on that pairing token in the same transaction.
     def by_hardware_id(self, account_id: str, hardware_id: str) -> Optional[Device]: ...
     # Re-pairing: ONE transaction updates the row in place (credentials, active, heartbeat fields reset), replaces the
     # SIMs and fails the device's queued (-> failed) / leased (-> unknown) jobs with ``device_repaired``.
     # False = the device is gone or ``blocked`` (nothing written).
     def repair(self, device_id: str, values: dict, sims: Sequence[Sim], now: int, *,
-               claim_default_for: Optional[str] = None) -> bool: ...  # claim_default_for=account id: first-device rule
+               claim_default_for: Optional[str] = None,
+               pairing_id: Optional[str] = None) -> bool: ...  # claim_default_for=account id: first-device rule
     def get(self, device_id: str) -> Optional[Device]: ...
     def by_auth_hash(self, device_auth_hash: str) -> Optional[Device]: ...
     def list_for_account(self, account_id: str) -> list[Device]: ...
@@ -315,8 +320,16 @@ class DeviceRepo(Protocol):
     def list_all(self) -> list[Device]: ...
     def update_status(self, device_id: str, status: str) -> None: ...
     def update_fcm_token(self, device_id: str, fcm_token: Optional[str]) -> None: ...
+    # Task 39: compare-and-swap status change (expect=None: from any status) + optional failure of the device's queued
+    # jobs, ONE transaction. None = CAS lost; else the failed job ids.
+    def transition(self, device_id: str, expect: Optional[Sequence[str]], new: str, *, now: Optional[int] = None,
+                   fail_queued: Optional[str] = None, token_is: Optional[str] = None,
+                   values: Optional[dict] = None) -> Optional[list[str]]: ...
     def update_fcm_token_if_usable(self, device_id: str, fcm_token: str) -> Optional[bool]: ...
+    def repair_fcm_token(self, device_id: str, fcm_token: str) -> Optional[tuple[bool, Device]]: ...  # + in-tx row
     def mark_unregistered_if_token(self, device_id: str, sent_token: str) -> bool: ...
+    def mark_unregistered_and_fail(self, device_id: str, sent_token: str, now: Optional[int],
+                                   reason: Optional[str]) -> Optional[list[str]]: ...
     def update_heartbeat(self, device_id: str, ts: int, *, interval_s: Optional[int] = None,
                          battery: Optional[int] = None, network: Optional[str] = None,
                          app_version: Optional[str] = None,
@@ -333,6 +346,8 @@ class DeviceRepo(Protocol):
 
 class JobRepo(Protocol):
     def create(self, job: Job) -> Job: ...  # raises Conflict on (account, idempotency_key)
+    def create_if_device_active(self, job: Job) -> bool: ...  # Task 39: False (nothing written) unless device active
+    def announce(self, job_ids: Sequence[str]) -> None: ...  # jobs changed by another repo's transaction (live hook)
     def get(self, job_id: str) -> Optional[Job]: ...
     def by_idempotency_key(self, account_id: str, key: str) -> Optional[Job]: ...
     def lease_next(self, device_id: str, now: int, lease_s: int) -> Optional[Job]: ...
@@ -357,6 +372,8 @@ class JobRepo(Protocol):
     def unmatched_near(self, account_id: str, device_id: str, address_blind: str, ts_ms: int,
                        window_ms: int) -> list[Job]: ...
     def claim_upload(self, job_id: str, device_msg_id: str) -> bool: ...
+    def search_recent(self, account_id: str, since_ts: int, limit: int = 1000,
+                      device_id: Optional[str] = None) -> list[Job]: ...  # Task 39: newest first
     def by_matched_upload(self, device_id: str, device_msg_id: str) -> Optional[Job]: ...
 
 

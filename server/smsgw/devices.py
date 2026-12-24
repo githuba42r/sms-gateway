@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import uuid
 from dataclasses import dataclass
@@ -11,16 +10,16 @@ from typing import Any, Callable, Optional
 from .accountdisplay import account_display
 from .db.repos import Device, Sim
 from .fcm import FcmResult
-from .pairing import MAX_SIMS
+from .pairing import FCM_TOKEN_RE, MAX_SIMS, token_shape, valid_fcm_token  # noqa: F401  (FCM_TOKEN_RE re-exported)
 
 log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 60
 REMOVE_PUSH_TIMEOUT_S = 5.0     # the best-effort `unpair` doorbell never holds a removal longer than this
 MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
-# the real FCM registration token alphabet (ASCII only: no whitespace, control, zero-width or bidi characters)
-FCM_TOKEN_RE = re.compile(r"[A-Za-z0-9_:\-]{20,4096}")
 _STORED_TERMINAL = ("revoked", "unregistered", "unreachable", "blocked")
+# every stored status an admin block may start from (all but blocked/revoked)
+BLOCKABLE = ("active", "unreachable", "unregistered", "disabled", "pending")
 
 
 class DeviceError(Exception):
@@ -100,8 +99,10 @@ class DeviceService:
         self._r.devices.update_heartbeat(device.id, ts, interval_s=interval, battery=battery,
                                          network=network, app_version=app_version,
                                          unrestricted_battery=unres)
+        # Task 39 (security): ONLY `unreachable` -> `active`, as a compare-and-swap. ``device`` is the row read at
+        # authentication time; a block / unpair / UNREGISTERED that committed since then must never be overwritten.
         if device.status == "unreachable":
-            self._r.devices.update_status(device.id, "active")
+            self._r.devices.transition(device.id, ("unreachable",), "active")
         if sims is not None:
             self._replace_sims(device, sims)
         self.publish_updated(device.id)
@@ -113,17 +114,20 @@ class DeviceService:
 
     def update_fcm_token(self, device: Device, token: Any) -> tuple[bool, bool, Device]:
         """Stores a fresh FCM token pushed by the phone. Returns (token_changed, status_restored, fresh row).
-        ``device`` is the row read at authentication time; the write is ONE conditional UPDATE (see
-        ``DeviceRepo.update_fcm_token_if_usable``) so an unpair/block that lands meanwhile wins. An ``unregistered``
-        device is restored to ``active`` and only then is its offline flag re-armed; queued jobs already failed stay
-        failed. A refused write raises the generic 401 (the device is no longer usable)."""
-        if not isinstance(token, str) or not FCM_TOKEN_RE.fullmatch(token):
+        ``device`` is the row read at authentication time; the write is up to three conditional UPDATEs in ONE
+        transaction (see ``DeviceRepo.repair_fcm_token``) so an unpair/block that lands meanwhile wins. An
+        ``unregistered`` device is restored to ``active`` and only then is its offline flag re-armed; queued jobs
+        already failed stay failed. A refused write raises the generic 401 (the device is no longer usable). The
+        returned row is the one the write's own transaction saw (Task 39: never a status set by a later transaction)."""
+        if not valid_fcm_token(token):
+            log.warning("devices: fcm-token refused a malformed token device=%s (%s)", device.id, token_shape(token))
             raise DeviceError("bad_fcm_token", "fcm_token must be 20..4096 characters from A-Z a-z 0-9 _ : -",
                               status=422)
-        restored = self._r.devices.update_fcm_token_if_usable(device.id, token)
-        if restored is None:
+        res = self._r.devices.repair_fcm_token(device.id, token)
+        if res is None:
             raise DeviceError("device_unusable", status=401)
-        fresh = self._r.devices.get(device.id) or device
+        restored, fresh = res
+        fresh = fresh or device
         if restored:
             self.publish_updated(device.id)
         return token != device.fcm_token, restored, fresh
@@ -281,21 +285,30 @@ class DeviceService:
 
     def block(self, device: Device) -> bool:
         """Admin action (reversible): DeviceAuth refuses it, no doorbell/probe is sent, queued jobs fail with
-        ``device_blocked``. False when it is already blocked or revoked. An ``unregistered`` device can be blocked (it can reactivate itself)."""
+        ``device_blocked``. False when it is already blocked or revoked. An ``unregistered`` device can be blocked (it
+        can reactivate itself). Task 39: a compare-and-swap from the non-blocked, non-revoked statuses, with the job
+        failures in the same transaction, so a concurrent unpair/block/unblock is never overwritten (``device`` may be
+        a stale read: the database decides)."""
         if device.status in ("blocked", "revoked"):
             return False
-        self._r.devices.update_status(device.id, "blocked")
-        now = int(self._now())
-        for job in self._r.jobs.list_queued_for_device(device.id):
-            self._r.jobs.set_state(job.id, "failed", now, expect="queued", failure_reason="device_blocked")
+        failed = self._r.devices.transition(device.id, BLOCKABLE, "blocked", now=int(self._now()),
+                                            fail_queued="device_blocked")
+        if failed is None:
+            return False
+        self._r.jobs.announce(failed)
         self.publish_updated(device.id)
         return True
 
     def unblock(self, device: Device) -> bool:
-        """Restores access (status ``active``; the next heartbeat re-establishes liveness). Failed jobs stay failed."""
+        """Restores access: ``blocked`` -> ``active`` (compare-and-swap; False when it is no longer blocked). It is
+        ``active`` at once, not ``unreachable``: the shown status is then ``online``/``stale`` from the last heartbeat
+        and the next heartbeat re-establishes liveness. A device that was ``unregistered`` when it was blocked comes
+        back ``active`` with its old token; the first doorbell answered UNREGISTERED flags it again (the phone repairs
+        itself with PUT /device/fcm-token). Failed jobs stay failed."""
         if device.status != "blocked":
             return False
-        self._r.devices.update_status(device.id, "active")
+        if self._r.devices.transition(device.id, ("blocked",), "active") is None:
+            return False
         self.publish_updated(device.id)
         return True
 
@@ -351,11 +364,9 @@ class DeviceService:
             self._first_sim_default(succ.id)
 
     def unpair(self, device: Device) -> None:
-        self._r.devices.update_status(device.id, "revoked")
-        self._r.devices.update_fcm_token(device.id, None)
+        # from ANY status (revocation always wins), token cleared and queued jobs failed in the same transaction
+        failed = self._r.devices.transition(device.id, None, "revoked", now=int(self._now()),
+                                            fail_queued="device_revoked", values={"fcm_token": None})
         self._r.contacts.delete_for_device(device.id)       # synced contacts do not outlive the pairing
         self._release_default(device)
-        now = int(self._now())
-        for job in self._r.jobs.list_queued_for_device(device.id):
-            self._r.jobs.set_state(job.id, "failed", now, expect="queued",
-                                   failure_reason="device_revoked")
+        self._r.jobs.announce(failed or [])

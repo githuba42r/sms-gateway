@@ -15,8 +15,8 @@ def _url(pid):
 def _register(lw, qr, name="Galaxy", hw=None, dev=None):
     dev = dev or DeviceClient(lw.app.test_client(), lw.clock)
     proof = qr["code"]
-    body = {"code": proof, "fcm_token": "fcm-st", "name": name, "device_pubkey": dev.key.pem(),
-            "signature": dev.key.sign(f"fcm-st|{proof}".encode()), "sims": []}
+    body = {"code": proof, "fcm_token": "fcm-st-00000000000000000", "name": name, "device_pubkey": dev.key.pem(),
+            "signature": dev.key.sign(f"fcm-st-00000000000000000|{proof}".encode()), "sims": []}
     if hw:
         body["hardware_id"] = hw
     r = dev.c.post("/api/v1/device/register", json=body)
@@ -60,12 +60,23 @@ def test_used_shows_the_current_device_name(lw):
     assert lw.client.get(_url(qr["pairing_id"])).json["name"] == "New name"
 
 
-def test_used_without_details_from_another_process(lw):
-    """The device details are remembered by the process that registered the phone; another worker (or a restart) still
-    reports `used` from the database, just without them."""
+def test_another_process_names_the_device_from_the_database(lw):
+    """Task 39: the outcome is stored on the pairing token in the registration's own transaction, so another worker
+    process (here: a second PairingService over the same database, no shared memory) or a restart names the device."""
+    from smsgw.pairing import PairingService
     qr = _issue(lw)
-    _register(lw, qr)
-    lw.ns.services.pairing._results.clear()
+    _, reg = _register(lw, qr, name="Other worker")
+    p = lw.ns.services.pairing
+    other = PairingService(lw.ns.repos, p._crypto, p._master, p._server_url, p._pem, now=lw.clock)
+    assert other.status(lw.ns.repos.pairing.get(qr["pairing_id"]).account_id, qr["pairing_id"]) == {
+        "pairing_id": qr["pairing_id"], "status": "used", "device_id": reg["device_id"], "name": "Other worker",
+        "repaired": False}
+
+
+def test_used_after_the_device_was_removed_has_no_details(lw):
+    qr = _issue(lw)
+    _, reg = _register(lw, qr)
+    lw.ns.repos.devices.delete(reg["device_id"])
     assert lw.client.get(_url(qr["pairing_id"])).json == {"pairing_id": qr["pairing_id"], "status": "used"}
 
 
@@ -117,8 +128,8 @@ def test_real_register_with_a_typed_code_matches_the_panel_pairing_id(lw):
     qr = _issue(lw)
     dev = DeviceClient(lw.app.test_client(), lw.clock)
     typed = _typed(qr["code"])
-    body = {"code": typed, "fcm_token": "fcm-ty", "name": "Typed Phone", "device_pubkey": dev.key.pem(),
-            "signature": dev.key.sign(f"fcm-ty|{typed}".encode()), "sims": [], "hardware_id": "c" * 64}
+    body = {"code": typed, "fcm_token": "fcm-ty-00000000000000000", "name": "Typed Phone", "device_pubkey": dev.key.pem(),
+            "signature": dev.key.sign(f"fcm-ty-00000000000000000|{typed}".encode()), "sims": [], "hardware_id": "c" * 64}
     r = dev.c.post("/api/v1/device/register", json=body)
     assert r.status_code == 201, r.json
     ev = s.wait_event("device.paired")
@@ -131,7 +142,7 @@ def test_real_register_with_a_typed_code_matches_the_panel_pairing_id(lw):
     # the same phone pairs again (hardware_id, update in place) with another typed code: same contract, repaired
     qr2 = _issue(lw)
     typed2 = _typed(qr2["code"])
-    body2 = dict(body, code=typed2, signature=dev.key.sign(f"fcm-ty|{typed2}".encode()))
+    body2 = dict(body, code=typed2, signature=dev.key.sign(f"fcm-ty-00000000000000000|{typed2}".encode()))
     assert dev.c.post("/api/v1/device/register", json=body2).status_code == 201
     assert s.until(lambda s: len(s.events("device.paired")) >= 2)
     ev2 = s.events("device.paired")[-1]

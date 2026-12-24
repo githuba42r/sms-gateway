@@ -323,19 +323,27 @@ class MessageService:
 
     def search(self, account_id: str, q: str, device_id: Optional[str] = None
                ) -> tuple[list[PlainMessage], bool, int]:
-        """Returns (results, truncated, skipped_unreadable_rows)."""
+        """Returns (results, truncated, skipped_unreadable_rows). Candidates are the phone's messages AND (Task 39) the
+        gateway's own jobs of the last SEARCH_WINDOW_DAYS, each source capped at SEARCH_SCAN_LIMIT rows, decrypted
+        and matched in memory (body or address, case-insensitive), newest first, at most SEARCH_MAX_RESULTS. A stored
+        SENT-box copy of a job (see _hidden_uploads) is left out, the job is the entry."""
         needle = q.casefold()
         since = int(self._now() * 1000) - SEARCH_WINDOW_DAYS * _DAY_MS
         rows = self._r.messages.search_recent(account_id, since, SEARCH_SCAN_LIMIT, device_id)
-        truncated = len(rows) >= SEARCH_SCAN_LIMIT
+        jrows = self._r.jobs.search_recent(account_id, -(-since // 1000), SEARCH_SCAN_LIMIT, device_id)
+        truncated = len(rows) >= SEARCH_SCAN_LIMIT or len(jrows) >= SEARCH_SCAN_LIMIT
+        hidden = self._hidden_uploads(account_id, device_id) if jrows else {}
+        merged = sorted([(-m.ts_ms, m.id, m) for m in rows if m.id not in hidden]
+                        + [(-j.created_ts * 1000, j.id, j) for j in jrows], key=lambda x: x[:2])
         out: list[PlainMessage] = []
         skipped = 0
-        for m in rows:
+        for _, _, x in merged:
             try:
-                p = self.plain(m)
+                p = self.plain_job(x) if isinstance(x, Job) else self.plain(x)
             except Exception as e:  # noqa: BLE001
                 skipped += 1
-                log.error("search: unreadable message id=%s: %s", m.id, e.__class__.__name__)
+                log.error("search: unreadable %s id=%s: %s", "job" if isinstance(x, Job) else "message", x.id,
+                          e.__class__.__name__)
                 continue
             if needle in p.body.casefold() or needle in p.address.casefold():
                 if len(out) == SEARCH_MAX_RESULTS:

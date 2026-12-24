@@ -212,6 +212,8 @@ pairing_tokens = Table(
     Column("code", String(32), nullable=False, unique=True),
     Column("expires_ts", BigInteger, nullable=False),
     Column("used", Boolean, nullable=False, server_default=false()),
+    Column("device_id", _ID),          # Task 39: the device this code paired (no FK: a removed device resolves to none)
+    Column("repaired", Boolean, nullable=False, server_default=false()),
 )
 
 settings = Table(

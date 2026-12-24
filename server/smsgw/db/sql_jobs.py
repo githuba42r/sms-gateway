@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from sqlalchemy import and_, func, insert, or_, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
-from .repos import Job
+from .repos import Conflict, Job
 from .sql_common import Base, to_values
 
 t = s.jobs
@@ -17,6 +18,34 @@ class SqlJobRepo(Base):
             clash = clash | ((t.c.account_id == job.account_id) & (t.c.idempotency_key == job.idempotency_key))
         self._insert(insert(t).values(**to_values(job, t)), select(t.c.id).where(clash))
         return job
+
+    def create_if_device_active(self, job: Job) -> bool:
+        """Task 39: inserts the job only while its device is ``active``; False (nothing written) otherwise. ONE
+        transaction that starts with the no-op ``UPDATE devices SET status=status WHERE id AND status='active'``: it
+        checks the status on the latest row version and takes that row's write lock (PostgreSQL / MariaDB) or the
+        database write lock (SQLite) before the INSERT. A status change (``SqlDeviceRepo.transition``) holds the same
+        lock while it fails the device's queued jobs, so either it sees this job and fails it, or this insert sees the
+        new status and writes nothing. Conflict on (account, idempotency key) as ``create``."""
+        d = s.devices
+        clash = t.c.id == job.id
+        if job.idempotency_key is not None:
+            clash = clash | ((t.c.account_id == job.account_id) & (t.c.idempotency_key == job.idempotency_key))
+        try:
+            with self.engine.begin() as c:
+                if not c.execute(update(d).where(d.c.id == job.device_id, d.c.status == "active")
+                                 .values(status=d.c.status)).rowcount:
+                    return False
+                c.execute(insert(t).values(**to_values(job, t)))
+                return True
+        except IntegrityError as e:
+            with self.engine.connect() as c:
+                if c.execute(select(t.c.id).where(clash)).first() is not None:
+                    raise Conflict(str(e.orig)) from e
+            raise
+
+    def announce(self, job_ids) -> None:
+        """Jobs changed inside another repository's transaction (see SqlDeviceRepo.transition): no-op here; the live
+        wrapper publishes ``job.updated`` for them."""
 
     def get(self, job_id):
         return self._one(Job, select(t).where(t.c.id == job_id))
@@ -93,6 +122,13 @@ class SqlJobRepo(Base):
         return self._all(Job, stmt.order_by(t.c.created_ts.desc(), t.c.id.desc()).limit(limit))
 
     # ---- Task 53: jobs as conversation entries (ts_ms = created_ts * 1000, ordering (created_ts, id)) ----
+    def search_recent(self, account_id, since_ts, limit=1000, device_id=None):
+        """Task 39: the account's jobs created at/after ``since_ts`` (seconds), newest first (search candidates)."""
+        stmt = select(t).where(t.c.account_id == account_id, t.c.created_ts >= since_ts)
+        if device_id is not None:
+            stmt = stmt.where(t.c.device_id == device_id)
+        return self._all(Job, stmt.order_by(t.c.created_ts.desc(), t.c.id).limit(limit))
+
     def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50):
         """Ascending (created_ts*1000, id) page; ``after`` is the (ts_ms, id) keyset of the last entry already seen
         (it may come from a message row, so ts_ms need not be a multiple of 1000)."""

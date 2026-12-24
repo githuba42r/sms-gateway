@@ -261,6 +261,23 @@ class LiveJobRepo:
         self._emit(j)
         return j
 
+    def create_if_device_active(self, job):
+        ok = self._inner.create_if_device_active(job)
+        if ok:
+            self._emit(job)
+        return ok
+
+    def announce(self, job_ids) -> None:
+        """job.updated for jobs another repository changed in its own transaction (a device status transition)."""
+        for jid in job_ids or ():
+            try:
+                if self._hub.has_subscribers():
+                    self._emit(self._inner.get(jid))
+                else:
+                    self._hub.missed()
+            except Exception as e:  # noqa: BLE001
+                log.error("live: job.updated failed: %s", e.__class__.__name__)
+
     def lease_next(self, *a, **kw):
         j = self._inner.lease_next(*a, **kw)
         self._emit(j)

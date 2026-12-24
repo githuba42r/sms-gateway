@@ -79,7 +79,7 @@ def issue(client, user):
     return r.get_json()
 
 
-def reg_body(dev, proof, fcm="fcm123", **kw):
+def reg_body(dev, proof, fcm="fcm123-00000000000000000", **kw):
     b = {"token": proof, "fcm_token": fcm, "device_pubkey": dev.pem(),
          "signature": dev.sign(f"{fcm}|{proof}".encode()), "name": "Pixel", "model": "Pixel 8",
          "sims": [{"subscription_id": 3, "number": "+61400111222", "label": "Work"},
@@ -95,7 +95,7 @@ def test_register_happy_path_creates_device_and_sims(client, services, user):
     assert r.status_code == 201, r.get_data()
     j = r.get_json()
     d = services.repos.devices.get(j["device_id"])
-    assert d.name == "Pixel" and d.fcm_token == "fcm123" and d.account_id
+    assert d.name == "Pixel" and d.fcm_token == "fcm123-00000000000000000" and d.account_id
     assert d.device_auth_hash == hashlib.sha256(j["device_auth"].encode()).hexdigest()
     assert j["device_auth"].startswith("smsgwd_")
     push = base64.b64decode(j["push_key_b64"])
@@ -158,10 +158,10 @@ def test_unknown_token_404_and_no_device(client, services, user):
 def test_bad_signature_400_creates_nothing_and_keeps_token(client, services, user):
     p = issue(client, user)
     good, other = Dev(), Dev()
-    b = reg_body(good, p["token"], signature=other.sign(b"fcm123|" + p["token"].encode()))
+    b = reg_body(good, p["token"], signature=other.sign(b"fcm123-00000000000000000|" + p["token"].encode()))
     assert client.post("/api/v1/device/register", json=b).status_code == 400
-    b2 = reg_body(good, p["token"], fcm="different")
-    b2["signature"] = good.sign(b"fcm123|" + p["token"].encode())  # signs other fcm
+    b2 = reg_body(good, p["token"], fcm="different-token-0000000")
+    b2["signature"] = good.sign(b"fcm123-00000000000000000|" + p["token"].encode())  # signs other fcm
     assert client.post("/api/v1/device/register", json=b2).status_code == 400
     assert services.repos.devices.list_for_account(services.repos.accounts.by_username("root").id) == []
     assert client.post("/api/v1/device/register", json=reg_body(good, p["token"])).status_code == 201
@@ -263,3 +263,25 @@ def test_require_device_decorator(client, clock, paired):
     assert r.status_code == 200 and r.get_json()["device"] == j["device_id"]
     assert client.post("/api/v1/device/ping", data=body, headers={**h, "X-Device-Timestamp": "1"}).status_code == 401
     assert client.post("/api/v1/device/ping").status_code == 401
+
+
+# ---- Task 39: the FCM token alphabet/length rule of PUT /device/fcm-token applies at registration too ----
+
+@pytest.mark.parametrize("bad", ["short-token", "x" * 4097, "a" * 19 + " ", "a" * 30 + "\u200b", "a" * 30 + "\u202e",
+                                 "tok\u00e9" + "a" * 30, "a" * 30 + "\n", "a/b+c=" + "a" * 30])
+def test_register_rejects_a_malformed_fcm_token_without_spending_the_code(client, services, user, bad, caplog):
+    p = issue(client, user)
+    dev = Dev()
+    r = client.post("/api/v1/device/register", json=reg_body(dev, p["token"], fcm=bad))
+    assert r.status_code == 422 and r.json == {"error": "bad_fcm_token"}
+    assert bad not in r.get_data(as_text=True)
+    assert all(bad not in rec.getMessage() for rec in caplog.records)          # classes only, never the token
+    assert any("classes=" in rec.getMessage() for rec in caplog.records)
+    # the code is still usable with a proper token
+    assert client.post("/api/v1/device/register", json=reg_body(dev, p["token"])).status_code == 201
+
+
+def test_register_accepts_a_real_shaped_fcm_token(client, services, user):
+    real = "dQw4w9WgXcQ:APA91b" + "Hk-9_aZ" * 20
+    p = issue(client, user)
+    assert client.post("/api/v1/device/register", json=reg_body(Dev(), p["token"], fcm=real)).status_code == 201

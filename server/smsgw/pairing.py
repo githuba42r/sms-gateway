@@ -6,11 +6,10 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
-import threading
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 from urllib.parse import urlsplit
@@ -29,7 +28,35 @@ CODE_LEN = 8
 DEVICE_AUTH_PREFIX = "smsgwd_"
 MAX_SIMS = 8
 HARDWARE_ID_RE = re.compile(r"[0-9a-f]{64}")
-RESULTS_MAX = 512          # remembered pairing outcomes (pairing_id -> device), for GET /api/v1/pairing/<id>
+# the real FCM registration token alphabet (ASCII only: no whitespace, control, zero-width or bidi characters); one
+# rule for pairing/register and PUT /device/fcm-token (Task 39)
+FCM_TOKEN_RE = re.compile(r"[A-Za-z0-9_:\-]{20,4096}")
+
+log = logging.getLogger(__name__)
+
+
+def valid_fcm_token(token: Any) -> bool:
+    return isinstance(token, str) and FCM_TOKEN_RE.fullmatch(token) is not None
+
+
+def token_shape(token: Any) -> str:
+    """A loggable description of a rejected FCM token: its length and the CLASSES of characters it contains, never
+    the characters themselves, so a future change of Google's token format is visible in the log."""
+    if not isinstance(token, str):
+        return f"type={type(token).__name__}"
+    classes = set()
+    for ch in token:
+        if ch.isascii() and (ch.isalnum() or ch in "_:-"):
+            classes.add("alphabet")
+        elif ch.isascii() and ch.isspace():
+            classes.add("ascii_space")
+        elif ch.isascii() and ch.isprintable():
+            classes.add("ascii_punct")
+        elif ch.isascii():
+            classes.add("ascii_control")
+        else:
+            classes.add("non_ascii")
+    return f"len={len(token)} classes={','.join(sorted(classes)) or 'none'}"
 
 
 class PairingError(Exception):
@@ -49,6 +76,10 @@ class BadRequest(PairingError):
 
 
 class InvalidHardwareId(PairingError):
+    status = 422
+
+
+class BadFcmToken(PairingError):
     status = 422
 
 
@@ -139,10 +170,6 @@ class PairingService:
         self._pem = server_public_pem
         self._now = now
         self.live = None           # LiveHub (Task 48), attached by create_app
-        # Task 50: which device a code paired, for the panel's status poll. In-process and bounded: another worker
-        # process (or a restart) still answers `used` from the database, without the device details.
-        self._results: OrderedDict[str, tuple[str, str, str, bool]] = OrderedDict()
-        self._results_lock = threading.Lock()
 
     def _publish(self, account_id: str, event: str, data: dict, device_id: Optional[str] = None) -> None:
         if self.live is not None:
@@ -216,7 +243,10 @@ class PairingService:
         if not isinstance(proof, str) or not proof.strip():
             raise BadRequest("token or code is required")
         proof = proof.strip()
-        fcm_token, name = s("fcm_token"), s("name", 150)
+        fcm_token, name = s("fcm_token", 8192), s("name", 150)
+        if not valid_fcm_token(fcm_token):      # before the code is looked up or spent
+            log.warning("pairing: register refused a malformed fcm_token (%s)", token_shape(fcm_token))
+            raise BadFcmToken("bad_fcm_token")
         key = load_public_key(s("device_pubkey", 8192))
         signature = s("signature")
         sims = self._parse_sims(body.get("sims", []))
@@ -246,7 +276,7 @@ class PairingService:
                              hardware_id=hw)
                 try:
                     self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None),
-                                           claim_default=True)
+                                           claim_default=True, pairing_id=pt.id)
                 except Conflict:       # lost the race for this (account, hardware_id): update the winner
                     existing = self._r.devices.by_hardware_id(pt.account_id, hw)
                     continue
@@ -263,7 +293,7 @@ class PairingService:
                           network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
                           offline_notified=False)
             if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default),
-                                      int(self._now()), claim_default_for=pt.account_id):
+                                      int(self._now()), claim_default_for=pt.account_id, pairing_id=pt.id):
                 return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
                                                  pt.account_id, True, pt.id, name))
             existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
@@ -280,29 +310,19 @@ class PairingService:
         out: dict[str, Any] = {"pairing_id": pt.id}
         if pt.used:
             out["status"] = "used"
-            with self._results_lock:
-                res = self._results.get(pt.id)
-            if res is not None and res[0] == account_id:
-                _, device_id, name, repaired = res
-                dev = self._r.devices.get(device_id)
-                if dev is not None and dev.account_id == account_id:
-                    name = dev.name
-                out.update(device_id=device_id, name=name, repaired=repaired)
+            # Task 39: the outcome is stored on the token in the registration's own transaction, so any worker process
+            # (or a restarted server) names the device; its CURRENT name comes from the device row
+            dev = self._r.devices.get(pt.device_id) if pt.device_id else None
+            if dev is not None and dev.account_id == account_id:
+                out.update(device_id=dev.id, name=dev.name, repaired=bool(pt.repaired))
         elif pt.expires_ts <= int(self._now()):
             out["status"] = "expired"
         else:
             out.update(status="pending", expires=pt.expires_ts)
         return out
 
-    def _remember(self, reg: Registration) -> None:
-        with self._results_lock:
-            self._results[reg.pairing_id] = (reg.account_id, reg.device_id, reg.name, reg.repaired)
-            while len(self._results) > RESULTS_MAX:
-                self._results.popitem(last=False)
-
     def _paired(self, reg: Registration) -> Registration:
         """After the registration committed: tell the account's open pages (device.paired: ids, name, repaired only)."""
-        self._remember(reg)
         if self.live is not None:
             self.live.pairing_done(reg.pairing_id)
             self._publish(reg.account_id, "device.paired", {"device_id": reg.device_id, "name": reg.name,

@@ -196,7 +196,13 @@ class JobService:
             if prior is not None:
                 jobs.append(prior)
                 continue
-            job = self._create(account, device, e164, text, sim_id, key)
+            try:
+                job = self._create(account, device, e164, text, sim_id, key)
+            except DeviceNotConnected:
+                if jobs:      # a multi-recipient send: the earlier jobs stand; the caller retries the rest by key
+                    log.warning("enqueue: device=%s left active mid-request, %d of %d queued", device.id,
+                                len(jobs), len(recipients))
+                raise
             if job is None:  # lost an idempotency race
                 jobs.append(self._r.jobs.by_idempotency_key(account.id, key))
                 continue
@@ -233,7 +239,10 @@ class JobService:
                   state="queued", sim_subscription_id=sim_id, idempotency_key=key,
                   created_ts=now, updated_ts=now)
         try:
-            self._r.jobs.create(job)
+            # Task 39: written only while the device is still `active` (it may have been blocked, unpaired or flagged
+            # unregistered since _resolve_device read it); never a queued job behind such a status change
+            if not self._r.jobs.create_if_device_active(job):
+                raise DeviceNotConnected(detail="the phone is not connected; wait for it to come online or choose another")
         except Conflict:
             return None
         log.info("job %s queued device=%s to=%s", jid, device.id, mask_number(e164))

@@ -54,16 +54,17 @@ class DoorbellService:
 
     def _handle_unregistered(self, device, sent_token) -> bool:
         """Compare-and-swap: only the token FCM just rejected may flag the device. False = nothing done (a repair
-        landed, or the device is blocked/revoked), so queued jobs are left for the next retry on the new token."""
-        if not self._repos.devices.mark_unregistered_if_token(device.id, sent_token):
+        landed, or the device is blocked/revoked), so queued jobs are left for the next retry on the new token.
+        Task 39: the status change and the failure of the queued jobs are ONE transaction, so a repair plus a new job
+        landing right after cannot have that new job failed, and no job can stay queued behind the flag (jobs are only
+        created for an ``active`` device, under the same row lock)."""
+        ids = self._repos.devices.mark_unregistered_and_fail(device.id, sent_token, int(self._now()),
+                                                             "device_unregistered")
+        if ids is None:
             log.info("doorbell: device=%s unregistered answer ignored (token changed or device not usable)", device.id)
             return False
-        now = int(self._now())
-        failed = 0
-        for job in self._repos.jobs.list_queued_for_device(device.id):
-            if self._repos.jobs.set_state(job.id, "failed", now, expect="queued",
-                                          failure_reason="device_unregistered"):
-                failed += 1
+        self._repos.jobs.announce(ids)
+        failed = len(ids)
         log.warning("doorbell: device=%s unregistered, failed %d queued jobs", device.id, failed)
         try:
             self._events.on_event("device.unregistered",

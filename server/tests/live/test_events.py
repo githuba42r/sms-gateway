@@ -135,8 +135,8 @@ def test_repair_is_flagged(lw):
     qr = _issue(lw)
     hw = "a" * 64
     dev = DeviceClient(lw.app.test_client(), lw.clock)
-    body = lambda proof: {"code": proof, "fcm_token": "fcm-hw", "name": "Same phone", "device_pubkey": dev.key.pem(),
-                          "signature": dev.key.sign(f"fcm-hw|{proof}".encode()), "sims": [], "hardware_id": hw}
+    body = lambda proof: {"code": proof, "fcm_token": "fcm-hw-00000000000000000", "name": "Same phone", "device_pubkey": dev.key.pem(),
+                          "signature": dev.key.sign(f"fcm-hw-00000000000000000|{proof}".encode()), "sims": [], "hardware_id": hw}
     assert dev.c.post("/api/v1/device/register", json=body(qr["code"])).status_code == 201
     s = lw.stream()
     qr2 = _issue(lw)
@@ -381,3 +381,33 @@ def test_job_repo_wrapper_passes_through_and_survives_errors():
     w = LiveJobRepo(Inner(), hub)
     assert w.set_state("j", "sent", 1) is True and w.other() == 42
     hub.unsubscribe(sub)
+
+
+# ---- Task 39 (Task 49 note): status flips made by sweeps and the doorbell are never silent ----
+def test_probe_sweep_flip_to_unreachable_publishes(lw):
+    s = lw.stream()
+    d = lw.ns.repos.devices.get(lw.dev.device_id)
+    lw.ns.repos.devices.record_probe(d.id, int(lw.clock.t) - 120)
+    assert lw.ns.devices.sweep_probes(lw.clock.t) == 1
+    assert s.until(lambda s: any(f["data"]["status"] == "unreachable" for f in s.events("device.updated")))
+    s.close()
+
+
+def test_offline_sweep_publishes_the_stale_view(lw):
+    s = lw.stream()
+    lw.clock.t += 10 * 86400                                   # far past 2x the heartbeat interval
+    assert lw.ns.devices.sweep_offline(lw.clock.t) == 1
+    assert s.until(lambda s: any(f["data"]["status"] == "stale" for f in s.events("device.updated")))
+    s.close()
+
+
+def test_doorbell_unregistered_flag_publishes_and_fails_jobs_live(lw):
+    r = lw.client.post("/api/v1/messages", headers=lw.csrf, json={"to": "+61400111222", "text": "hi"})
+    jid = r.json["jobs"][0]["id"]
+    s = lw.stream()
+    d = lw.ns.repos.devices.get(lw.dev.device_id)
+    assert lw.ns.doorbell._handle_unregistered(d, d.fcm_token) is True
+    assert s.until(lambda s: any(f["data"]["status"] == "unregistered" for f in s.events("device.updated")))
+    assert s.until(lambda s: any(f["data"] == {"job_id": jid, "device_id": d.id, "state": "failed"}
+                                 for f in s.events("job.updated")))
+    s.close()

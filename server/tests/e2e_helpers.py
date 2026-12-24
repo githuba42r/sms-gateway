@@ -70,6 +70,7 @@ class DeviceClient:
         self.push_key = None
 
     def register(self, proof, fcm_token="fcm-1", name="Pixel", sims=None, pk=None):
+        fcm_token = fcm_token.ljust(20, "0")      # the server checks the FCM token alphabet and 20..4096 length
         body = {"token": proof, "fcm_token": fcm_token, "name": name,
                 "device_pubkey": self.key.pem(), "signature": self.key.sign(f"{fcm_token}|{proof}".encode()),
                 "sims": sims if sims is not None else [{"subscription_id": 1, "number": "+61400000009",

@@ -8,7 +8,7 @@ from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 
 from . import schema as s
 from .repos import Account, AuditEntry, Conflict, Device, EmailTaken, Sim
-from .sql_common import Base, new_id, now_s, to_values
+from .sql_common import Base, new_id, now_s, to_entity, to_values
 
 
 class SqlAccountRepo(Base):
@@ -280,7 +280,14 @@ class SqlDeviceRepo(Base):
         c.execute(update(a).where(a.c.id == account_id, a.c.default_device_id.is_(None),
                                   other.scalar_subquery() == 0).values(default_device_id=device_id))
 
-    def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False) -> Device:
+    @staticmethod
+    def _record_pairing(c, pairing_id, device_id, repaired):
+        if pairing_id:
+            p = s.pairing_tokens
+            c.execute(update(p).where(p.c.id == pairing_id).values(device_id=device_id, repaired=repaired))
+
+    def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False,
+               pairing_id=None) -> Device:
         try:
             with self.engine.begin() as c:
                 if claim_default:
@@ -289,6 +296,7 @@ class SqlDeviceRepo(Base):
                 self._write_sims(c, device.id, sims)
                 if claim_default:
                     self._claim_default(c, device.id, device.account_id)
+                self._record_pairing(c, pairing_id, device.id, False)
         except IntegrityError as e:
             if device.hardware_id is not None and self.by_hardware_id(device.account_id, device.hardware_id):
                 raise Conflict(str(e.orig)) from e
@@ -299,7 +307,7 @@ class SqlDeviceRepo(Base):
         return self._one(Device, select(s.devices).where(s.devices.c.account_id == account_id,
                                                          s.devices.c.hardware_id == hardware_id))
 
-    def repair(self, device_id, values, sims, now, *, claim_default_for=None):
+    def repair(self, device_id, values, sims, now, *, claim_default_for=None, pairing_id=None):
         t = s.devices
         with self.engine.begin() as c:
             if claim_default_for:       # the lock comes BEFORE any read of devices (no REPEATABLE READ snapshot yet)
@@ -315,6 +323,7 @@ class SqlDeviceRepo(Base):
             for old, new in (("queued", "failed"), ("leased", "unknown")):
                 c.execute(update(j).where(j.c.device_id == device_id, j.c.state == old)
                           .values(state=new, updated_ts=now, failure_reason="device_repaired"))
+            self._record_pairing(c, pairing_id, device_id, True)
         return True
 
     @staticmethod
@@ -346,37 +355,72 @@ class SqlDeviceRepo(Base):
     def update_status(self, device_id, status): self._set(device_id, status=status)
     def update_fcm_token(self, device_id, fcm_token): self._set(device_id, fcm_token=fcm_token)
 
+    def transition(self, device_id, expect, new, *, now=None, fail_queued=None, token_is=None, values=None):
+        """Task 39: ONE transaction. ``UPDATE devices SET status=new (+values) WHERE id AND status IN expect`` (every
+        status when ``expect`` is None) ``[AND fcm_token = token_is]``; when it matched and ``fail_queued`` is set, the
+        device's queued jobs become ``failed`` with that reason in the same transaction. The device row lock taken by
+        the UPDATE serialises it against ``SqlJobRepo.create_if_device_active``, so no job can be left queued behind a
+        status change. None = the compare-and-swap lost (nothing written); else the ids of the jobs failed."""
+        t, j = s.devices, s.jobs
+        cond = [t.c.id == device_id]
+        if expect is not None:
+            cond.append(t.c.status.in_(tuple(expect)))
+        if token_is is not None:
+            cond.append(t.c.fcm_token == token_is)
+        with self.engine.begin() as c:
+            if not c.execute(update(t).where(*cond).values(status=new, **(values or {}))).rowcount:
+                return None
+            if not fail_queued:
+                return []
+            ids = [r[0] for r in c.execute(select(j.c.id).where(j.c.device_id == device_id, j.c.state == "queued")
+                                           .order_by(j.c.created_ts, j.c.id).with_for_update())]
+            if ids:
+                c.execute(update(j).where(j.c.id.in_(ids), j.c.state == "queued")
+                          .values(state="failed", updated_ts=now, failure_reason=fail_queued))
+            return ids
+
     # states in which a device must never be (re)activated or have a token written by a device-initiated call
     _NO_REPAIR = ("revoked", "blocked", "disabled", "pending")
 
     def update_fcm_token_if_usable(self, device_id, fcm_token):
+        r = self.repair_fcm_token(device_id, fcm_token)
+        return None if r is None else r[0]
+
+    def repair_fcm_token(self, device_id, fcm_token):
         """Repair write, atomic against a concurrent block/unpair. None = refused (device is revoked/blocked/disabled/
-        pending or gone: nothing written). True = the device was ``unregistered`` and is now ``active`` (offline flag
-        re-armed). False = token stored, status untouched. Two conditional single-row UPDATEs in one transaction; each
+        pending or gone: nothing written). Else (restored, row): restored True = the device was ``unregistered`` and is
+        now ``active`` (offline flag re-armed), False = token stored, status untouched; ``row`` is the device as this
+        transaction left it (read before commit, under the row lock the UPDATE took), so a reply built from it never
+        shows a status a later transaction set. Up to three conditional single-row UPDATEs in one transaction; each
         re-checks the status itself, so no interleaving can write a token to, or activate, a terminal device."""
         t = s.devices
         with self.engine.begin() as c:
+            def row():
+                r = c.execute(select(t).where(t.c.id == device_id)).first()
+                return to_entity(Device, r) if r is not None else None
             r = c.execute(update(t).where(t.c.id == device_id, t.c.status == "unregistered")
                           .values(fcm_token=fcm_token, status="active", offline_notified=False))
             if r.rowcount:
-                return True
+                return True, row()
             r = c.execute(update(t).where(t.c.id == device_id,
                                           t.c.status.notin_(self._NO_REPAIR + ("unregistered",)))
                           .values(fcm_token=fcm_token))
             if r.rowcount:
-                return False
+                return False, row()
             # lost a race to a doorbell UNREGISTERED between the two statements: the first one now matches
             r = c.execute(update(t).where(t.c.id == device_id, t.c.status == "unregistered")
                           .values(fcm_token=fcm_token, status="active", offline_notified=False))
-            return True if r.rowcount else None
+            return (True, row()) if r.rowcount else None
 
     def mark_unregistered_if_token(self, device_id, sent_token):
         """FCM said ``sent_token`` is gone: flag the device only if that is still its token and it is not in a
-        terminal state (compare-and-swap; a repair that landed meanwhile wins)."""
-        t = s.devices
-        return bool(self._exec(update(t).where(
-            t.c.id == device_id, t.c.fcm_token == sent_token,
-            t.c.status.notin_(self._NO_REPAIR + ("unregistered",))).values(status="unregistered")))
+        terminal state (compare-and-swap; a repair that landed meanwhile wins). See ``mark_unregistered_and_fail``."""
+        return self.mark_unregistered_and_fail(device_id, sent_token, None, None) is not None
+
+    def mark_unregistered_and_fail(self, device_id, sent_token, now, reason):
+        """The CAS above and (``reason`` set) the failure of the device's queued jobs in ONE transaction."""
+        return self.transition(device_id, ("active", "unreachable"), "unregistered", now=now, fail_queued=reason,
+                               token_is=sent_token)
 
     def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
                          app_version=None, unrestricted_battery=None):

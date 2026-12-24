@@ -62,7 +62,7 @@ def test_second_pairing_updates_in_place(client, services, user):
     services.repos.devices.update_heartbeat(old.id, 5000, battery=50, network="wifi", app_version="1")
     services.repos.devices.update_status(old.id, "revoked")
     d2 = Dev()
-    r2, _ = pair(client, user, dev=d2, name="Renamed", fcm="fcm999",
+    r2, _ = pair(client, user, dev=d2, name="Renamed", fcm="fcm999-00000000000000000",
                  sims=[{"subscription_id": 7, "number": "+61400000007"}])
     assert r2.status_code == 201, r2.get_data()
     j2 = r2.get_json()
@@ -71,7 +71,7 @@ def test_second_pairing_updates_in_place(client, services, user):
     assert len(devices(services)) == 1
     n = services.repos.devices.get(j2["device_id"])
     assert n.status == "active" and n.name == "My Phone" and n.created_ts == old.created_ts
-    assert n.fcm_token == "fcm999" and n.device_pubkey == d2.pem()
+    assert n.fcm_token == "fcm999-00000000000000000" and n.device_pubkey == d2.pem()
     assert n.device_auth_hash == hashlib.sha256(j2["device_auth"].encode()).hexdigest()
     assert n.last_heartbeat_ts is None and n.battery is None and n.network is None and n.app_version is None
     assert n.offline_notified is False and n.probe_sent_ts is None
@@ -127,7 +127,7 @@ def test_blocked_device_stays_blocked(client, services, user):
     j1 = pair(client, user)[0].get_json()
     services.repos.devices.update_status(j1["device_id"], "blocked")
     before = services.repos.devices.get(j1["device_id"])
-    r, _ = pair(client, user, fcm="fcmNEW")
+    r, _ = pair(client, user, fcm="fcmNEW-00000000000000000")
     assert r.status_code == 403 and r.get_json()["error"] == "device_blocked"
     assert services.repos.devices.get(j1["device_id"]) == before and len(devices(services)) == 1
 
