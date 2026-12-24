@@ -1,0 +1,364 @@
+"""Send jobs: enqueue, lease (pull), report and expiry.
+
+Delivery semantics are at-most-once: a leased job whose lease runs out becomes ``unknown``
+and is never re-rung or requeued. A late device report may override ``unknown``/``expired``
+with the truth (sent/delivered/failed); the message is never resent.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import secrets
+from dataclasses import dataclass
+from typing import Callable, Optional, Sequence
+
+from .db.repos import Account, Conflict, Device, Job, Repos
+from .db.sql_common import new_id
+from .phone import mask_number, normalise_number
+
+log = logging.getLogger(__name__)
+
+MAX_RECIPIENTS = 20
+MAX_TEXT_CHARS = 1600
+MAX_IDEMPOTENCY_KEY = 128
+DOORBELL_MAX_ATTEMPTS = 5
+DOORBELL_RETRY_S = 30 * 60
+
+# current state -> states a device report may move it to
+_TRANSITIONS = {
+    "leased": {"sent", "failed"},
+    "sent": {"delivered", "failed"},
+    "unknown": {"sent", "delivered", "failed"},   # late truth overrides unknown
+    "expired": {"sent", "delivered", "failed"},
+}
+_REPORT_STATES = {"sent", "delivered", "failed"}
+
+
+class JobError(Exception):
+    status = 400
+    code = "bad_request"
+
+    def __init__(self, code: Optional[str] = None, detail: str = ""):
+        super().__init__(detail or code or self.code)
+        self.code = code or self.code
+        self.detail = detail
+
+
+class BadRequest(JobError):
+    status = 422
+
+
+class NoDevice(JobError):
+    status, code = 409, "no_device"
+
+
+class PushUnavailable(JobError):
+    status, code = 503, "push_unavailable"
+
+
+class Forbidden(JobError):
+    status, code = 403, "forbidden"
+
+
+class NotFound(JobError):
+    status, code = 404, "not_found"
+
+
+class InvalidTransition(JobError):
+    status, code = 409, "invalid_transition"
+
+
+@dataclass(frozen=True)
+class SignedManifest:
+    job_id: str
+    body: bytes
+    signature: str
+
+
+class JobService:
+    def __init__(self, repos: Repos, crypto, settings, doorbell, events, server_key,
+                 now: Callable[[], float]):
+        self._r, self._crypto, self._settings = repos, crypto, settings
+        self._bell, self._events, self._server_key, self._now = doorbell, events, server_key, now
+
+    # ---- helpers ----
+    def _ts(self) -> int:
+        return int(self._now())
+
+    def decrypt_to(self, job: Job) -> str:
+        return self._crypto.decrypt(job.to_enc, job.id.encode()).decode()
+
+    def decrypt_text(self, job: Job) -> str:
+        return self._crypto.decrypt(job.text_enc, job.id.encode()).decode()
+
+    def masked_to(self, job: Job) -> str:
+        return mask_number(self.decrypt_to(job))
+
+    def _online(self, d: Device, now: int) -> bool:
+        if d.last_heartbeat_ts is None:
+            return False
+        interval = d.heartbeat_interval_s or self._settings.heartbeat_default_s
+        return now - d.last_heartbeat_ts <= 2 * interval + 60
+
+    def _usable(self, d: Optional[Device], account: Account) -> bool:
+        return d is not None and d.account_id == account.id and d.status == "active"
+
+    def _resolve_device(self, account: Account, device_id: Optional[str],
+                        restrict_device_id: Optional[str]) -> Device:
+        if device_id is not None:
+            if restrict_device_id is not None and device_id != restrict_device_id:
+                raise Forbidden("token_device_restricted")
+            d = self._r.devices.get(device_id)
+            if not self._usable(d, account):
+                raise NoDevice()
+            return d
+        if restrict_device_id is not None:
+            d = self._r.devices.get(restrict_device_id)
+            if not self._usable(d, account):
+                raise NoDevice()
+            return d
+        if account.default_device_id:
+            d = self._r.devices.get(account.default_device_id)
+            if self._usable(d, account):
+                return d
+        now = self._ts()
+        online = [d for d in self._r.devices.list_for_account(account.id)
+                  if d.status == "active" and self._online(d, now)]
+        if not online:
+            raise NoDevice()
+        return online[0]
+
+    def _resolve_sim(self, device: Device, sim) -> Optional[int]:
+        sims = self._r.devices.list_sims(device.id)
+        if sim is not None:
+            if isinstance(sim, bool):
+                raise BadRequest("bad_sim", "sim must be a subscription id")
+            try:
+                sid = int(sim)
+            except (TypeError, ValueError):
+                raise BadRequest("bad_sim", "sim must be a subscription id") from None
+            if sid not in {s.subscription_id for s in sims}:
+                raise BadRequest("bad_sim", "unknown sim for device")
+            return sid
+        if device.default_sim is not None:
+            return device.default_sim
+        for s in sims:
+            if s.is_default:
+                return s.subscription_id
+        return None
+
+    # ---- enqueue ----
+    def enqueue(self, account: Account, to, text, device_id: Optional[str] = None,
+                sim=None, idempotency_key: Optional[str] = None, *,
+                restrict_device_id: Optional[str] = None) -> list[Job]:
+        return self.enqueue_ex(account, to, text, device_id, sim, idempotency_key,
+                               restrict_device_id=restrict_device_id)[0]
+
+    def enqueue_ex(self, account: Account, to, text, device_id=None, sim=None,
+                   idempotency_key=None, *, restrict_device_id=None) -> tuple[list[Job], bool]:
+        """Returns (jobs, created). ``created`` is False when everything was an idempotent replay."""
+        recipients = self._validate_recipients(to)
+        if not isinstance(text, str) or not text.strip():
+            raise BadRequest("empty_text")
+        if len(text) > MAX_TEXT_CHARS:
+            raise BadRequest("text_too_long")
+        if idempotency_key is not None and not (0 < len(idempotency_key) <= MAX_IDEMPOTENCY_KEY):
+            raise BadRequest("bad_idempotency_key")
+
+        keys = [self._job_key(idempotency_key, i, len(recipients)) for i in range(len(recipients))]
+        existing = [self._r.jobs.by_idempotency_key(account.id, k) if k else None for k in keys]
+        if all(existing):
+            return list(existing), False
+
+        device = self._resolve_device(account, device_id, restrict_device_id)
+        sim_id = self._resolve_sim(device, sim)
+        if hasattr(self._bell, "configured") and not self._bell.configured():
+            raise PushUnavailable()
+
+        jobs: list[Job] = []
+        created = False
+        for e164, key, prior in zip(recipients, keys, existing):
+            if prior is not None:
+                jobs.append(prior)
+                continue
+            job = self._create(account, device, e164, text, sim_id, key)
+            if job is None:  # lost an idempotency race
+                jobs.append(self._r.jobs.by_idempotency_key(account.id, key))
+                continue
+            created = True
+            jobs.append(self._ring_new(device, job))
+        return jobs, created
+
+    @staticmethod
+    def _job_key(key, i, n):
+        if key is None:
+            return None
+        return key if n == 1 else f"{key}#{i}"
+
+    def _validate_recipients(self, to) -> list[str]:
+        items = [to] if isinstance(to, str) else to
+        if not isinstance(items, (list, tuple)) or not items:
+            raise BadRequest("bad_number", "at least one recipient required")
+        if len(items) > MAX_RECIPIENTS:
+            raise BadRequest("too_many_recipients")
+        out = []
+        for raw in items:
+            try:
+                out.append(normalise_number(raw, self._settings.default_region))
+            except ValueError:
+                raise BadRequest("bad_number") from None
+        return out
+
+    def _create(self, account, device, e164, text, sim_id, key) -> Optional[Job]:
+        jid, now = new_id(), self._ts()
+        job = Job(id=jid, account_id=account.id, device_id=device.id,
+                  to_enc=self._crypto.encrypt(e164.encode(), jid.encode()),
+                  to_blind=self._crypto.blind_index(account.id, e164),
+                  text_enc=self._crypto.encrypt(text.encode(), jid.encode()),
+                  state="queued", sim_subscription_id=sim_id, idempotency_key=key,
+                  created_ts=now, updated_ts=now)
+        try:
+            self._r.jobs.create(job)
+        except Conflict:
+            return None
+        log.info("job %s queued device=%s to=%s", jid, device.id, mask_number(e164))
+        return job
+
+    def _ring_new(self, device: Device, job: Job) -> Job:
+        res = self._bell.ring(device, "send", push_id=job.id)
+        now = self._ts()
+        if res.status == "ok":
+            self._r.jobs.record_doorbell(job.id, 1, None)
+        elif res.status == "not_configured":
+            self._r.jobs.set_state(job.id, "failed", now, expect="queued",
+                                   failure_reason="fcm_not_configured")
+            raise PushUnavailable()
+        elif res.status in ("retry", "invalid"):
+            self._r.jobs.record_doorbell(job.id, 1, now + DOORBELL_RETRY_S)
+        # "unregistered": DoorbellService already failed the queued jobs
+        return self._r.jobs.get(job.id)
+
+    # ---- doorbell retries (scheduler: Task 12) ----
+    def due_for_doorbell(self, now: int) -> list[Job]:
+        return [j for j in self._r.jobs.list_due_doorbells(now)
+                if j.doorbell_attempts < DOORBELL_MAX_ATTEMPTS]
+
+    def retry_doorbell(self, job_id: str, now: int) -> Optional[Job]:
+        job = self._r.jobs.get(job_id)
+        if job is None or job.state != "queued" or job.doorbell_attempts >= DOORBELL_MAX_ATTEMPTS:
+            return job
+        device = self._r.devices.get(job.device_id)
+        if device is None:
+            return job
+        attempts = job.doorbell_attempts + 1
+        res = self._bell.ring(device, "send", push_id=job.id)
+        if res.status in ("retry", "invalid") and attempts < DOORBELL_MAX_ATTEMPTS:
+            self._r.jobs.record_doorbell(job.id, attempts, now + DOORBELL_RETRY_S)
+        else:  # delivered, or out of attempts (job then waits for ttl / a phone-initiated pull)
+            self._r.jobs.record_doorbell(job.id, attempts, None)
+        return self._r.jobs.get(job.id)
+
+    # ---- pull ----
+    def pull(self, device: Device, now: Optional[int] = None) -> Optional[SignedManifest]:
+        now = self._ts() if now is None else now
+        job = self._r.jobs.lease_next(device.id, now, self._settings.lease_s)
+        if job is None:
+            return None
+        manifest = {"job_id": job.id, "to": self.decrypt_to(job), "text": self.decrypt_text(job),
+                    "sim_subscription_id": job.sim_subscription_id,
+                    "lease_expires": job.lease_expires_ts,
+                    "challenge": base64.b64encode(secrets.token_bytes(16)).decode()}
+        body = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        log.info("job %s leased device=%s", job.id, device.id)
+        return SignedManifest(job.id, body, self._server_key.sign(body))
+
+    # ---- report ----
+    def report(self, device: Device, job_id: str, state: str,
+               segments: Optional[dict] = None, reason: Optional[str] = None) -> Job:
+        if state not in _REPORT_STATES:
+            raise BadRequest("bad_state")
+        seg = self._parse_segments(segments)
+        job = self._r.jobs.get(job_id)
+        if job is None:
+            raise NotFound()
+        if job.device_id != device.id:
+            raise Forbidden("not_leasing_device")
+        target = self._target_state(state, seg)
+        now = self._ts()
+        if target is None:  # partial multipart progress: record counts, keep state
+            if job.state not in ("leased", "sent"):
+                raise InvalidTransition(detail=f"{job.state} cannot take segment progress")
+            self._r.jobs.update_segments(job.id, now, **seg)
+            return self._r.jobs.get(job.id)
+        if target == job.state and job.state in ("sent", "delivered", "failed"):
+            if seg:
+                self._r.jobs.update_segments(job.id, now, **seg)
+            return self._r.jobs.get(job.id)  # idempotent repeat
+        if target not in _TRANSITIONS.get(job.state, ()):
+            raise InvalidTransition(detail=f"{job.state} -> {target}")
+        late = job.state in ("unknown", "expired")
+        note = f"late_report_after_{job.state}" if late else None
+        if target == "failed":
+            note = (reason or "")[:200] or note or "device_reported_failure"
+        if not self._r.jobs.set_state(job.id, target, now, expect=job.state, failure_reason=note):
+            raise InvalidTransition(detail="state changed concurrently")
+        if seg:
+            self._r.jobs.update_segments(job.id, now, **seg)
+        if late:
+            log.warning("job %s: late report %s overrides %s (never resent)", job.id, target, job.state)
+        updated = self._r.jobs.get(job.id)
+        self._emit(updated, late)
+        return updated
+
+    @staticmethod
+    def _parse_segments(seg) -> dict:
+        if seg is None:
+            return {}
+        if not isinstance(seg, dict):
+            raise BadRequest("bad_segments")
+        out = {}
+        for k in ("total", "sent", "delivered", "failed"):
+            if k in seg:
+                v = seg[k]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                    raise BadRequest("bad_segments")
+                out[k] = v
+        total = out.get("total")
+        if total is not None and any(out.get(k, 0) > total for k in ("sent", "delivered", "failed")):
+            raise BadRequest("bad_segments")
+        return out
+
+    @staticmethod
+    def _target_state(state: str, seg: dict) -> Optional[str]:
+        """Rollup: failed if any segment failed; delivered when all delivered; sent when all sent."""
+        if state == "failed" or seg.get("failed", 0) > 0:
+            return "failed"
+        total = seg.get("total", 0)
+        if total <= 0:
+            return state
+        if seg.get("delivered", 0) >= total:
+            return "delivered"
+        if seg.get("sent", 0) + seg.get("delivered", 0) >= total:
+            return "sent"
+        return None
+
+    def _emit(self, job: Job, late: bool) -> None:
+        payload = {"job_id": job.id, "account_id": job.account_id, "device_id": job.device_id,
+                   "state": job.state, "late": late,
+                   "segments": {"total": job.segments_total, "sent": job.segments_sent,
+                                "delivered": job.segments_delivered, "failed": job.segments_failed}}
+        try:
+            self._events.on_event(f"message.{job.state}", payload)
+        except Exception as e:  # noqa: BLE001
+            log.error("job %s: event sink failed: %s", job.id, e.__class__.__name__)
+
+    # ---- expiry ----
+    def expire_sweep(self, now: int) -> None:
+        for j in self._r.jobs.list_stale_queued(now, self._settings.job_ttl_s):
+            self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
+        # A lapsed lease means the phone may or may not have sent: unknown, never retried.
+        for j in self._r.jobs.list_expired_leases(now):
+            if self._r.jobs.set_state(j.id, "unknown", now, expect="leased",
+                                      failure_reason="lease_expired"):
+                log.warning("job %s lease expired -> unknown", j.id)

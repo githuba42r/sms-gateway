@@ -20,6 +20,9 @@ class DoorbellService:
         self._repos, self._crypto, self._fcm = repos, crypto, fcm_provider
         self._settings, self._events, self._now = settings, events, now
 
+    def configured(self) -> bool:
+        return self._fcm.get() is not None
+
     def ring(self, device, type: RingType, push_id: str) -> FcmResult:
         client = self._fcm.get()
         if client is None:
