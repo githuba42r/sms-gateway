@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "SMS Gateway",
+  "version": "0.1.0",
+  "description": "Send SMS through your SMS Gateway phone and browse your conversations.",
+  "action": {"default_popup": "src/popup.html", "default_title": "SMS Gateway"},
+  "options_ui": {"page": "src/options.html", "open_in_tab": false},
+  "background": {"service_worker": "src/background.js"},
+  "permissions": ["storage", "contextMenus"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}
