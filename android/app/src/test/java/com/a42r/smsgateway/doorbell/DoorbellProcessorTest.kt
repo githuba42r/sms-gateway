@@ -7,6 +7,7 @@ import com.a42r.smsgateway.memKv
 import com.a42r.smsgateway.pairing.FakeStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
@@ -21,6 +22,7 @@ class DoorbellProcessorTest {
         override fun enqueueSend() { calls += "send" }
         override fun requestSync() { calls += "sync" }
         override fun requestPing() { calls += "ping" }
+        override fun unpair(deviceId: String) { calls += "unpair:$deviceId"; store.current = null }
     }
     private val p = DoorbellProcessor(store, state, actions)
 
@@ -89,7 +91,7 @@ class DoorbellProcessorTest {
         val failing = object : DoorbellActions {
             var fail = true
             override fun enqueueSend() { if (fail) throw IllegalStateException("WorkManager not ready") }
-            override fun requestSync() {}; override fun requestPing() {}
+            override fun requestSync() {}; override fun requestPing() {}; override fun unpair(deviceId: String) {}
         }
         val proc = DoorbellProcessor(store, state, failing)
         val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "retry-me"))
@@ -156,5 +158,44 @@ class DoorbellProcessorTest {
         val proc = DoorbellProcessor(s, GatewayState(memKv()), actions)
         val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "qr1", serverUrl = "https://SMS.Example.com:443/"))
         assertEquals(DoorbellResult.Accepted("send"), proc.process(bell, from = "s"))
+    }
+
+    // ---- Task 47: type unpair ----
+    @Test fun validUnpairDoorbellWipesOnceAndIsIdempotent() {
+        assertEquals(DoorbellResult.Accepted("unpair"), ring("unpair", "u1"))
+        assertEquals(listOf("unpair:dev"), actions.calls)
+        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u1"))      // the server's retry of the same push
+        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u2"))
+        assertEquals(listOf("unpair:dev"), actions.calls)
+    }
+
+    @Test fun unpairForAnotherServerOrWithABadKeyIsIgnored() {
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring("unpair", "u3", "https://evil.example.com"))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring("unpair", "u4", "http://sms.example.com"))
+        val other = DoorbellSealer.doorbell(ByteArray(32) { 9 }, DoorbellSealer.json(type = "unpair", pushId = "u5", serverUrl = "https://sms.example.com"))
+        assertTrue(p.process(other) is DoorbellResult.Ignored)
+        assertEquals(emptyList<String>(), actions.calls); assertEquals("dev", store.current?.deviceId)
+    }
+
+    @Test fun duplicateUnpairPushIdIsIgnoredWhilePaired() {
+        state.markSeen("dup")
+        assertEquals(DoorbellResult.Ignored("duplicate"), ring("unpair", "dup"))
+        assertEquals(emptyList<String>(), actions.calls)
+    }
+
+    @Test fun anUnpairWhenNotPairedDoesNothing() {
+        store.current = null
+        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u6")); assertEquals(emptyList<String>(), actions.calls)
+    }
+
+    @Test fun sharedUnpairVectorOpensAndWipesWithTheVectorKey() {
+        val f = java.io.File("../../docs/test-vectors-unpair.json").takeIf { it.exists() } ?: java.io.File("docs/test-vectors-unpair.json")
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).let { (it as kotlinx.serialization.json.JsonObject)["doorbell"] as kotlinx.serialization.json.JsonArray }.single() as kotlinx.serialization.json.JsonObject
+        fun str(o: kotlinx.serialization.json.JsonObject, k: String) = (o[k] as kotlinx.serialization.json.JsonPrimitive).content
+        val vkey = Base64.getDecoder().decode(str(v, "push_key_b64"))
+        store.current = Pairing("devV", "auth", str(v, "push_key_b64"), "https://sms.example.com", "PEM", null)
+        val exp = v["expected"] as kotlinx.serialization.json.JsonObject
+        val r = p.process(mapOf("p" to str(exp, "p"), "i" to str(exp, "i")))
+        assertEquals(DoorbellResult.Accepted("unpair"), r); assertEquals(listOf("unpair:devV"), actions.calls); assertEquals(32, vkey.size)
     }
 }

@@ -221,3 +221,45 @@ class PairingRepositoryTest {
         assertEquals(2, api.requests.size)
     }
 }
+
+/** Task 47: wipe because the server removed this phone. */
+class PairingRemovedTest {
+    private val fcm = FcmOptions("proj-a", "1:1:android:a", "key-a", "1")
+    private val signer = FakeSigner()
+    private val gateway = FakeGateway()
+    private val store = FakeStore().apply { current = Pairing("dev", "auth", "pk", "https://sms.example.com", "pem", fcm, "tok") }
+    private val ledger = com.a42r.smsgateway.data.JobLedger(com.a42r.smsgateway.memKv())
+    private val state = com.a42r.smsgateway.data.GatewayState(com.a42r.smsgateway.memKv()) { 5L }
+    private var cancels = 0
+    private val repo = PairingRepository(FakeApi(), signer, FirebaseBootstrap(gateway), store, FakeSims(), "n", "m", nowSeconds = { 1000 },
+        ledger = ledger, cancelWork = { cancels++ }, state = state)
+
+    @Test fun wipesPairingLedgerWorkTokenAndSetsTheUnpairedMessage() = runTest {
+        ledger.fail("j1", "x"); state.count("something"); state.pairingInvalid = true
+        assertTrue(repo.removedByServer("dev"))
+        assertNull(store.current); assertEquals(0, ledger.size()); assertEquals(1, cancels)
+        assertTrue(signer.log.contains("delete")); assertTrue(gateway.log.contains("deleteApp") || gateway.log.contains("deleteToken"))
+        assertTrue(state.removedFromServer); assertEquals(0, state.counter("something")); assertFalse(state.pairingInvalid)
+    }
+
+    @Test fun aDifferentOrMissingPairingIsNotWiped() = runTest {
+        assertFalse(repo.removedByServer("someone-else")); assertEquals("dev", store.current?.deviceId); assertFalse(state.removedFromServer); assertEquals(0, cancels)
+        store.current = null
+        assertFalse(repo.removedByServer("dev")); assertFalse(state.removedFromServer)
+    }
+
+    @Test fun isIdempotent() = runTest {
+        assertTrue(repo.removedByServer("dev")); assertFalse(repo.removedByServer("dev")); assertFalse(repo.removedByServer("dev"))
+        assertEquals(1, cancels); assertEquals(1, signer.log.count { it == "delete" })
+    }
+
+    @Test fun twoConcurrentCallsMakeOneWipeAndNoCrash() = runTest {
+        val a = async { repo.removedByServer("dev") }; val b = async { repo.removedByServer("dev") }
+        assertEquals(1, listOf(a.await(), b.await()).count { it }); assertEquals(1, cancels); assertTrue(state.removedFromServer)
+    }
+
+    @Test fun aNewPairingClearsNothingByItselfButManualUnpairClearsTheMessage() = runTest {
+        repo.removedByServer("dev"); assertTrue(state.removedFromServer)
+        state.clear(); assertFalse(state.removedFromServer)
+    }
+}

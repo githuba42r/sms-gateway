@@ -13,6 +13,8 @@ interface DoorbellActions {
     fun enqueueSend()
     fun requestSync()      // Task 17
     fun requestPing()      // Task 18
+    /** The owner removed this phone from the server: wipe the local pairing if [deviceId] is still the paired device. */
+    fun unpair(deviceId: String)
 }
 
 sealed interface DoorbellResult {
@@ -38,6 +40,12 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         // Compare both normalised; anything unparsable (or not https) is another server.
         if (sameServer(bell.serverUrl, pairing.serverUrl) != true) return drop("wrong_server")
         if (state.hasSeen(bell.pushId)) return drop("duplicate")
+        if (bell.type == "unpair") {
+            // The wipe also clears this de-dup memory and the doorbell time; neither is written again afterwards.
+            try { actions.unpair(pairing.deviceId) } catch (e: Exception) { return drop("enqueue_failed") }
+            Log.d(TAG, "doorbell accepted type=unpair")
+            return DoorbellResult.Accepted("unpair")
+        }
         // Remember the push id only after the work was really enqueued: the server's doorbell retries reuse the push_id.
         try {
             when (bell.type) {

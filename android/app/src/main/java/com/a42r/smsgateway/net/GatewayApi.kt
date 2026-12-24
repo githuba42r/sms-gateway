@@ -49,7 +49,12 @@ sealed interface ReportOutcome {
     object RetryLater : ReportOutcome
 }
 
-class PairingInvalidException : Exception("pairing_invalid")
+open class PairingInvalidException : Exception("pairing_invalid")
+/** The server answered 401 device_unknown / device_revoked over the validated connection and the local pairing was wiped. */
+class DeviceRemovedException : PairingInvalidException()
+
+/** Called (once per call that saw it) when the server says this phone no longer exists; wipes the pairing if [deviceId] is still the paired one. */
+fun interface DeviceGoneHandler { suspend fun onDeviceGone(deviceId: String) }
 class ManifestSignatureException(val why: String) : Exception(why)
 class GatewayIoException(why: String, cause: Throwable? = null) : Exception(why, cause)
 class NotPairedException : Exception("not_paired")
@@ -93,6 +98,7 @@ class OkHttpGatewayApi(
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val allowInsecure: Boolean = false,      // tests only (MockWebServer)
     private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val deviceGone: DeviceGoneHandler = DeviceGoneHandler {},
 ) : GatewayApi {
 
     override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
@@ -116,7 +122,7 @@ class OkHttpGatewayApi(
                     verifyAndParse(pairing.serverPublicKeyPem, it.header("X-Manifest-Signature"), body)
                         .copy(serverDateS = serverDate, receivedAtMs = receivedAt)
                 }
-                401 -> { markInvalid(); throw PairingInvalidException() }
+                401 -> unauthorized(it, pairing.deviceId)
                 else -> throw GatewayIoException("http_${it.code}")
             }
         }
@@ -137,7 +143,7 @@ class OkHttpGatewayApi(
         resp.use {
             when (it.code) {
                 200 -> ReportOutcome.Accepted
-                401 -> { markInvalid(); throw PairingInvalidException() }
+                401 -> unauthorized(it, pairing.deviceId)
                 400, 403, 404, 409, 422 -> ReportOutcome.Rejected(it.code)
                 else -> ReportOutcome.RetryLater
             }
@@ -151,7 +157,7 @@ class OkHttpGatewayApi(
         catch (e: GatewayIoException) { return@withContext TokenUpdateOutcome.RetryLater }
         resp.use {
             when {
-                it.code == 401 -> { markInvalid(); throw PairingInvalidException() }
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
                 it.isSuccessful -> TokenUpdateOutcome.Ok
                 it.code == 429 || it.code >= 500 -> TokenUpdateOutcome.RetryLater
                 else -> TokenUpdateOutcome.Rejected(it.code)
@@ -175,7 +181,7 @@ class OkHttpGatewayApi(
         catch (e: GatewayIoException) { return@withContext HeartbeatOutcome.RetryLater(null) }
         resp.use {
             when {
-                it.code == 401 -> { markInvalid(); throw PairingInvalidException() }
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
                 it.isSuccessful -> {
                     val o = try { Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject } catch (e: Exception) { null }
                     AccountDisplay.clean(((o?.get("account") as? JsonObject)?.get("display") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content)
@@ -188,6 +194,24 @@ class OkHttpGatewayApi(
             }
         }
     }
+
+    /**
+     * The ONE place a 401 is interpreted for every signed call. Only the exact JSON error codes `device_unknown` and `device_revoked`
+     * (the response arrived over the paired server's validated https connection, redirects are never followed) mean "this phone was
+     * removed": wipe. Everything else (generic 401, clock skew, bad signature, odd bodies) just marks the pairing invalid.
+     */
+    private suspend fun unauthorized(resp: okhttp3.Response, deviceId: String): Nothing {
+        if (isDeviceGone(resp)) { deviceGone.onDeviceGone(deviceId); throw DeviceRemovedException() }
+        markInvalid(); throw PairingInvalidException()
+    }
+
+    private fun isDeviceGone(resp: okhttp3.Response): Boolean { return try {
+        val text = resp.peekBody(MAX_ERROR_BODY + 1).string()
+        if (text.length > MAX_ERROR_BODY) return false           // a real error body is tiny: anything bigger is not the server's answer
+        val o = Json.parseToJsonElement(text) as? JsonObject
+        val code = (o?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        code == "device_unknown" || code == "device_revoked"
+    } catch (e: Exception) { false } }
 
     private fun markInvalid() { state.pairingInvalid = true; state.count("pairing_invalid") }
 
@@ -226,6 +250,7 @@ class OkHttpGatewayApi(
         const val HEARTBEAT_PATH = "/api/v1/device/heartbeat"
         const val TOKEN_PATH = "/api/v1/device/fcm-token"
         private const val MAX_BODY = 64 * 1024L
+        private const val MAX_ERROR_BODY = 4 * 1024L
         private const val TAG = "GwApi"
         private val JOB_ID = Regex("[A-Za-z0-9_-]{1,64}")
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

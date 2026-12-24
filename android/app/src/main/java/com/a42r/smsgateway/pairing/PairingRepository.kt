@@ -28,7 +28,9 @@ class PairingRepository(
     private val cancelWork: () -> Unit = {},
     /** The opaque per-install id sent at registration (see [HardwareId]); null = none. Never logged. */
     private val hardwareId: HardwareIdSource = HardwareIdSource { null },
-) {
+    /** Plain operational state: cleared on [removedByServer] so the next pairing starts clean, then told why the phone is unpaired. */
+    private val state: com.a42r.smsgateway.data.GatewayState? = null,
+) : com.a42r.smsgateway.net.DeviceGoneHandler {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
 
@@ -97,6 +99,20 @@ class PairingRepository(
 
     /** Local wipe; the server-side unpair happens from the web UI. */
     suspend fun unpair() = mutex.withLock { wipe() }
+
+    /**
+     * The server removed this phone (unpair push, or 401 device_unknown/device_revoked): wipe like Unpair does (pairing, ledger, work,
+     * FCM token state; the limits store is untouched) and leave the "removed from the server" message for the unpaired screen.
+     * Only if [deviceId] is still the paired device, so a late answer can never wipe a newer pairing; a second call finds nothing to do.
+     */
+    suspend fun removedByServer(deviceId: String): Boolean = mutex.withLock {
+        if (store.load()?.deviceId != deviceId) return false
+        wipe()
+        state?.let { it.clear(); it.removedFromServer = true }
+        true
+    }
+
+    override suspend fun onDeviceGone(deviceId: String) { removedByServer(deviceId) }
 
     /** Every wipe path (unpair, re-pair, a failed pairing) forgets the old pairing's work and pending reports too. */
     private suspend fun wipe() {

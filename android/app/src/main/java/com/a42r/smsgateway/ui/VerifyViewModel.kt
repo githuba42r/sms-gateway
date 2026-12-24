@@ -17,13 +17,14 @@ data class VerifyUi(val running: Boolean = false, val checks: List<VerifyCheck>?
 
 /**
  * "Ping and verify": one token sync plus one heartbeat run right now (the same code the background work uses), then the four checks.
- * It only reads and records status; a 401 or a network error here never unpairs or wipes anything (only the Unpair button does).
+ * It only reads and records status; only the server's exact device_unknown/device_revoked answer (or the Unpair button) wipes; any other 401 or a network error never does.
  */
 @HiltViewModel
 class VerifyViewModel @Inject constructor(
     private val tokenSync: FcmTokenSync,
     private val heartbeat: HeartbeatRunner,
     private val store: HeartbeatStore,
+    private val gw: com.a42r.smsgateway.data.GatewayState,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(VerifyUi())
     val ui: StateFlow<VerifyUi> = _ui.asStateFlow()
@@ -36,7 +37,7 @@ class VerifyViewModel @Inject constructor(
             val token = try { tokenSync.sync() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { TokenSyncResult.RetryLater }
             try { heartbeat.run(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* recorded as no result below */ }
             val hb = store.lastResult()?.takeIf { it.timeMs >= started }
-            _ui.value = VerifyUi(false, PairingVerify.build(token, hb, store.clockSkewMs().takeIf { hb != null }), System.currentTimeMillis())
+            _ui.value = VerifyUi(false, PairingVerify.build(token, hb, store.clockSkewMs().takeIf { hb != null }, removed = gw.removedFromServer), System.currentTimeMillis())
             onDone()
         }
     }

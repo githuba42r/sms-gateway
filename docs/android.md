@@ -21,6 +21,18 @@ checklist can be edited independently.
    trusted), so a self-hosted server must use a certificate from a public CA (for example Let's Encrypt). A server with a
    private or self-signed certificate fails with "Cannot reach the server".
 
+### The short QR (Task 47)
+
+The QR now carries only the server address and the one-time code: `https://<host>[:port]/pair#code=<CODE>`. The code is in the
+URL **fragment**, so it is never sent to or logged by a server or proxy. The phone accepts exactly that shape: https only, the path
+exactly `/pair` (no trailing slash), no user name, query or extra fragment parameters, `code=` followed by 8 letters or digits
+(case-insensitive; the text may be at most 300 characters). Anything else (http, `javascript:`, other schemes, extra path, a longer
+or shorter code) is refused with "That QR code is not a pairing code" and nothing is fetched. The code is never written to the log
+or into an error message.
+A valid short QR then runs the **host and code flow below** (public bootstrap fetch, the server's own address must equal the QR host,
+the same confirmation dialog with host and Firebase project, the same rate-limit messages). The **old full JSON QR** (`{"v":1,...}`)
+is still accepted: it goes through the same confirmation dialog with no bootstrap fetch.
+
 ## Pair by host and code (no QR)
 
 1. App, "Pair with host and code". Enter **Server host** (for example `sms.example.com`, optionally `:port`; no `https://`,
@@ -175,6 +187,36 @@ stricter); then return and tap Allow sending SMS. The app shows this hint only a
 newer; if the menu item is missing, nothing is blocked.
 
 ### Unpair
+
+#### Hardware id: pairing again updates the same device (Task 47)
+
+At registration the phone sends `hardware_id` = SHA-256 (64 lowercase hex) of `"smsgw-hw-v1:" + ANDROID_ID`. The server uses it to
+**re-pair the same phone in place** (same device row, name and history; new keys) instead of adding a duplicate; the phone then
+shows "Re-paired existing device". It is not a secret and is never logged or shown. If `ANDROID_ID` is missing, empty or the
+broken `9774d56d682e549c`, a random 32-byte install id is generated once and hashed instead; it lives in its own encrypted,
+non-backed-up store that a pairing wipe keeps but an **uninstall removes** (a reinstall then looks like a new device). A phone
+paired before this version has no hardware id on its server row: installing this version does not change that pairing, and it
+re-pairs as a new row once (delete the old row in the web UI).
+
+#### Account row
+
+The Server and pairing page shows the masked account (for example `ph...@aspedia.net`) from `account.display` in the register
+and every heartbeat reply, stored with the pairing in one write. A server that sends none keeps the text "Not shared with the phone
+by the server".
+
+#### The server removes the phone: unpair push and "device removed"
+
+* **Unpair push.** Removing a device in the web UI first rings a doorbell of type `unpair` (same sealing, `server_url` and de-dup
+  checks as any doorbell; another server's or an unauthenticated one is ignored). A valid one wipes the local pairing (pairing, job
+  ledger, queued work, FCM token state; the sending limits are kept) and the unpaired screen says
+  "This phone was removed from the server". A retry finds nothing paired and is ignored.
+* **Device gone.** One shared handler covers every signed call (heartbeat, job pull, report, FCM token update, and later the contacts
+  upload). Exactly an HTTP 401 whose JSON body has `"error"` equal to `device_unknown` or `device_revoked`, received over the
+  validated https connection to the paired server (redirects are never followed), does the same wipe. Ping and verify then reports
+  "This phone was removed from the server".
+* **Safety rule: never wipe on anything else.** A generic 401 (`device authentication failed`, which includes a wrong phone clock),
+  403, 429, 5xx, a network error, a malformed or oversized body, or a body that merely contains those words never wipes. The wipe
+  only applies if the phone is still paired to the device that made the call, and several calls seeing it at once wipe once.
 
 Every wipe (Unpair, pairing again, a failed pairing, a pairing-store reset) also cancels queued work and clears the job ledger,
 including reports still waiting, so nothing is ever sent to a newly paired server on behalf of the old one. (Limit counters are kept.)

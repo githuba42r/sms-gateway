@@ -72,17 +72,18 @@ object AppModule {
         SendLimiter.parsePrefixes(c.resources.openRawResource(R.raw.premium_prefixes).bufferedReader().use { it.readText() }),
         SendLimiter.parseCallingCodes(c.resources.openRawResource(R.raw.country_calling_codes).bufferedReader().use { it.readText() }),
     )
-    @Provides @Singleton fun gatewayApi(store: PairingStore, signer: DeviceSigner, state: GatewayState): GatewayApi =
-        OkHttpGatewayApi(store, signer, state)
+    @Provides @Singleton fun gatewayApi(store: PairingStore, signer: DeviceSigner, state: GatewayState, repo: dagger.Lazy<PairingRepository>): GatewayApi =
+        OkHttpGatewayApi(store, signer, state, deviceGone = com.a42r.smsgateway.net.DeviceGoneHandler { repo.get().removedByServer(it) })
     @Provides @Singleton fun smsGateway(@ApplicationContext c: Context): SmsManagerGateway = AndroidSmsManagerGateway(c)
     @Provides @Singleton fun reporter(api: GatewayApi, ledger: JobLedger, state: GatewayState) = JobReporter(api, ledger, state)
     @Provides @Singleton fun runner(api: GatewayApi, sms: SmsManagerGateway, ledger: JobLedger, reporter: JobReporter, state: GatewayState, limiter: SendLimiter) =
         SendRunner(api, SmsSender(sms, ledger, limiter), ledger, reporter, state)
-    @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState) =
+    @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>) =
         DoorbellProcessor(store, state, WorkDoorbellActions(
             send = { WorkScheduler.enqueueSend(c) },
             sync = { state.count("sync_doorbell_unhandled") },          // Task 17 replaces this stub
             heartbeatNow = { WorkScheduler.enqueueHeartbeatNow(c) },
+            unpairNow = { id -> kotlinx.coroutines.runBlocking { repo.get().removedByServer(id) } },
         ))
     @Provides @Singleton fun deviceSources(@ApplicationContext c: Context): DeviceSources = AndroidDeviceSources(c)
     @Provides @Singleton fun heartbeatSettings(@ApplicationContext c: Context) =
@@ -95,13 +96,13 @@ object AppModule {
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     @Provides @Singleton
-    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger) =
+    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger, state: GatewayState) =
         PairingRepository(api, signer, boot, store, sims,
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
             ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
-            hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c))
+            hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state)
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

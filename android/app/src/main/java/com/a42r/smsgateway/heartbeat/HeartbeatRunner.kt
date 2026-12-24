@@ -42,6 +42,7 @@ class HeartbeatRunner(
         val payload = collector.collect()
         val out = try { api.heartbeat(payload) }
         catch (e: CancellationException) { throw e }
+        catch (e: com.a42r.smsgateway.net.DeviceRemovedException) { return RunOutcome.Done }       // wiped: nothing to record
         catch (e: PairingInvalidException) { record(HeartbeatResult.Kind.Unauthorized, 401); return RunOutcome.Done }
         catch (e: NotPairedException) { return RunOutcome.Done }
         catch (e: GatewayIoException) { HeartbeatOutcome.RetryLater(null) }

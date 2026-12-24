@@ -8,14 +8,19 @@ import kotlin.math.abs
 data class VerifyCheck(val id: Id, val state: State, val hint: Hint) {
     enum class Id { Reachable, Registered, Clock, Push }
     enum class State { Pass, Fail, Unknown }
-    enum class Hint { None, CheckConnection, CheckClockThenRepair, TryAgainLater, FixClock, PushRetry, PushRejected, NotChecked }
+    enum class Hint { None, CheckConnection, CheckClockThenRepair, TryAgainLater, FixClock, PushRetry, PushRejected, NotChecked, RemovedFromServer }
 }
 
 /** Pure: turns what one verify run observed into the four checks. A generic 401 never decides blame: clock skew gives a 401 too. */
 object PairingVerify {
     const val MAX_SKEW_MS = 5 * 60_000L
 
-    fun build(token: TokenSyncResult, hb: HeartbeatResult?, skewMs: Long?): List<VerifyCheck> {
+    fun build(token: TokenSyncResult, hb: HeartbeatResult?, skewMs: Long?, removed: Boolean = false): List<VerifyCheck> {
+        if (removed) return listOf(
+            VerifyCheck(VerifyCheck.Id.Reachable, VerifyCheck.State.Pass, VerifyCheck.Hint.None),
+            VerifyCheck(VerifyCheck.Id.Registered, VerifyCheck.State.Fail, VerifyCheck.Hint.RemovedFromServer),
+            VerifyCheck(VerifyCheck.Id.Clock, VerifyCheck.State.Unknown, VerifyCheck.Hint.NotChecked),
+            VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Unknown, VerifyCheck.Hint.NotChecked))
         val k = hb?.kind
         val answered = k != null && k != HeartbeatResult.Kind.Network
         val ok = k == HeartbeatResult.Kind.Ok

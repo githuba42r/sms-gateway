@@ -58,4 +58,15 @@ class PairingVerifyTest {
         PairingVerify.build(TokenSyncResult.Unchanged, hb(Kind.Ok), 0).forEach { assertEquals(VerifyCheck.Hint.None, it.hint) }
         PairingVerify.build(TokenSyncResult.RetryLater, hb(Kind.Network), null).filter { it.state != State.Pass }.forEach { assert(it.hint != VerifyCheck.Hint.None) }
     }
+
+    @Test fun aRemovedPhoneIsReportedAsRemovedNotAsAClockProblem() {
+        val c = PairingVerify.build(TokenSyncResult.PairingInvalid, null, null, removed = true).associateBy { it.id }
+        assertEquals(State.Fail, c[Id.Registered]!!.state); assertEquals(VerifyCheck.Hint.RemovedFromServer, c[Id.Registered]!!.hint)
+        assertEquals(State.Unknown, c[Id.Clock]!!.state)
+    }
+
+    @Test fun notRemovedKeepsTheOldBehaviour() {
+        val c = PairingVerify.build(TokenSyncResult.PairingInvalid, hb(Kind.Unauthorized), null, removed = false).associateBy { it.id }
+        assertEquals(VerifyCheck.Hint.CheckClockThenRepair, c[Id.Registered]!!.hint)
+    }
 }

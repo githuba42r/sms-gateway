@@ -45,6 +45,7 @@ class FcmTokenSync(
         if (state.rejectedTokenHash == hash) return TokenSyncResult.Rejected      // the server already refused this exact token
         val out = try { api.updateFcmToken(token) }
         catch (e: CancellationException) { throw e }
+        catch (e: com.a42r.smsgateway.net.DeviceRemovedException) { return TokenSyncResult.PairingInvalid }       // wiped already: set no flag
         catch (e: PairingInvalidException) { state.pairingInvalid = true; return TokenSyncResult.PairingInvalid }
         catch (e: NotPairedException) { return TokenSyncResult.NotPaired }
         catch (e: InsecureServerException) { Log.w(TAG, "stored server URL is not https; token not sent"); return TokenSyncResult.Insecure }

@@ -298,6 +298,7 @@ private fun VerifyRow(c: VerifyCheck) {
         VerifyCheck.Hint.TryAgainLater -> R.string.hint_try_again; VerifyCheck.Hint.FixClock -> R.string.hint_fix_clock
         VerifyCheck.Hint.PushRetry -> R.string.hint_push_retry; VerifyCheck.Hint.PushRejected -> R.string.hint_push_rejected
         VerifyCheck.Hint.NotChecked -> R.string.hint_not_checked
+        VerifyCheck.Hint.RemovedFromServer -> R.string.removed_from_server
     }
     Row(Modifier.fillMaxWidth().testTag("verify_${c.id.name}").semantics(mergeDescendants = true) { stateDescription = result }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         // Icon plus word, never colour alone.
