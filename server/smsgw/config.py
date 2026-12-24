@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Mapping
 
@@ -52,9 +52,22 @@ class Settings:
     send_rate_per_min: int = 60
     host: str = "0.0.0.0"
     port: int = 8080
+    # outgoing email (env; the /admin/email page overrides these). Empty host = email not configured.
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_user: str | None = None
+    smtp_password: str | None = field(default=None, repr=False)
+    smtp_from: str | None = None
+    smtp_security: str = "starttls"
+
+
+_SMTP_SECURITIES = ("starttls", "ssl", "none")
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
+    smtp_security = (env.get("SMTP_SECURITY") or "starttls").strip().lower()
+    if smtp_security not in _SMTP_SECURITIES:
+        raise ValueError(f"SMTP_SECURITY must be one of {_SMTP_SECURITIES}, got {smtp_security!r}")
     provider = env.get("IDENTITY_PROVIDER") or "local"
     if provider not in _PROVIDERS:
         raise ValueError(f"IDENTITY_PROVIDER must be one of {_PROVIDERS}, got {provider!r}")
@@ -78,4 +91,10 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         send_rate_per_min=_int(env, "SEND_RATE_PER_MIN", 60),
         host=env.get("HOST") or "0.0.0.0",
         port=_int(env, "PORT", 8080),
+        smtp_host=env.get("SMTP_HOST") or None,
+        smtp_port=_int(env, "SMTP_PORT", 0) or None,
+        smtp_user=env.get("SMTP_USER") or None,
+        smtp_password=env.get("SMTP_PASSWORD") or None,
+        smtp_from=env.get("SMTP_FROM") or None,
+        smtp_security=smtp_security,
     )

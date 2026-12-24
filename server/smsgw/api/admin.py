@@ -21,6 +21,8 @@ from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
 from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limit
 from ..tokens import TokenService
+from ..mail import MailService, Mailer
+from ..notify import SecurityNotifier
 from ..twofactor import TwoFactorService
 from .. import totp as _totp
 
@@ -42,11 +44,12 @@ class Services:
     pairing: Optional[PairingService] = None
     limiter: RateLimiter = None  # type: ignore[assignment]
     twofactor: TwoFactorService = None  # type: ignore[assignment]
+    mail: MailService = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
               now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
-              firebase_verifier: Optional[Callable] = None, server_key=None, limiter: Optional[RateLimiter] = None,
+              firebase_verifier: Optional[Callable] = None, server_key=None, mailer: Optional[Mailer] = None, limiter: Optional[RateLimiter] = None,
               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> "Services":
         fb = None
         firebase_project_id = firebase_project_id or settings.firebase_project_id
@@ -56,6 +59,8 @@ class Services:
                                   signup_enabled=settings.signup_enabled,
                                   requires_approval=settings.signup_requires_approval, **kw)
         crypto = EnvelopeCrypto(master_key)
+        mail = MailService(repos.settings, repos.outbox, crypto, settings, now, mailer=mailer)
+        notifier = SecurityNotifier(mail, settings)
         pairing = (PairingService(repos, crypto, master_key, settings.public_url,
                                   server_key.public_pem(), now) if server_key else None)
         return cls(repos, settings, master_key,
@@ -66,7 +71,9 @@ class Services:
                    crypto, DeviceAuth(repos.devices), pairing,
                    limiter or InProcessRateLimiter(clock=now),
                    TwoFactorService(repos.accounts, crypto, master_key, now,
-                                    recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations)))
+                                    recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),
+                                    on_event=notifier),
+                   mail)
 
 
 def derive_session_key(master_key: bytes) -> bytes:

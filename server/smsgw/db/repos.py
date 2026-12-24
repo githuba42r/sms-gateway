@@ -25,6 +25,9 @@ class Account:
     totp_enabled: bool = False
     totp_last_step: Optional[int] = None
     recovery_hashes: Optional[str] = None   # JSON list of salted hashes
+    email: Optional[str] = None
+    email_norm: Optional[str] = None        # lower-cased; unique (NULL allowed, many accounts have none)
+    email_verified: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,10 +148,41 @@ class PairingToken:
     used: bool = False
 
 
+@dataclass(frozen=True)
+class AccountToken:
+    id: str
+    account_id: str
+    kind: str                       # verify_email | invite | totp_recover | email_change
+    token_hash: str
+    expires_ts: int
+    used_ts: Optional[int] = None
+    meta: Optional[str] = None      # JSON text
+    created_ts: int = 0
+
+
+@dataclass(frozen=True)
+class OutboxRow:
+    id: str
+    payload_enc: bytes
+    attempts: int = 0
+    next_attempt_ts: int = 0
+    status: str = "pending"         # pending | failed
+    created_ts: int = 0
+
+
 class AccountRepo(Protocol):
     def create(self, username: str, *, role: str = "user", status: str = "pending",
                external_id: Optional[str] = None, password_hash: Optional[str] = None,
-               now: Optional[int] = None) -> Account: ...  # raises Conflict
+               now: Optional[int] = None, email: Optional[str] = None,
+               email_verified: bool = False) -> Account: ...  # raises Conflict (username, external id, email)
+    def by_email(self, email: str) -> Optional[Account]: ...  # case-insensitive
+    def set_email(self, account_id: str, email: str, *, verified: bool) -> None: ...  # raises Conflict
+    def set_status_if(self, account_id: str, expected: str, new: str) -> bool: ...  # CAS
+    def delete_if_status(self, account_id: str, status: str) -> bool: ...  # remove only while in that status
+    # invited -> active in one UPDATE (CAS on status); sets the password and/or links the external id and marks
+    # the (invited, so admin-supplied) email verified because the invite / Google proof just demonstrated control
+    def activate_invited(self, account_id: str, *, password_hash: Optional[str],
+                         external_id: Optional[str]) -> bool: ...
     def get(self, account_id: str) -> Optional[Account]: ...
     def by_username(self, username: str) -> Optional[Account]: ...
     def by_external_id(self, external_id: str) -> Optional[Account]: ...
@@ -175,6 +209,24 @@ class AccountRepo(Protocol):
     def disable_totp(self, account_id: str) -> None: ...  # clears secret, step and recovery hashes
     def advance_totp_step(self, account_id: str, step: int) -> bool: ...  # atomic; False if step <= stored
     def replace_recovery_hashes(self, account_id: str, expected: Optional[str], new: str) -> bool: ...  # CAS
+
+
+class AccountTokenRepo(Protocol):
+    def issue(self, account_id: str, kind: str, token_hash: str, *, expires_ts: int, now: int,
+              meta: Optional[str] = None) -> str: ...  # invalidates older live tokens of (account, kind)
+    def consume(self, token_hash: str, kinds: Sequence[str], now: int) -> Optional[AccountToken]: ...  # atomic single use
+    def revoke(self, account_id: str, kind: str, now: int) -> None: ...
+    def delete_for_account(self, account_id: str) -> None: ...
+
+
+class OutboxRepo(Protocol):
+    def add(self, payload_enc: bytes, now: int) -> str: ...
+    def get(self, outbox_id: str) -> Optional[OutboxRow]: ...
+    def due(self, now: int, limit: int = 50) -> list[OutboxRow]: ...
+    def claim(self, outbox_id: str, *, expected_next_ts: int, new_next_ts: int) -> bool: ...  # CAS, attempts += 1
+    def retry_at(self, outbox_id: str, ts: int) -> None: ...
+    def fail(self, outbox_id: str) -> None: ...  # status failed, payload wiped
+    def delete(self, outbox_id: str) -> None: ...
 
 
 class DeviceRepo(Protocol):
@@ -293,3 +345,5 @@ class Repos:
     tokens: TokenRepo
     pairing: PairingRepo
     settings: SettingsRepo
+    account_tokens: AccountTokenRepo
+    outbox: OutboxRepo

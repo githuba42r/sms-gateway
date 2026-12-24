@@ -16,7 +16,7 @@
     <a href="/devices">Devices</a>
     <a href="/webhooks">Webhooks</a>
     <a href="/tokens">API tokens</a>
-    {% if is_admin %}<a href="/admin/accounts">Accounts</a><a href="/admin/fcm">Push (FCM)</a>{% endif %}
+    {% if is_admin %}<a href="/admin/accounts">Accounts</a><a href="/admin/fcm">Push (FCM)</a><a href="/admin/email">Email</a>{% endif %}
   </nav>
   <span class="who">{{ account.username }} <a href="/account/security">Security</a> <button id="logout" type="button" class="link">Sign out</button></span>
   {% endif %}

@@ -41,8 +41,9 @@ class LeaseLost(Exception):
 
 class Scheduler:
     def __init__(self, jobs, devices, webhooks, settings_repo, clock: Callable[[], float] = time.time,
-                 *, holder: Optional[str] = None):
+                 *, holder: Optional[str] = None, mail=None):
         self._jobs, self._devices, self._hooks = jobs, devices, webhooks
+        self._mail = mail
         self._settings, self._clock = settings_repo, clock
         self.holder = holder or uuid.uuid4().hex
         self._last_prune: Optional[float] = None
@@ -100,6 +101,8 @@ class Scheduler:
             step("probes", lambda: self._devices.sweep_probes(cur()))
             step("offline", lambda: self._devices.sweep_offline(cur()))
             step("webhooks", lambda: self._deliver(cur))
+            if self._mail is not None:
+                step("outbox", lambda: self._send_outbox(cur))
             if self._last_prune is None or cur() - self._last_prune >= PRUNE_EVERY_S:
                 self._last_prune = cur()
                 step("prune", lambda: self._hooks.prune_deliveries(cur()))
@@ -122,6 +125,11 @@ class Scheduler:
         budget = self._expiry - cur() - LEASE_SAFETY_S - ATTEMPT_ALLOWANCE_S
         if budget > 0:
             self._hooks.deliver_due(cur(), budget)
+
+    def _send_outbox(self, cur) -> None:
+        budget = self._expiry - cur() - LEASE_SAFETY_S - ATTEMPT_ALLOWANCE_S
+        if budget > 0:
+            self._mail.deliver_due(cur(), budget)
 
     # ---- thread ----
     def start(self, interval_s: float = TICK_S) -> None:

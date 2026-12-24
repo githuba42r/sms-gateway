@@ -130,12 +130,13 @@ class TwoFactorService:
                 return codes
         raise EnrolmentConflict()
 
-    def reset(self, account_id: str) -> None:
-        """Remove every trace of TOTP from the account (TASK 21: the one operation recovery calls)."""
+    def reset(self, account_id: str, *, event: str = "totp_disabled") -> None:
+        """Remove every trace of TOTP from the account: the one operation the user's own disable, the email
+        recovery and the admin action all call. ``event`` names the notification ("totp_recovered" for recovery)."""
         acct = self._accounts.get(account_id)
         self._accounts.disable_totp(account_id)
         if acct is not None and acct.totp_enabled:
-            self._on_event("totp_disabled", acct)
+            self._on_event(event, acct)
 
     # ---- second factor check (shared by login, disable and regenerate) ----
     def reserve(self, acct: Account) -> bool:

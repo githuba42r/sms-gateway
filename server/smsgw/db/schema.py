@@ -10,7 +10,7 @@ Conventions
 * Booleans are portable ``Boolean``; JSON-ish lists use ``JSON``.
 * Enumerations are stored as short strings:
     accounts.role   admin | user
-    accounts.status pending | active | disabled
+    accounts.status pending | active | disabled | rejected | invited | unverified
     devices.status  pending | active | unreachable | unregistered | revoked | disabled
     jobs.state      queued | leased | sent | delivered | failed | expired | unknown
     messages.direction in | out
@@ -43,6 +43,11 @@ accounts = Table(
     Column("totp_enabled", Boolean, nullable=False, server_default=false()),
     Column("totp_last_step", BigInteger),                        # last accepted 30 s step (no replay)
     Column("recovery_hashes", Text),                             # JSON list of salted hashes, single-use
+    # Email (Task 21). `email_norm` (lower-cased) carries the uniqueness; NULLs are allowed on every database.
+    Column("email", String(254)),
+    Column("email_norm", String(254)),
+    Column("email_verified", Boolean, nullable=False, server_default=false()),
+    Index("uq_accounts_email_norm", "email_norm", unique=True),
 )
 
 devices = Table(
@@ -178,4 +183,30 @@ settings = Table(
     "settings", metadata,
     Column("key", String(150), primary_key=True),
     Column("value", Text, nullable=False),
+)
+
+# One-time emailed links (verify_email | invite | totp_recover | email_change). Only the SHA-256 is stored.
+account_tokens = Table(
+    "account_tokens", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("token_hash", String(64), nullable=False, unique=True),
+    Column("expires_ts", BigInteger, nullable=False),
+    Column("used_ts", BigInteger),
+    Column("meta", Text),
+    Column("created_ts", BigInteger, nullable=False),
+    Index("ix_account_tokens_acct_kind", "account_id", "kind"),
+)
+
+# Outgoing email queue. The payload (recipient, subject, body: they carry links) is envelope-encrypted.
+outbox = Table(
+    "outbox", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("payload_enc", LargeBinary, nullable=False),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("next_attempt_ts", BigInteger, nullable=False),
+    Column("status", String(16), nullable=False, server_default="pending"),  # pending | failed
+    Column("created_ts", BigInteger, nullable=False),
+    Index("ix_outbox_due", "status", "next_attempt_ts"),
 )

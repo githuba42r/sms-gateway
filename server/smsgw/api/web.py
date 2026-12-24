@@ -134,6 +134,10 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
     def admin_accounts():
         return _page("admin_accounts.html", admin=True)
 
+    @bp.get("/admin/email")
+    def admin_email():
+        return _page("admin_email.html", admin=True)
+
     @bp.get("/admin/fcm")
     def admin_fcm():
         return _page("admin_fcm.html", admin=True)

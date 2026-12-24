@@ -15,6 +15,7 @@ from .api.admin import Services, make_admin_blueprint
 from .api.v1_account import make_account_blueprint
 from .api.v1_client import make_client_blueprint
 from .api.v1_device import make_device_blueprint
+from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
 from .config import Settings
@@ -78,7 +79,7 @@ def read_version() -> str:
 def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
                start_scheduler: bool = False, fcm_token_source_factory=google_token_source,
                webhook_transport=None, webhook_resolver=None,
-               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> Flask:
+               pbkdf2_iterations: int = PBKDF2_ITERATIONS, mailer=None) -> Flask:
     master_key = load_master_key(settings.master_key_file)
     server_key = ServerKey.load_or_create(settings.server_key_file)
     run_migrations(settings.database_url)
@@ -87,7 +88,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
 
     services = Services.build(repos, settings, master_key=master_key, now=clock,
                               server_key=server_key, firebase_project_id=settings.firebase_project_id,
-                              pbkdf2_iterations=pbkdf2_iterations)
+                              pbkdf2_iterations=pbkdf2_iterations, mailer=mailer)
     fcm = FcmProvider(repos.settings, services.crypto, settings,
                       fcm_transport or default_transport, fcm_token_source_factory)
     hook_kw = {}
@@ -108,6 +109,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
+    app.register_blueprint(make_lifecycle_blueprint(services))
     app.register_blueprint(make_web_blueprint(services, fcm))
     version = read_version()
 
@@ -121,7 +123,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
             return jsonify(ok=False, version=version), 503
         return jsonify(ok=True, version=version)
 
-    scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock)
+    scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail)
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,

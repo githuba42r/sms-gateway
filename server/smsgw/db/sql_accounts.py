@@ -12,14 +12,19 @@ from .sql_common import Base, new_id, now_s, to_values
 
 class SqlAccountRepo(Base):
     def create(self, username, *, role="user", status="pending", external_id=None,
-               password_hash=None, now=None) -> Account:
+               password_hash=None, now=None, email=None, email_verified=False) -> Account:
+        norm = email.strip().lower() if email else None
         a = Account(id=new_id(), username=username, role=role, status=status,
                     external_id=external_id, password_hash=password_hash,
-                    created_ts=now if now is not None else now_s())
+                    created_ts=now if now is not None else now_s(),
+                    email=email.strip() if email else None, email_norm=norm,
+                    email_verified=bool(email_verified))
         t = s.accounts
         clash = t.c.username == username
         if external_id is not None:
             clash = clash | (t.c.external_id == external_id)
+        if norm is not None:
+            clash = clash | (t.c.email_norm == norm)
         self._insert(insert(t).values(**to_values(a, t)), select(t.c.id).where(clash))
         return a
 
@@ -31,6 +36,33 @@ class SqlAccountRepo(Base):
 
     def by_external_id(self, external_id):
         return self._one(Account, select(s.accounts).where(s.accounts.c.external_id == external_id))
+
+    def by_email(self, email):
+        return self._one(Account, select(s.accounts).where(s.accounts.c.email_norm == email.strip().lower()))
+
+    def set_email(self, account_id, email, *, verified):
+        t = s.accounts
+        norm = email.strip().lower()
+        self._insert(update(t).where(t.c.id == account_id).values(
+            email=email.strip(), email_norm=norm, email_verified=bool(verified)),
+            select(t.c.id).where(t.c.email_norm == norm, t.c.id != account_id))
+
+    def set_status_if(self, account_id, expected, new) -> bool:
+        t = s.accounts
+        return self._exec(update(t).where(t.c.id == account_id, t.c.status == expected).values(status=new)) == 1
+
+    def delete_if_status(self, account_id, status) -> bool:
+        t = s.accounts
+        return self._exec(delete(t).where(t.c.id == account_id, t.c.status == status)) == 1
+
+    def activate_invited(self, account_id, *, password_hash, external_id) -> bool:
+        t = s.accounts
+        vals = {"status": "active", "email_verified": True}
+        if password_hash is not None:
+            vals["password_hash"] = password_hash
+        if external_id is not None:
+            vals["external_id"] = external_id
+        return self._exec(update(t).where(t.c.id == account_id, t.c.status == "invited").values(**vals)) == 1
 
     def list_pending(self):
         return self._all(Account, select(s.accounts).where(s.accounts.c.status == "pending")
