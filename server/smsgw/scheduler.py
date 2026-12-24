@@ -1,7 +1,9 @@
 """Background maintenance: doorbell retries, expiry, probe/offline sweeps, webhook delivery.
 
 Only one scheduler acts at a time across processes: a lease row in the settings table
-(``holder|expiry``) is taken with compare-and-set, TTL 45 s, renewed on every tick.
+(``holder|expiry``, expiry a float) is taken with compare-and-set, TTL 45 s. The lease is renewed
+before every step (relative to the clock at renewal, not at tick start); if renewal fails the
+rest of the tick is abandoned. Long steps are budgeted so they end well inside the lease.
 """
 from __future__ import annotations
 
@@ -15,8 +17,26 @@ log = logging.getLogger(__name__)
 
 LEASE_KEY = "scheduler_lease"
 LEASE_TTL_S = 45
+LEASE_SAFETY_S = 10          # a step must finish this long before the lease would lapse
 TICK_S = 15
 PRUNE_EVERY_S = 3600
+DOORBELL_BUDGET_S = 20
+DOORBELL_MAX_JOBS = 100
+ATTEMPT_ALLOWANCE_S = 15     # one webhook attempt may overrun the batch budget by this much
+
+
+def _parse(value: Optional[str]) -> tuple[Optional[str], float]:
+    if not value:
+        return None, 0.0
+    holder, _, exp = value.partition("|")
+    try:
+        return holder, float(exp)
+    except ValueError:
+        return holder, 0.0
+
+
+class LeaseLost(Exception):
+    pass
 
 
 class Scheduler:
@@ -26,53 +46,82 @@ class Scheduler:
         self._settings, self._clock = settings_repo, clock
         self.holder = holder or uuid.uuid4().hex
         self._last_prune: Optional[float] = None
+        self._expiry = 0.0
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
     # ---- lease ----
-    def _acquire(self, now: float) -> bool:
-        new = f"{self.holder}|{int(now) + LEASE_TTL_S}"
+    def _renew(self, now: float) -> bool:
+        """Take or extend the lease to ``now + TTL``; False if someone else holds it."""
         cur = self._settings.get(LEASE_KEY)
-        if cur is not None:
-            holder, _, exp = cur.partition("|")
-            try:
-                valid = int(exp) > now
-            except ValueError:
-                valid = False
-            if holder != self.holder and valid:
-                return False
-        return self._settings.compare_and_set(LEASE_KEY, cur, new)
+        holder, exp = _parse(cur)
+        if cur is not None and holder != self.holder and exp > now:
+            return False
+        new_exp = now + LEASE_TTL_S
+        if not self._settings.compare_and_set(LEASE_KEY, cur, f"{self.holder}|{new_exp:.3f}"):
+            return False
+        self._expiry = new_exp
+        return True
 
     # ---- work ----
     def _step(self, name: str, fn) -> None:
         try:
             fn()
+        except LeaseLost:
+            raise
         except Exception as e:  # noqa: BLE001  (type only: messages may carry user data)
             log.error("scheduler: step %s failed: %s", name, e.__class__.__name__)
 
     def tick(self, now: Optional[float] = None) -> bool:
-        """Runs one maintenance pass; returns False if another scheduler holds the lease."""
-        now = self._clock() if now is None else now
+        """One maintenance pass; False if another scheduler holds the lease (or it was lost)."""
+        t0 = self._clock()
+        now = t0 if now is None else now
+
+        def cur() -> float:        # "now" as the tick progresses, on the injected clock
+            return now + (self._clock() - t0)
+
+        held = False
+
+        def step(name, fn):
+            nonlocal held
+            try:
+                ok = self._renew(cur())
+            except Exception as e:  # noqa: BLE001
+                log.error("scheduler: lease failed: %s", e.__class__.__name__)
+                ok = False
+            if not ok:
+                raise LeaseLost(name)
+            held = True
+            self._step(name, fn)
+
         try:
-            if not self._acquire(now):
-                return False
-        except Exception as e:  # noqa: BLE001
-            log.error("scheduler: lease failed: %s", e.__class__.__name__)
+            step("doorbell", lambda: self._doorbells(cur))
+            step("expire", lambda: self._jobs.expire_sweep(int(cur())))
+            step("probes", lambda: self._devices.sweep_probes(cur()))
+            step("offline", lambda: self._devices.sweep_offline(cur()))
+            step("webhooks", lambda: self._deliver(cur))
+            if self._last_prune is None or cur() - self._last_prune >= PRUNE_EVERY_S:
+                self._last_prune = cur()
+                step("prune", lambda: self._hooks.prune_deliveries(cur()))
+        except LeaseLost as e:
+            if not held:
+                return False                    # another scheduler is active: normal
+            log.warning("scheduler: lease lost before step %s; abandoning tick", e)
             return False
-        t = int(now)
-        self._step("doorbell", lambda: self._doorbells(t))
-        self._step("expire", lambda: self._jobs.expire_sweep(t))
-        self._step("probes", lambda: self._devices.sweep_probes(now))
-        self._step("offline", lambda: self._devices.sweep_offline(now))
-        self._step("webhooks", lambda: self._hooks.deliver_due(now))
-        if self._last_prune is None or now - self._last_prune >= PRUNE_EVERY_S:
-            self._last_prune = now
-            self._step("prune", lambda: self._hooks.prune_deliveries(now))
         return True
 
-    def _doorbells(self, t: int) -> None:
-        for job in self._jobs.due_for_doorbell(t):
-            self._step("doorbell_retry", lambda j=job: self._jobs.retry_doorbell(j.id, t))
+    def _doorbells(self, cur) -> None:
+        start = self._clock()
+        for n, job in enumerate(self._jobs.due_for_doorbell(int(cur()))):
+            if n >= DOORBELL_MAX_JOBS or self._clock() - start >= DOORBELL_BUDGET_S:
+                break                            # the rest stays due for the next tick
+            self._step("doorbell_retry", lambda j=job: self._jobs.retry_doorbell(j.id, int(cur())))
+
+    def _deliver(self, cur) -> None:
+        # stay inside the lease: leave the safety margin and room for one overrunning attempt
+        budget = self._expiry - cur() - LEASE_SAFETY_S - ATTEMPT_ALLOWANCE_S
+        if budget > 0:
+            self._hooks.deliver_due(cur(), budget)
 
     # ---- thread ----
     def start(self, interval_s: float = TICK_S) -> None:
@@ -88,4 +137,13 @@ class Scheduler:
         self._thread.start()
 
     def stop(self) -> None:
+        """Stop the thread (waits up to 5 s) and release the lease if we hold it."""
         self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+        try:
+            cur = self._settings.get(LEASE_KEY)
+            if _parse(cur)[0] == self.holder:
+                self._settings.compare_and_set(LEASE_KEY, cur, f"{self.holder}|0")
+        except Exception as e:  # noqa: BLE001
+            log.error("scheduler: lease release failed: %s", e.__class__.__name__)

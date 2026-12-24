@@ -33,17 +33,30 @@ _VERSION_FILE = Path(__file__).resolve().parents[2] / "version.properties"
 
 
 def load_master_key(path: Path) -> bytes:
-    """32 random bytes in ``path`` (created with mode 0600 if missing)."""
+    """32 random bytes in ``path``, created atomically with mode 0600 if missing.
+
+    The key is written to a temp file, fsynced, then hard-linked into place, so a concurrent
+    starter either creates it or reads the complete file. An existing file readable by group or
+    others is refused.
+    """
     path = Path(path)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
             with os.fdopen(fd, "wb") as f:
                 f.write(os.urandom(32))
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                pass            # lost the race: read the winner's complete file
+        finally:
+            os.unlink(tmp)
+    if path.stat().st_mode & 0o077:
+        raise ValueError(f"master key file {path} must not be accessible by group/others (chmod 600)")
     key = path.read_bytes()
     if len(key) != 32:
         raise ValueError("master key file must contain exactly 32 bytes")
@@ -110,5 +123,5 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:
-        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0)  # type: ignore[method-assign]
     return app

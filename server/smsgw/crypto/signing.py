@@ -30,12 +30,19 @@ class ServerKey:
                                 serialization.PrivateFormat.PKCS8,
                                 serialization.NoEncryption())
         p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            return None
-        with os.fdopen(fd, "wb") as f:
-            f.write(pem)
+            with os.fdopen(fd, "wb") as f:
+                f.write(pem)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.link(tmp, p)       # atomic publish: readers never see a partial file
+            except FileExistsError:
+                return None
+        finally:
+            os.unlink(tmp)
         return key
 
     def sign(self, data: bytes) -> str:

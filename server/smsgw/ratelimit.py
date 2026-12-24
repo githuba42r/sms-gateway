@@ -1,13 +1,14 @@
 """Rate limiting: a small Protocol plus an in-process sliding-window implementation."""
 from __future__ import annotations
 
+import ipaddress
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Callable, Protocol
 
-from flask import abort, jsonify, make_response
+from flask import abort, jsonify, make_response, request
 
 
 class RateLimiter(Protocol):
@@ -15,12 +16,11 @@ class RateLimiter(Protocol):
 
 
 class InProcessRateLimiter:
-    """Sliding window log per key. Thread-safe; memory bounded by ``max_keys`` (expired keys are
-    reclaimed first, then the least recently active key is dropped)."""
+    """Sliding window log per key. Thread-safe; memory bounded by ``max_keys`` (LRU eviction)."""
 
     def __init__(self, clock: Callable[[], float] = time.time, max_keys: int = 10_000):
         self._clock, self._max = clock, max_keys
-        self._hits: dict[str, deque] = {}
+        self._hits: "OrderedDict[str, deque]" = OrderedDict()   # LRU order: oldest first
         self._windows: dict[str, int] = {}
         self._lock = threading.Lock()
 
@@ -29,8 +29,12 @@ class InProcessRateLimiter:
         with self._lock:
             q = self._hits.get(key)
             if q is None:
-                self._make_room(now)
+                while len(self._hits) >= self._max:      # O(1) LRU eviction
+                    old, _ = self._hits.popitem(last=False)
+                    self._windows.pop(old, None)
                 q = self._hits[key] = deque()
+            else:
+                self._hits.move_to_end(key)
             self._windows[key] = window_s
             while q and q[0] <= now - window_s:
                 q.popleft()
@@ -46,15 +50,16 @@ class InProcessRateLimiter:
                 return 1
             return max(1, math.ceil(q[0] + window_s - self._clock()))
 
-    def _make_room(self, now: float) -> None:
-        if len(self._hits) < self._max:
-            return
-        for k in [k for k, q in self._hits.items()
-                  if not q or q[-1] <= now - self._windows.get(k, 0)]:
-            del self._hits[k], self._windows[k]
-        while len(self._hits) >= self._max:     # still full: drop the stalest key
-            k = min(self._hits, key=lambda x: self._hits[x][-1] if self._hits[x] else 0)
-            del self._hits[k], self._windows[k]
+def client_key() -> str:
+    """Limiter identity of the caller: IPv4 address, or the /64 for IPv6 (one host owns a /64)."""
+    addr = request.remote_addr or "?"
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return addr
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return addr
 
 
 def rate_limit(services, key: str, limit: int, window_s: int) -> None:

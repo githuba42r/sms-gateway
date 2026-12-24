@@ -361,12 +361,13 @@ class WebhookService:
         return self._enqueue(w, TEST_EVENT, device, None, "+61400000002", msg)
 
     # ---- delivery ----
-    def deliver_due(self, now: float) -> int:
+    def deliver_due(self, now: float, budget_s: Optional[float] = None) -> int:
         """Attempt up to BATCH_LIMIT due deliveries, stopping after BATCH_DEADLINE_S of wall
         clock; whatever is left stays due for the next tick."""
         start, n, tried = time.monotonic(), 0, 0
+        limit_s = BATCH_DEADLINE_S if budget_s is None else min(BATCH_DEADLINE_S, budget_s)
         for d in self._r.webhooks.list_due_deliveries(int(now), BATCH_LIMIT):
-            if tried and time.monotonic() - start >= BATCH_DEADLINE_S:
+            if tried and time.monotonic() - start >= limit_s:
                 break
             tried += 1
             try:

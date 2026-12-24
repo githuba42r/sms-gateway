@@ -9,7 +9,7 @@ from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
 from ..pairing import PairingError, normalize_code, sha256_hex
-from ..ratelimit import rate_limit
+from ..ratelimit import client_key, rate_limit
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
@@ -31,7 +31,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
 
     @bp.post("/api/v1/device/register")
     def register():
-        rate_limit(services, f"register:ip:{request.remote_addr}", 10, 60)
+        rate_limit(services, f"register:ip:{client_key()}", 10, 60)
         body = request.get_json(silent=True)
         if isinstance(body, dict):
             proof = body.get("token") or body.get("code")

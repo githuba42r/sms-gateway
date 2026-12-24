@@ -19,7 +19,7 @@ from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, Las
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
-from ..ratelimit import InProcessRateLimiter, RateLimiter, rate_limit
+from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limit
 from ..tokens import TokenService
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
@@ -186,7 +186,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     # ---- auth ----
     @bp.post("/api/v1/auth/login")
     def login():
-        rate_limit(services, f"login:ip:{request.remote_addr}", 20, 60)
+        rate_limit(services, f"login:ip:{client_key()}", 20, 60)
         b = _body()
         if "id_token" in b:
             if services.firebase is None:
@@ -213,7 +213,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
 
     @bp.post("/api/v1/auth/signup")
     def signup():
-        rate_limit(services, f"signup:ip:{request.remote_addr}", 5, 3600)
+        rate_limit(services, f"signup:ip:{client_key()}", 5, 3600)
         if not services.settings.signup_enabled:
             return jsonify(error="signup disabled"), 403
         b = _body()

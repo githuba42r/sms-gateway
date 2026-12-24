@@ -112,8 +112,28 @@ def test_trust_proxy(tmp_path):
     _limited(c.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": "1.2.3.4"}))
     assert c.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": "5.6.7.8"}).status_code == 401
     # without trust_proxy the header is ignored
-    app2, *_ = make_app(tmp_path / "b" if (tmp_path / "b").mkdir() is None else tmp_path, clock)
+    other = tmp_path / "b"
+    other.mkdir()
+    app2, *_ = make_app(other, clock)
     c2 = app2.test_client()
     for i in range(20):
         c2.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": f"9.9.9.{i}"})
     _limited(c2.post("/api/v1/auth/login", json={}, headers={"X-Forwarded-For": "7.7.7.7"}))
+
+
+def test_lru_eviction_keeps_recent_keys():
+    t = Clock(0.0)
+    rl = InProcessRateLimiter(clock=t, max_keys=3)
+    for k in ("a", "b", "c"):
+        rl.allow(k, 1, 60)
+    rl.allow("a", 1, 60)           # touch a -> b is least recently used
+    rl.allow("d", 1, 60)
+    assert list(rl._hits) == ["c", "a", "d"]
+
+
+def test_ipv6_bucketed_by_slash64(env):
+    app, c, clock = env
+    for i in range(20):
+        c.post("/api/v1/auth/login", json={}, environ_base={"REMOTE_ADDR": f"2001:db8:1:2::{i + 1:x}"})
+    _limited(c.post("/api/v1/auth/login", json={}, environ_base={"REMOTE_ADDR": "2001:db8:1:2:ffff::9"}))
+    assert c.post("/api/v1/auth/login", json={}, environ_base={"REMOTE_ADDR": "2001:db8:1:3::1"}).status_code == 401

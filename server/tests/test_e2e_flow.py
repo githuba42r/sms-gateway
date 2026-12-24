@@ -62,6 +62,10 @@ def test_full_flow(tmp_path):
         assert headers["X-Signature"] == want
         events.append(headers["X-Webhook-Event"])
     assert sorted(events) == ["message.delivered", "message.sent"]
+    for _, headers, body, _ in hook.calls:
+        d = json.loads(body)
+        assert d["message"]["id"] == job_id
+        assert d["event"] == headers["X-Webhook-Event"]
 
     # inbound upload -> conversation
     r = dev.post("/api/v1/device/messages", {"messages": [
@@ -119,7 +123,34 @@ def test_setup_reachable_and_keys_created(tmp_path):
     app, *_ = make_app(tmp_path, Clock())
     r = app.test_client().get("/setup")
     assert r.status_code == 200 and b"<form" in r.data
-    mk = tmp_path / "keys" / "master.key"
+    mk, sk = tmp_path / "keys" / "master.key", tmp_path / "keys" / "server.pem"
     assert len(mk.read_bytes()) == 32 and (mk.stat().st_mode & 0o777) == 0o600
-    app2, *_ = make_app(tmp_path, Clock())     # reload keeps the same keys
-    assert mk.read_bytes() == mk.read_bytes()
+    before = (mk.read_bytes(), sk.read_bytes())
+    make_app(tmp_path, Clock())     # restart keeps the same keys
+    assert (mk.read_bytes(), sk.read_bytes()) == before
+    assert (mk.stat().st_mode & 0o777) == 0o600
+    assert sorted(p.name for p in mk.parent.iterdir()) == ["master.key", "server.pem"]   # no temp files
+
+
+def test_master_key_with_loose_permissions_refused(tmp_path):
+    import pytest
+    from smsgw.app import load_master_key
+    p = tmp_path / "m"
+    p.write_bytes(b"k" * 32)
+    p.chmod(0o640)
+    with pytest.raises(ValueError, match="group/others"):
+        load_master_key(p)
+
+
+def test_master_key_creation_race(tmp_path):
+    import threading
+    from smsgw.app import load_master_key
+    p, out = tmp_path / "k" / "m", []
+    bar = threading.Barrier(8)
+
+    def w():
+        bar.wait()
+        out.append(load_master_key(p))
+    ts = [threading.Thread(target=w) for _ in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert len(out) == 8 and len(set(out)) == 1
