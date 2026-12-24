@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -14,6 +15,7 @@ log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 60
 MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
+FCM_TOKEN_RE = re.compile(r"[^\s\x00-\x1f\x7f]{20,4096}")
 _STORED_TERMINAL = ("revoked", "unregistered", "unreachable", "blocked")
 
 
@@ -69,6 +71,22 @@ class DeviceService:
         if sims is not None:
             self._replace_sims(device, sims)
         return {"server_time": ts, "interval_s": interval or self._interval(device)}
+
+    def update_fcm_token(self, device: Device, token: Any) -> tuple[bool, bool, Device]:
+        """Stores a fresh FCM token pushed by the phone. Returns (token_changed, status_restored, fresh row). An ``unregistered``
+        device is restored to ``active`` (its offline flag re-armed); queued jobs already failed stay failed."""
+        if not isinstance(token, str) or not FCM_TOKEN_RE.fullmatch(token):
+            raise DeviceError("bad_fcm_token", "fcm_token must be 20..4096 characters without whitespace",
+                              status=422)
+        changed = token != device.fcm_token
+        if changed:
+            self._r.devices.update_fcm_token(device.id, token)
+        restored = device.status == "unregistered"
+        if restored:
+            self._r.devices.update_status(device.id, "active")
+            self._r.devices.set_offline_notified(device.id, False)
+        fresh = self._r.devices.get(device.id) or device
+        return changed, restored, fresh
 
     @staticmethod
     def _parse_sims(raw: Any) -> list[tuple[int, str, Optional[str]]]:

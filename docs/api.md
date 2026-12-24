@@ -525,6 +525,16 @@ Same confirmation rule (`{"confirm":"reset"}` or `?confirm=reset`, else `422 con
 For implementers of the Android app or other clients that act as a phone. A device first pairs, then makes **signed**
 requests.
 
+### `GET /api/v1/device/bootstrap`
+
+**public** (no authentication). The non-secret half of the pairing QR, so a phone can pair with just the server host
+and the one-time **code** (no QR scan): `200 {"v":1,"server_url":"<PUBLIC_URL>","pk":"<server public key PEM>","fcm":{"projectId","applicationId","apiKey","gcmSenderId"}?}`
+(`fcm` is absent until FCM client options are saved). This is exactly the QR payload minus `token` and `expires`
+(both come from one builder) and never contains anything secret or per-account. Sent with `Cache-Control: no-store`.
+Rate limit 60/hour per client IP (`429` + `Retry-After`). `503 {"error":"not_ready"}` if the server signing key is unavailable.
+The app fetches it from the host the user typed, then calls [`POST /api/v1/device/register`](#post-apiv1deviceregister) with `code`.
+Trust note: it is served from the host the user typed, so over plain HTTP it proves nothing; use `https`.
+
 ### `POST /api/v1/device/register`
 
 Complete pairing. **public** (the one-time token or code is the proof). Rate limits: 10/min per IP and 10 per 15 min per
@@ -559,9 +569,10 @@ Signed string (UTF-8):
 METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
 ```
 
-`METHOD` upper case; `PATH` is the request path including the query string exactly as sent (`/api/v1/device/jobs/pull`,
-or `/path?x=1`); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
-`TIMESTAMP` is the header value. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
+`METHOD` upper case; `PATH` is the request path plus query string as the server reconstructs it (`/api/v1/device/jobs/pull`,
+or `/path?x=1`; percent-decoded, see the notes below); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
+`TIMESTAMP` is the header value. See [Notes for client implementers](#notes-for-client-implementers) for exactly which
+path string the server signs. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
 revoked/unregistered device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature). The reply never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
 
 ### `POST /api/v1/device/jobs/pull`
@@ -606,6 +617,38 @@ newer SMS when answering a `sync` doorbell.
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
 the device's SIM list. `200 {"server_time", "interval_s"}`. An `unreachable` device returns to `active`. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
+
+### `PUT /api/v1/device/fcm-token`
+
+**device** (repair-path variant). Body `{"fcm_token": "<20..4096 chars, no whitespace or control characters>"}`. Replaces the
+FCM registration token the server rings. `200 {"ok":true,"status":"<online|stale|unreachable>"}`; the token is
+never echoed. Idempotent: an unchanged token returns `200` and writes nothing (no audit entry).
+
+Status rules: unlike every other device endpoint this one **also accepts an `unregistered` device** (the server marked it
+when FCM said the token was gone; refusing it would make recovery impossible). On success an `unregistered` device returns
+to `active` and its offline notification re-arms; queued jobs that were already failed `device_unregistered` stay failed.
+`revoked`, `blocked`, `disabled`, `pending` devices, devices whose owner account is not `active`, unknown devices, a bad
+signature or a stale timestamp all get the generic `401 {"error":"device authentication failed"}`. An `unreachable` device
+stays `unreachable` until its next heartbeat.
+
+Errors: `400` body not a JSON object; `422 bad_fcm_token` (missing, not a string, length outside 20..4096, whitespace or
+control characters); `429 rate_limited` (10 per hour per device, `Retry-After`). Audited as `device.fcm_token.update`
+(device id and `changed=true|false`, never the token).
+
+## Notes for client implementers
+
+- **Signed path.** The server signs Werkzeug's `request.full_path` (percent-**decoded**, query string included, trailing
+  `?` stripped) and ignores any `SCRIPT_NAME` prefix. A `server_url` that has a sub-path (`https://host/sms`) or encoded
+  characters in the path will therefore fail verification; serve the API at the root of its own host and sign the path
+  after decoding.
+- **Clock skew.** Requests must be within 300 s of server time. Clients may correct their clock offset from the response
+  `Date` header of any call (a `401` included) and retry once.
+- **Unregistered repair.** If the server marked the device `unregistered`, every endpoint except
+  `PUT /api/v1/device/fcm-token` answers `401`. A client that gets `401` on heartbeat should compare its current FCM token with
+  the one it last registered, push it with `PUT /api/v1/device/fcm-token`, then retry the heartbeat.
+- **Token refresh is the client's job.** Firebase never calls `onNewToken` for a *named* `FirebaseApp` (the Android app uses
+  one). The client must compare its current FCM token with the last registered one on every start and heartbeat, and push
+  the new one itself.
 
 ## Doorbell (FCM push)
 

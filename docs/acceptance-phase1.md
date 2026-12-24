@@ -250,7 +250,7 @@ Prerequisites: the Android debug build `com.a42r.smsgateway` is installed on the
 - [ ] In the web UI the Devices list now shows the phone (name like "Samsung SM-S931B") with its SIMs; reload if needed.
 - [ ] Re-use check: tap Unpair in the app, then try scanning the SAME QR code again. The app must show "already used or has expired" (HTTP 410), not a second device.
 - [ ] Expired check: wait 15 minutes on a fresh code and scan. The app shows "pairing code has expired".
-- [ ] Manual path: create a new code, tap "Enter code manually" and paste the pairing text (a short code alone cannot tell the phone the server address, key or push options). Pairing succeeds as above.
+- [ ] Manual path: create a new code, tap "Enter code manually" and paste the pairing text (a short code alone cannot tell the phone the server address, key or push options). Pairing succeeds as above. Where the app offers host + code (server side ready: `GET /api/v1/device/bootstrap` serves the server key and push options publicly), enter `https://sms.dev.z42z.com` and the 8-character code instead; pairing succeeds as above.
 - [ ] Unpair: tap Unpair and confirm. The app returns to the Pair screen. The device is NOT removed from the server by this: remove it in Devices in the web UI.
 - [ ] Error text check: with Wi-Fi and mobile data off, pair attempts show "Cannot reach the server".
 

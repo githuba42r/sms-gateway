@@ -30,6 +30,16 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
         return jsonify(token=qr.token, code=qr.code, payload_json=qr.payload_json,
                        expires=qr.expires)
 
+    @bp.get("/api/v1/device/bootstrap")
+    def bootstrap():
+        """Public: the non-secret half of the pairing QR, so an app can pair with host + one-time code."""
+        rate_limit(services, f"bootstrap:ip:{client_key()}", 60, 3600)
+        if services.pairing is None:
+            return jsonify(error="not_ready"), 503
+        resp = jsonify(services.pairing.public_payload())
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     @bp.post("/api/v1/device/register")
     def register():
         rate_limit(services, f"register:ip:{client_key()}", 10, 60)
@@ -112,5 +122,25 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
                 return jsonify(devsvc.heartbeat(g.device, b))
             except DeviceError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
+
+        # Repair path: the ONLY device route that also accepts an `unregistered` device (see deviceauth).
+        rauth = require_device(services.device_auth, services.now, allow_unregistered=True)
+
+        @bp.put("/api/v1/device/fcm-token")
+        @rauth
+        def put_fcm_token():
+            rate_limit(services, f"fcmtoken:dev:{g.device.id}", 10, 3600)
+            b = request.get_json(silent=True)
+            if not isinstance(b, dict):
+                return jsonify(error="JSON object body required"), 400
+            try:
+                changed, restored, dev = devsvc.update_fcm_token(g.device, b.get("fcm_token"))
+            except DeviceError as e:
+                return jsonify(error=e.code, detail=e.detail), e.status
+            if changed or restored:
+                services.audit.record(g.device.account_id, "device.fcm_token.update", "device", dev.id,
+                                      f"changed={'true' if changed else 'false'}"
+                                      + (" restored=true" if restored else ""))
+            return jsonify(ok=True, status=devsvc.status(dev, services.now()))
 
     return bp

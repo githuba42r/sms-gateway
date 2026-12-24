@@ -130,12 +130,17 @@ class PairingService:
                 continue
         else:  # pragma: no cover
             raise RuntimeError("could not allocate a pairing code")
-        payload: dict[str, Any] = {"v": 1, "server_url": self._server_url, "pk": self._pem,
-                                   "token": token, "expires": expires}
+        payload = self.public_payload()
+        payload.update(token=token, expires=expires)
+        return PairingQr(token, code, json.dumps(payload, separators=(",", ":")), expires)
+
+    def public_payload(self) -> dict[str, Any]:
+        """The non-secret part of the QR payload (also served by GET /device/bootstrap): one builder, no drift."""
+        payload: dict[str, Any] = {"v": 1, "server_url": self._server_url, "pk": self._pem}
         fcm = self._fcm_options()
         if fcm:
             payload["fcm"] = fcm
-        return PairingQr(token, code, json.dumps(payload, separators=(",", ":")), expires)
+        return payload
 
     def _fcm_options(self) -> Optional[dict]:
         raw = self._r.settings.get("fcm_client_options")

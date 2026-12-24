@@ -23,7 +23,8 @@ ROUTES = {
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
     ("GET", "/static/<path:filename>"): "public",
     # ---- device (signature auth) ----
-    ("POST", "/api/v1/device/register"): "public",
+    ("POST", "/api/v1/device/register"): "public", ("GET", "/api/v1/device/bootstrap"): "public",
+    ("PUT", "/api/v1/device/fcm-token"): "device",
     ("POST", "/api/v1/device/heartbeat"): "device", ("POST", "/api/v1/device/jobs/pull"): "device",
     ("POST", "/api/v1/device/jobs/<job_id>/report"): "device", ("POST", "/api/v1/device/messages"): "device",
     ("GET", "/api/v1/device/sync-cursor"): "device",
