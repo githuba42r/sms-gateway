@@ -34,6 +34,7 @@ SECURITIES = ("starttls", "ssl", "none")
 DEFAULT_PORTS = {"starttls": 587, "ssl": 465, "none": 25}
 SMTP_TIMEOUT_S = 10
 SEND_DEADLINE_S = 15                # hard wall-clock limit for one outbox send (the socket is shut down after it)
+CONNECT_TIMEOUT_S = 5               # connect/banner/TLS-handshake phase of one send (abort() cannot reach it)
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 MAX_ATTEMPTS = 3
 BACKOFF_S = (60, 300)
@@ -115,10 +116,13 @@ class SmtpMailer:
         if not self._insecure_auth_ok():
             raise ValueError("refusing to send credentials without TLS to a non-local host")
         ctx = self._ctx or ssl.create_default_context()
+        ct = min(self._timeout, CONNECT_TIMEOUT_S)          # the constructor connects and reads the banner
         if c.security == "ssl":
-            smtp = smtplib.SMTP_SSL(c.host, c.port, local_hostname=self._local, timeout=self._timeout, context=ctx)
+            smtp = smtplib.SMTP_SSL(c.host, c.port, local_hostname=self._local, timeout=ct, context=ctx)
         else:
-            smtp = smtplib.SMTP(c.host, c.port, local_hostname=self._local, timeout=self._timeout)
+            smtp = smtplib.SMTP(c.host, c.port, local_hostname=self._local, timeout=ct)
+        if smtp.sock is not None:
+            smtp.sock.settimeout(self._timeout)             # the rest of the conversation may use the full timeout
         self._smtp = smtp
         with smtp:
             if c.security == "starttls":
@@ -160,9 +164,12 @@ def config_from_env(settings) -> Optional[SmtpConfig]:
 
 
 def _send_with_deadline(mailer, *args) -> None:
-    """Runs ``mailer.send`` in a worker thread and gives up after ``SEND_DEADLINE_S`` of wall-clock time: the
-    mailer's socket is shut down (``abort``) and TimeoutError raised, so one slow server cannot outlive the
-    scheduler lease. (SMTP's own 10 s timeouts apply per socket operation, not to the whole conversation.)"""
+    """Runs ``mailer.send`` in a worker thread and gives up after ``SEND_DEADLINE_S`` of wall-clock time:
+    TimeoutError is raised and, once connected, the mailer's socket is shut down (``abort``), so a slow server
+    cannot hold the scheduler lease much longer. Limits: ``abort`` cannot reach the connect/banner phase (that
+    phase has its own ``CONNECT_TIMEOUT_S`` socket timeout, so a hang there outlives the deadline by at most
+    that), and a send that was already accepted by the server may still complete after we gave up, so the
+    retry can deliver a DUPLICATE. SMTP's per-operation timeouts do not bound the whole conversation."""
     box: list = []
 
     def run():

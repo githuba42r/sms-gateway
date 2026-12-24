@@ -32,6 +32,7 @@ class Account:
     email: Optional[str] = None
     email_norm: Optional[str] = None        # lower-cased; unique (NULL allowed, many accounts have none)
     email_verified: bool = False
+    activated_ts: Optional[int] = None      # set once when the account first becomes active
 
 
 @dataclass(frozen=True)
@@ -183,15 +184,16 @@ class AccountRepo(Protocol):
     def set_email(self, account_id: str, email: str, *, verified: bool) -> None: ...  # raises Conflict
     def set_status_if(self, account_id: str, expected: str, new: str) -> bool: ...  # CAS
     def delete_if_status(self, account_id: str, status: str) -> bool: ...  # remove only while in that status
-    # invited -> active in one UPDATE (CAS on status); sets the password and/or links the external id and marks
-    # the (invited, so admin-supplied) email verified because the invite / Google proof just demonstrated control
+    # invited -> active in one UPDATE (CAS on status); sets the password and/or links the external id; the email
+    # is marked verified only if the caller says so (an emailed invitation or Google's verified identical email)
     def activate_invited(self, account_id: str, *, password_hash: Optional[str],
                          external_id: Optional[str], email_verified: bool) -> bool: ...
-    # delete one account that holds ``email_norm`` iff its status is in ``statuses`` and it was created at or
-    # before ``created_before`` (its tokens go in the same transaction); True if something was deleted
+    # delete the never-used account holding ``email_norm``: status unverified/rejected (``statuses`` can only
+    # narrow that), activated_ts NULL, no devices/jobs/messages/webhooks/tokens, created at or before
+    # ``created_before``; its tokens go in the same transaction. active/disabled/invited are never touched.
     def reclaim_email(self, email_norm: str, statuses: Sequence[str], created_before: int) -> bool: ...
-    # housekeeping: delete unverified accounts created at/before ``unverified_before`` (+tokens) and clear the
-    # email of rejected accounts; returns (deleted, cleared)
+    # housekeeping with the same never-used guard: delete unverified accounts created at/before
+    # ``unverified_before`` (+tokens) and clear the email of never-used rejected accounts; returns (deleted, cleared)
     def purge_stale(self, unverified_before: int) -> tuple[int, int]: ...
     def get(self, account_id: str) -> Optional[Account]: ...
     def by_username(self, username: str) -> Optional[Account]: ...
@@ -227,6 +229,7 @@ class AccountTokenRepo(Protocol):
     def consume(self, token_hash: str, kinds: Sequence[str], now: int) -> Optional[AccountToken]: ...  # atomic single use
     # consume the live (unused, unexpired) token of (account, kind) without knowing its secret
     def consume_live_for_account(self, account_id: str, kind: str, now: int) -> Optional[AccountToken]: ...
+    def unconsume(self, token_id: str) -> None: ...  # undo a consume whose follow-up step failed
     def revoke(self, account_id: str, kind: str, now: int) -> None: ...
     def delete_for_account(self, account_id: str) -> None: ...
 

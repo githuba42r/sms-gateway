@@ -10,7 +10,7 @@ Conventions
 * Booleans are portable ``Boolean``; JSON-ish lists use ``JSON``.
 * Enumerations are stored as short strings:
     accounts.role   admin | user
-    accounts.status pending | active | disabled | rejected | invited | unverified
+    accounts.status pending | active | disabled (was active, admin-disabled) | rejected (never active) | invited | unverified
     devices.status  pending | active | unreachable | unregistered | revoked | disabled
     jobs.state      queued | leased | sent | delivered | failed | expired | unknown
     messages.direction in | out
@@ -47,6 +47,8 @@ accounts = Table(
     Column("email", String(254)),
     Column("email_norm", String(254)),
     Column("email_verified", Boolean, nullable=False, server_default=false()),
+    # set once, when the account first becomes active; displacement/purge only ever touch accounts where it is NULL
+    Column("activated_ts", BigInteger),
     Index("uq_accounts_email_norm", "email_norm", unique=True),
 )
 

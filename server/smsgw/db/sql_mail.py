@@ -41,6 +41,9 @@ class SqlAccountTokenRepo(Base):
                 return None
         return self._one(AccountToken, select(t).where(t.c.id == row[0]))
 
+    def unconsume(self, token_id):
+        self._exec(update(s.account_tokens).where(s.account_tokens.c.id == token_id).values(used_ts=None))
+
     def revoke(self, account_id, kind, now):
         t = s.account_tokens
         self._exec(update(t).where(t.c.account_id == account_id, t.c.kind == kind, t.c.used_ts.is_(None))

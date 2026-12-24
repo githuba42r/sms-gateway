@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from sqlalchemy import delete, false, func, insert, or_, select, update
+from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 
 from . import schema as s
 from .repos import Account, Conflict, Device, EmailTaken, Sim
@@ -14,9 +14,10 @@ class SqlAccountRepo(Base):
     def create(self, username, *, role="user", status="pending", external_id=None,
                password_hash=None, now=None, email=None, email_verified=False) -> Account:
         norm = email.strip().lower() if email else None
+        created = now if now is not None else now_s()
         a = Account(id=new_id(), username=username, role=role, status=status,
                     external_id=external_id, password_hash=password_hash,
-                    created_ts=now if now is not None else now_s(),
+                    created_ts=created, activated_ts=created if status == "active" else None,
                     email=email.strip() if email else None, email_norm=norm,
                     email_verified=bool(email_verified))
         t = s.accounts
@@ -60,37 +61,54 @@ class SqlAccountRepo(Base):
 
     def set_status_if(self, account_id, expected, new) -> bool:
         t = s.accounts
-        return self._exec(update(t).where(t.c.id == account_id, t.c.status == expected).values(status=new)) == 1
+        vals = {"status": new}
+        if new == "active":
+            vals["activated_ts"] = func.coalesce(t.c.activated_ts, now_s())
+        return self._exec(update(t).where(t.c.id == account_id, t.c.status == expected).values(**vals)) == 1
 
     def delete_if_status(self, account_id, status) -> bool:
         t = s.accounts
         return self._exec(delete(t).where(t.c.id == account_id, t.c.status == status)) == 1
 
+    @staticmethod
+    def _never_used():
+        """SQL guard shared by displacement and purge: never active and owning nothing."""
+        t = s.accounts
+        return [t.c.activated_ts.is_(None)] + [
+            ~exists().where(tbl.c.account_id == t.c.id)
+            for tbl in (s.devices, s.jobs, s.messages, s.webhooks, s.api_tokens)]
+
     def reclaim_email(self, email_norm, statuses, created_before) -> bool:
         t = s.accounts
+        allowed = sorted(set(statuses) & {"unverified", "rejected"})
+        if not allowed:
+            return False
         with self.engine.begin() as c:
             ids = [r[0] for r in c.execute(select(t.c.id).where(
-                t.c.email_norm == email_norm, t.c.status.in_(list(statuses)), t.c.created_ts <= created_before))]
+                t.c.email_norm == email_norm, t.c.status.in_(allowed), t.c.created_ts <= created_before,
+                *self._never_used()))]
             for i in ids:
                 c.execute(delete(s.account_tokens).where(s.account_tokens.c.account_id == i))
-                c.execute(delete(t).where(t.c.id == i, t.c.status.in_(list(statuses))))
+                c.execute(delete(t).where(t.c.id == i, t.c.status.in_(allowed), *self._never_used()))
         return bool(ids)
 
     def purge_stale(self, unverified_before) -> tuple[int, int]:
         t = s.accounts
         with self.engine.begin() as c:
-            ids = [r[0] for r in c.execute(select(t.c.id).where(t.c.status == "unverified",
-                                                                 t.c.created_ts <= unverified_before))]
+            ids = [r[0] for r in c.execute(select(t.c.id).where(
+                t.c.status == "unverified", t.c.created_ts <= unverified_before, *self._never_used()))]
             for i in ids:
                 c.execute(delete(s.account_tokens).where(s.account_tokens.c.account_id == i))
-                c.execute(delete(t).where(t.c.id == i, t.c.status == "unverified"))
-            cleared = c.execute(update(t).where(t.c.status == "rejected", t.c.email_norm.is_not(None))
+                c.execute(delete(t).where(t.c.id == i, t.c.status == "unverified", *self._never_used()))
+            cleared = c.execute(update(t).where(t.c.status == "rejected", t.c.email_norm.is_not(None),
+                                                *self._never_used())
                                 .values(email=None, email_norm=None, email_verified=False)).rowcount
         return len(ids), cleared
 
     def activate_invited(self, account_id, *, password_hash, external_id, email_verified) -> bool:
         t = s.accounts
-        vals = {"status": "active", "email_verified": bool(email_verified)}
+        vals = {"status": "active", "email_verified": bool(email_verified),
+                "activated_ts": func.coalesce(t.c.activated_ts, now_s())}
         if password_hash is not None:
             vals["password_hash"] = password_hash
         if external_id is not None:
@@ -111,7 +129,12 @@ class SqlAccountRepo(Base):
     def _set(self, account_id, **values):
         self._exec(update(s.accounts).where(s.accounts.c.id == account_id).values(**values))
 
-    def set_status(self, account_id, status): self._set(account_id, status=status)
+    def set_status(self, account_id, status):
+        t = s.accounts
+        if status == "active":      # remember that the account was ever active (never overwritten)
+            self._set(account_id, status=status, activated_ts=func.coalesce(t.c.activated_ts, now_s()))
+        else:
+            self._set(account_id, status=status)
     def set_role(self, account_id, role): self._set(account_id, role=role)
     def set_password_hash(self, account_id, password_hash): self._set(account_id, password_hash=password_hash)
     def set_default_device(self, account_id, device_id): self._set(account_id, default_device_id=device_id)

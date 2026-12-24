@@ -163,11 +163,13 @@ class FirebaseIdentity:
             return None
         # the invitation must still be live (7-day lifetime, not revoked/replaced): consume it atomically first.
         # An expired or revoked invitation is simply "not linkable" (the caller answers a generic 403).
-        if self._tokens is None or self._tokens.consume_live_for_account(cand.id, "invite", int(self._now())) is None:
+        tok = None if self._tokens is None else self._tokens.consume_live_for_account(cand.id, "invite", int(self._now()))
+        if tok is None:
             return None
         try:
             won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid, email_verified=True)
         except Conflict:
+            self._tokens.unconsume(tok.id)                  # a failed activation must not burn the invitation
             return None
         if not won:
             return self._accounts.by_external_id(uid)       # lost a race to another sign-in
@@ -255,7 +257,10 @@ class AccountService:
                       if a.role == "admin" and a.status == "active" and a.id != acct.id]
             if not others:
                 raise LastAdmin()
-        return self._set_status(account_id, "rejected")
+        # never-active accounts are "rejected"; an account that was active is "disabled" (its data is real:
+        # only "unverified"/never-used "rejected" accounts may ever be displaced or purged)
+        was_active = acct is not None and (acct.status in ("active", "disabled") or acct.activated_ts is not None)
+        return self._set_status(account_id, "disabled" if was_active else "rejected")
 
     def _set_status(self, account_id: str, status: str) -> bool:
         if self._accounts.get(account_id) is None:

@@ -28,6 +28,17 @@
         SG.api("DELETE", "/api/v1/admin/users/" + u.id + "/invite").then(function (r) { done(r, "Invitation revoked."); load(); });
       } }));
     }
+    if (u.status === "active") {
+      cell.appendChild(SG.el("button", { type: "button", class: "small danger", text: "Disable account", onclick: function () {
+        if (!window.confirm("Disable " + SG.clean(u.username) + "? They can no longer sign in; their data is kept.")) { return; }
+        SG.api("POST", "/api/v1/admin/accounts/" + u.id + "/reject", {}).then(function (r) { done(r, "Account disabled."); load(); });
+      } }));
+    }
+    if (u.status === "disabled" || u.status === "rejected") {
+      cell.appendChild(SG.el("button", { type: "button", class: "small secondary", text: u.status === "disabled" ? "Re-enable" : "Approve", onclick: function () {
+        SG.api("POST", "/api/v1/admin/accounts/" + u.id + "/approve", {}).then(function (r) { done(r, "Account enabled."); load(); });
+      } }));
+    }
     if (u.totp_enabled) {
       cell.appendChild(SG.el("button", { type: "button", class: "small danger", text: "Disable two-factor", onclick: function () {
         if (!window.confirm("Turn off two-factor authentication for " + SG.clean(u.username) + "? This is logged.")) { return; }

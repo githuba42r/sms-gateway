@@ -146,3 +146,85 @@ def test_reclaim_email_and_purge_stale_repo_ops(repos):
     assert repos.accounts.get(rej.id).email_norm is None and repos.accounts.get(act.id).email_norm == "a@example.com"
     assert repos.accounts.purge_stale(unverified_before=500) == (1, 0)
     assert repos.accounts.get(young.id) is None
+
+
+# ---- fix round 2: never touch accounts that were ever active or have data ----
+from smsgw.db.repos import Device  # noqa: E402
+
+
+def _dev(repos, acct, did):
+    repos.devices.create(Device(id=did, account_id=acct.id, name="P", created_ts=1))
+
+
+def test_activated_ts_is_set_once_when_an_account_first_becomes_active(repos):
+    p = repos.accounts.create("p", status="pending", now=10)
+    assert repos.accounts.get(p.id).activated_ts is None
+    repos.accounts.set_status(p.id, "active")
+    first = repos.accounts.get(p.id).activated_ts
+    assert first is not None
+    repos.accounts.set_status(p.id, "disabled")
+    repos.accounts.set_status(p.id, "active")
+    assert repos.accounts.get(p.id).activated_ts == first
+    assert repos.accounts.create("a", status="active", now=7).activated_ts == 7
+    u = repos.accounts.create("u", status="unverified", now=5)
+    assert repos.accounts.set_status_if(u.id, "unverified", "active")
+    assert repos.accounts.get(u.id).activated_ts is not None
+    i = repos.accounts.create("i", status="invited", now=5)
+    repos.accounts.activate_invited(i.id, password_hash="h", external_id=None, email_verified=False)
+    assert repos.accounts.get(i.id).activated_ts is not None
+
+
+def test_reclaim_and_purge_never_touch_active_disabled_invited_or_used_accounts(repos):
+    far = 10**9
+    dis = repos.accounts.create("dis", status="disabled", email="dis@example.com", now=1)
+    _dev(repos, dis, "d-dis")
+    ever = repos.accounts.create("ever", status="active", email="ever@example.com", password_hash="h", now=1)
+    repos.accounts.set_status(ever.id, "rejected")                        # legacy: a disabled-by-reject account
+    rej_dev = repos.accounts.create("rejdev", status="rejected", email="rd@example.com", now=1)
+    _dev(repos, rej_dev, "d-rej")
+    inv = repos.accounts.create("inv", status="invited", email="inv@example.com", now=1)
+    squat = repos.accounts.create("squat", status="rejected", email="sq@example.com", now=1)
+    for e in ("dis", "ever", "rd", "inv"):
+        assert repos.accounts.reclaim_email(e + "@example.com", ("unverified", "rejected", "disabled", "active", "invited"), far) is False
+    assert repos.accounts.get(dis.id) and repos.accounts.get(ever.id) and repos.accounts.get(rej_dev.id) and repos.accounts.get(inv.id)
+    assert repos.accounts.purge_stale(unverified_before=far) == (0, 1)       # only the never-active squatter's email
+    assert repos.accounts.get(squat.id).email_norm is None
+    for a, e in ((dis, "dis"), (ever, "ever"), (rej_dev, "rd")):
+        assert repos.accounts.get(a.id).email_norm == e + "@example.com"
+    assert repos.accounts.get(dis.id).status == "disabled"
+    assert repos.devices.get("d-dis") and repos.devices.get("d-rej")        # nothing cascaded
+    assert repos.accounts.reclaim_email("sq@example.com", ("rejected",), far) is False   # email already cleared
+    squat2 = repos.accounts.create("squat2", status="rejected", email="sq2@example.com", now=1)
+    assert repos.accounts.reclaim_email("sq2@example.com", ("rejected",), far) is True
+    assert repos.accounts.get(squat2.id) is None
+
+
+def test_unconsume_restores_a_burned_token(repos, account):
+    repos.account_tokens.issue(account.id, "invite", "h", expires_ts=900, now=100)
+    t = repos.account_tokens.consume_live_for_account(account.id, "invite", 150)
+    assert repos.account_tokens.consume("h", ("invite",), now=151) is None
+    repos.account_tokens.unconsume(t.id)
+    assert repos.account_tokens.consume("h", ("invite",), now=152) is not None
+
+
+def test_migration_0005_converts_rejected_accounts_with_data_to_disabled(db_url):
+    from alembic import command
+    from sqlalchemy import text
+    from smsgw.db.engine import alembic_config, make_engine
+    cfg = alembic_config(db_url)
+    command.upgrade(cfg, "0004")
+    eng = make_engine(db_url)
+    with eng.begin() as c:
+        for i, (name, status) in enumerate([("act", "active"), ("rejdev", "rejected"), ("rejnone", "rejected"),
+                                            ("pend", "pending")]):
+            c.execute(text("insert into accounts (id, username, role, status, failed_logins, created_ts, totp_enabled,"
+                           " email_verified) values (:i, :u, 'user', :s, 0, 50, false, false)"),
+                      {"i": f"id{i}", "u": name, "s": status})
+        c.execute(text("insert into devices (id, account_id, name, status, offline_notified, created_ts)"
+                       " values ('dv', 'id1', 'P', 'active', false, 1)"))
+    command.upgrade(cfg, "head")
+    with eng.connect() as c:
+        rows = {r[0]: (r[1], r[2]) for r in c.execute(text("select username, status, activated_ts from accounts"))}
+    eng.dispose()
+    assert rows["act"] == ("active", 50) and rows["rejdev"] == ("disabled", 50)
+    assert rows["rejnone"] == ("rejected", None) and rows["pend"] == ("pending", None)
