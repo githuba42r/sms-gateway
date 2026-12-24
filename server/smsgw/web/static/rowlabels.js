@@ -2,8 +2,8 @@
 // accessible name must be unique within its page and use the words the row shows.
 (function (root) {
   "use strict";
-  // An unlabelled token is shown (and named) with the last four characters of its id, so two of them are never identical.
-  function ref(t) { return "ref " + String(t.id || "").slice(-4); }
+  // An unlabelled token is shown (and named) with the last six characters of its id, so two of them are never identical.
+  function ref(t) { return "ref " + String(t.id || "").slice(-6); }
   function tokenShownLabel(t) { return t.label || "(no label, " + ref(t) + ")"; }
   // "Revoke token CI, created <date>, scopes send, device Pixel": the created date tells unlabelled tokens apart.
   function tokenRevokeLabel(t, fmt, devNames, clean) {

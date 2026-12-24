@@ -388,14 +388,14 @@ def test_busy_states_announce_through_an_aria_live_region():
     """setBusy(btn, true, "message") writes to #sg-live; every busy caller outside admin_fcm (which has its own status line) passes one."""
     assert 'id="sg-live"' in (TEMPLATES / "base.html").read_text() and 'aria-live="polite"' in (TEMPLATES / "base.html").read_text()
     assert "announce(" in (STATIC / "app.js").read_text()
+    start = re.compile(r"SG\.setBusy\(\s*\w+\s*,\s*(?:true|!!b)\b")           # a call that turns busy ON
+    with_message = re.compile(start.pattern + r'\s*,\s*"[^"]+"\s*\)')              # ... and passes a string message
     bad = []
     for f in sorted(STATIC.glob("*.js")):
         if f.name in ("app.js", "admin_fcm.js", "icons.js"):
             continue
-        for m in re.finditer(r"SG\.setBusy\(([^;]*)\);", f.read_text()):
-            args = m.group(1)
-            if not args.rstrip().endswith("false") and not re.search(r",\s*\"[^\"]+\"\s*$", args.split("}")[0]) and "!!b" not in args:
-                bad.append(f"{f.name}: setBusy({args})")
-            if "!!b" in args and not re.search(r'"[A-Z][^"]+"', args):
-                bad.append(f"{f.name}: setBusy({args}) has no message")
+        text = f.read_text()
+        for m in start.finditer(text):
+            if not with_message.match(text, m.start()):
+                bad.append(f"{f.name}: {text[m.start():m.start() + 70]!r} has no message")
     assert not bad, bad

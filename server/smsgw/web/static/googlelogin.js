@@ -27,7 +27,7 @@
   }
   var SERVER = {
     pending_approval: "Your account is waiting for administrator approval.",
-    signup_disabled: "Signups are closed and this Google account has no invitation. Open your invitation link and choose Continue with Google, or ask an admin to invite this address.",
+    signup_disabled: "Signups are closed and this Google account has no invitation. Open your invitation link and press the Google button, or ask an admin to invite this address.",
     google_email_unverified: "Google has not verified the email address of this Google account, so it cannot be used to accept an invitation. Verify the address with Google or choose another Google account.",
     invitation_expired: "This invitation is no longer valid (it was already used, replaced, revoked or has expired). Ask an administrator to send a new invitation.",
     setup_required: "This server has not been set up yet."
@@ -37,7 +37,7 @@
   function serverMessage(code, data) {
     if (code === "signup_disabled" && data && typeof data.google_email === "string" && data.google_email) {
       return "You signed in as " + data.google_email + ". Signups are closed and this Google account has no " +
-        "invitation. Open your invitation link and choose Continue with Google, or ask an admin to invite this address.";
+        "invitation. Open your invitation link and press the Google button, or ask an admin to invite this address.";
     }
     return SERVER[code] || "Sign in failed.";
   }

@@ -84,3 +84,57 @@ test("tooltip position: never leaves the viewport for any button position", () =
     assert.ok(inside(p, tip, VP), JSON.stringify([x, y, p]));
   }
 });
+
+// Task 38: tooltip visibility state machine (WCAG 1.4.13 dismissible / hoverable / persistent; no bubble after a click).
+const run = (...evs) => evs.reduce((s, e) => I.tipReduce(s, e), I.tipInit());
+const A = { id: "a" }, B = { id: "b" };
+test("tip: hover shows, leaving keeps it through the grace period, then the timer hides it", () => {
+  let s = run({ type: "enter", node: A });
+  assert.strictEqual(s.visible, true);
+  s = I.tipReduce(s, { type: "leave" });
+  assert.strictEqual(s.visible, true); assert.strictEqual(s.pending, true);
+  s = I.tipReduce(s, { type: "timer" });
+  assert.strictEqual(s.visible, false); assert.strictEqual(s.target, null);
+});
+test("tip: the pointer moving onto the bubble within the grace period keeps it (hoverable)", () => {
+  let s = run({ type: "enter", node: A }, { type: "leave" }, { type: "enter" });
+  assert.strictEqual(s.visible, true); assert.strictEqual(s.target, A);
+  s = I.tipReduce(s, { type: "timer" });
+  assert.strictEqual(s.visible, true);                             // a stale timer cannot hide a hovered bubble
+  s = I.tipReduce(I.tipReduce(s, { type: "leave" }), { type: "timer" });
+  assert.strictEqual(s.visible, false);
+});
+test("tip: a click hides it and it stays hidden while the pointer is still on the button", () => {
+  let s = run({ type: "enter", node: A }, { type: "click" });
+  assert.strictEqual(s.visible, false);
+  s = I.tipReduce(s, { type: "enter", node: A });                  // pointer jiggles over the button's icon
+  assert.strictEqual(s.visible, false);
+  s = I.tipReduce(I.tipReduce(s, { type: "leave" }), { type: "enter", node: A });
+  assert.strictEqual(s.visible, true);                             // leaving and returning re-arms it
+});
+test("tip: mouse-click focus (not :focus-visible) never pins the bubble; keyboard focus does", () => {
+  let s = run({ type: "enter", node: A }, { type: "focus", node: A, visible: false }, { type: "leave" }, { type: "timer" });
+  assert.strictEqual(s.visible, false);
+  s = run({ type: "focus", node: A, visible: true });
+  assert.strictEqual(s.visible, true);
+  s = I.tipReduce(I.tipReduce(s, { type: "enter", node: A }), { type: "leave" });
+  assert.strictEqual(s.visible, true);                             // keyboard focus keeps it after the pointer leaves
+  assert.strictEqual(I.tipReduce(s, { type: "blur" }).visible, false);
+});
+test("tip: Escape dismisses it until focus or pointer leaves", () => {
+  let s = run({ type: "focus", node: A, visible: true }, { type: "escape" });
+  assert.strictEqual(s.visible, false);
+  assert.strictEqual(I.tipReduce(s, { type: "focus", node: A, visible: true }).visible, false);   // same focus, still dismissed
+  s = I.tipReduce(I.tipReduce(s, { type: "blur" }), { type: "focus", node: A, visible: true });
+  assert.strictEqual(s.visible, true);
+});
+test("tip: a removed trigger (re-rendered table) hides it and resets", () => {
+  const s = run({ type: "enter", node: A }, { type: "gone" });
+  assert.deepStrictEqual(s, I.tipInit());
+});
+test("tip: moving to another button switches target; unknown events change nothing", () => {
+  let s = run({ type: "enter", node: A }, { type: "leave" }, { type: "enter", node: B });
+  assert.strictEqual(s.target, B); assert.strictEqual(s.visible, true);
+  assert.deepStrictEqual(I.tipReduce(s, { type: "nope" }), s);
+  assert.strictEqual(I.TIP_GRACE_MS > 50 && I.TIP_GRACE_MS < 500, true);
+});

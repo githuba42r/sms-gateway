@@ -149,3 +149,8 @@ def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
     pair = mc.post("/api/v1/devices/pair", headers=mcsrf).json
     assert "fcm" not in json.loads(pair["payload_json"])
     assert c.delete("/api/v1/admin/fcm", headers=csrf, json={"confirm": "reset"}).status_code == 200   # idempotent
+
+
+def test_guide_names_the_google_button_by_its_visible_word():
+    html = (TEMPLATES / "firebase_guide.html").read_text()
+    assert "Continue with Google" not in html and "<strong>Google</strong>" in html

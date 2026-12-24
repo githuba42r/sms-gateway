@@ -99,18 +99,27 @@
   // from the trigger's data-tip and placed by the DOM-free I.tipPosition so it stays inside the viewport. Shown on hover and on
   // keyboard focus (:focus-visible), hidden on pointer/focus leave and Escape, repositioned on scroll and resize (WCAG 1.4.13: dismissible,
   // hoverable, persistent). Positions are set through the CSSOM (element.style.left/top), which a strict style-src allows.
-  var tipEl = null, tipFor = null, tipDismissed = null;
+  // Visibility is the pure state machine I.tipReduce (tested in node): hover or keyboard focus shows, a short grace timer bridges the
+  // gap between button and bubble so the pointer can reach it, click / Escape dismiss it, and a re-rendered (disconnected) trigger
+  // removes it. A mouse click leaves focus on the button but that is not :focus-visible, so it never pins the bubble.
+  var tipEl = null, tipFor = null, tipSt = I.tipInit(), tipTimer = null;
   function tipNode() {
     if (!tipEl) {
       tipEl = el("div", { class: "sg-tip", id: "sg-tip", "aria-hidden": "true", hidden: true });
-      tipEl.addEventListener("pointerleave", function (e) { if (!tipFor || e.relatedTarget !== tipFor) { hideTip(); } });
+      tipEl.addEventListener("pointerenter", function () { tipSend({ type: "enter" }); });
+      tipEl.addEventListener("pointerleave", function () { tipSend({ type: "leave" }); });
       document.body.appendChild(tipEl);
     }
     return tipEl;
   }
   function hideTip() { if (tipEl) { tipEl.hidden = true; } tipFor = null; }
+  function tipSend(ev) {
+    tipSt = I.tipReduce(tipSt, ev);
+    if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+    if (tipSt.pending) { tipTimer = setTimeout(function () { tipTimer = null; tipSend({ type: "timer" }); }, I.TIP_GRACE_MS); }
+    if (tipSt.visible && tipSt.target) { showTip(tipSt.target); } else { hideTip(); }
+  }
   function showTip(btn) {
-    if (btn === tipDismissed) { return; }
     var text = btn.getAttribute("data-tip");
     if (!text || btn.classList.contains("has-text")) { hideTip(); return; }       // a visible word needs no bubble
     var t = tipNode();
@@ -123,27 +132,29 @@
   }
   function tipTarget(e) { return e.target && e.target.closest ? e.target.closest(".icon-btn") : null; }
   function focusVisible(n) { try { return n.matches(":focus-visible"); } catch (x) { return true; } }
-  document.addEventListener("pointerover", function (e) { var b = tipTarget(e); if (b && e.pointerType !== "touch") { showTip(b); } });
-  document.addEventListener("focusin", function (e) { var b = tipTarget(e); if (b && focusVisible(b)) { showTip(b); } });
+  document.addEventListener("pointerover", function (e) { var b = tipTarget(e); if (b && e.pointerType !== "touch") { tipSend({ type: "enter", node: b }); } });
   document.addEventListener("pointerout", function (e) {
     var b = tipTarget(e); if (!b) { return; }
-    if (tipDismissed === b) { tipDismissed = null; }
-    if (e.relatedTarget !== tipEl && document.activeElement !== b) { hideTip(); }
+    var to = e.relatedTarget;
+    if (to && to.closest && to.closest(".icon-btn") === b) { return; }              // moved between the button's own children
+    tipSend({ type: "leave" });
   });
-  document.addEventListener("focusout", function (e) { var b = tipTarget(e); if (b) { if (tipDismissed === b) { tipDismissed = null; } hideTip(); } });
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && tipFor) { tipDismissed = tipFor; hideTip(); }
-  });
-  // scrolling (also the scroll a keyboard focus causes) and resizing move the trigger: follow it, or hide when it left the screen
+  document.addEventListener("focusin", function (e) { var b = tipTarget(e); if (b) { tipSend({ type: "focus", node: b, visible: focusVisible(b) }); } });
+  document.addEventListener("focusout", function (e) { if (tipTarget(e)) { tipSend({ type: "blur" }); } });
+  document.addEventListener("click", function (e) { if (tipTarget(e)) { tipSend({ type: "click" }); } }, true);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && tipFor) { tipSend({ type: "escape" }); } });
+  // scrolling (also the scroll a keyboard focus causes) and resizing move the trigger: follow it, hide when it left the screen
+  // or was removed from the page (a re-rendered table)
   function followTip() {
     if (!tipFor) { return; }
+    if (!tipFor.isConnected) { tipSend({ type: "gone" }); return; }
     var r = tipFor.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > document.documentElement.clientHeight || r.right < 0 || r.left > document.documentElement.clientWidth) { hideTip(); } else { showTip(tipFor); }
+    if (r.bottom < 0 || r.top > document.documentElement.clientHeight || r.right < 0 || r.left > document.documentElement.clientWidth) { tipSend({ type: "gone" }); } else { showTip(tipFor); }
   }
   window.addEventListener("scroll", followTip, true);
   window.addEventListener("resize", followTip);
   // The label of a button can change while its bubble is up (copy -> "Copied"): repaint it.
-  function refreshTip(btn) { if (tipFor === btn) { showTip(btn); } }
+  function refreshTip(btn) { if (tipFor === btn) { if (!btn.isConnected) { tipSend({ type: "gone" }); } else { showTip(btn); } } }
 
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } return node; }
 

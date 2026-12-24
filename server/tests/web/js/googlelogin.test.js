@@ -93,14 +93,14 @@ test("signup_disabled names the caller's masked Google address and explains the 
   await h.g.click();
   const m = h.events.find((e) => e[0] === "flash")[1];
   assert.strictEqual(m, "You signed in as g***@gmail.com. Signups are closed and this Google account has no invitation. " +
-    "Open your invitation link and choose Continue with Google, or ask an admin to invite this address.");
+    "Open your invitation link and press the Google button, or ask an admin to invite this address.");
 });
 
 test("signup_disabled without an address still explains the invitation route", async () => {
   const h = harness({ post: { status: 403, ok: false, data: { error: "signup_disabled" } } });
   await h.g.init();
   await h.g.click();
-  assert.match(h.events.find((e) => e[0] === "flash")[1], /Open your invitation link and choose Continue with Google/);
+  assert.match(h.events.find((e) => e[0] === "flash")[1], /Open your invitation link and press the Google button/);
 });
 
 test("google_email_unverified and invitation_expired have their own messages", async () => {

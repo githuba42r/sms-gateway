@@ -15,15 +15,15 @@ test("token revoke names are unique even for unlabelled tokens", () => {
 });
 
 test("two unlabelled tokens made in the same second still get different names (short reference shown in the row)", () => {
-  const a = { id: "aaaa1111", label: "", scopes: ["send"], created_ts: 10 }, b = { id: "bbbb2222", label: "", scopes: ["send"], created_ts: 10 };
+  const a = { id: "aaaa111111", label: "", scopes: ["send"], created_ts: 10 }, b = { id: "bbbb222222", label: "", scopes: ["send"], created_ts: 10 };
   assert.notStrictEqual(R.tokenRevokeLabel(a, fmt, {}), R.tokenRevokeLabel(b, fmt, {}));
-  assert.strictEqual(R.tokenShownLabel(a), "(no label, ref 1111)");
-  assert.ok(R.tokenRevokeLabel(a, fmt, {}).includes("ref 1111"));
+  assert.strictEqual(R.tokenShownLabel(a), "(no label, ref 111111)");
+  assert.ok(R.tokenRevokeLabel(a, fmt, {}).includes("ref 111111"));
   assert.strictEqual(R.tokenShownLabel({ id: "x", label: "CI" }), "CI");
 });
 
 test("the token row shows the same words the button name uses", () => {
-  assert.strictEqual(R.tokenShownLabel({ id: "abcd", label: "" }), "(no label, ref abcd)");
+  assert.strictEqual(R.tokenShownLabel({ id: "abcdef", label: "" }), "(no label, ref abcdef)");
   assert.strictEqual(R.tokenShownLabel({ label: "CI" }), "CI");
 });
 

@@ -54,4 +54,7 @@ test("device action specs name the device as the row shows it", () => {
   const ok = L.deviceActionSpecs({ id: "d1", name: "Pixel", status: "online" });
   assert.deepStrictEqual(ok.map((s) => [s.id, s.icon]), [["block", "ban"], ["remove", "trash"]]);
   assert.deepStrictEqual(L.deviceActionSpecs({ id: "d1", name: "Pixel", status: "revoked" }).map((s) => s.id), ["remove"]);
+  // Task 38: an unregistered device can repair itself, so the admin must be able to block it
+  assert.deepStrictEqual(L.deviceActionSpecs({ id: "d1", name: "Pixel", status: "unregistered" }).map((s) => s.id), ["block", "remove"]);
+  assert.ok(L.deviceActionSpecs({ id: "d1", name: "Pixel", status: "online" }).every((s) => !("typedName" in s)));
 });

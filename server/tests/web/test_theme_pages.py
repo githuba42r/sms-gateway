@@ -13,6 +13,13 @@ WEB = Path(__file__).resolve().parents[2] / "smsgw" / "web"
 PAGES = ["/", "/devices", "/account/security", "/admin/users", "/admin/settings", "/admin/fcm", "/admin/auth"]
 
 
+def _theme_js_colors():
+    """theme.js is the single source of the meta colours: read its COLORS through node, never a literal copy here."""
+    out = subprocess.run(["node", "-e", "console.log(JSON.stringify(require(process.argv[1]).COLORS))",
+                          str(WEB / "static" / "theme.js")], capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
 def _check_head(html):
     head = html.split("</head>")[0]
     m = re.search(r'<script src="[^"]*theme-init\.js[^"]*"></script>', head)
@@ -21,8 +28,9 @@ def _check_head(html):
     assert head.index("theme-init.js") < head.index("app.css"), "the no-flash script must run before the stylesheet paints"
     assert '<meta name="color-scheme" content="light dark">' in head
     # two theme-color metas, one per prefers-color-scheme (Task 35); theme.js rewrites both when the user overrides
-    assert '<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">' in head
-    assert '<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">' in head
+    colors = _theme_js_colors()
+    assert f'<meta name="theme-color" content="{colors["light"]}" media="(prefers-color-scheme: light)">' in head
+    assert f'<meta name="theme-color" content="{colors["dark"]}" media="(prefers-color-scheme: dark)">' in head
 
 
 def _check_toggle(html):

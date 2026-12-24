@@ -42,11 +42,11 @@
     var c = clean || function (s) { return s; }, name = c(d.name), out = [];
     if (d.status === "blocked") {
       out.push({ id: "unblock", icon: "unlock", label: "Unblock device " + name, kind: "default", verb: "POST", path: "/api/v1/admin/devices/" + d.id + "/unblock", msg: "Device unblocked (failed jobs stay failed)." });
-    } else if (d.status !== "revoked" && d.status !== "unregistered") {
+    } else if (d.status !== "revoked") {      // an `unregistered` device can reactivate itself, so it can be blocked too
       out.push({ id: "block", icon: "ban", label: "Block device " + name, kind: "danger", verb: "POST", path: "/api/v1/admin/devices/" + d.id + "/block", msg: "Device blocked.",
                  confirm: "Block " + name + "? It is rejected at once and its queued messages fail. Reversible." });
     }
-    out.push({ id: "remove", icon: "trash", label: "Remove device " + name, kind: "danger", verb: "DELETE", path: "/api/v1/admin/devices/" + d.id, msg: "Device removed.", typedName: name,
+    out.push({ id: "remove", icon: "trash", label: "Remove device " + name, kind: "danger", verb: "DELETE", path: "/api/v1/admin/devices/" + d.id, msg: "Device removed.",
                prompt: "Removing deletes the device and its messages and jobs. Type the device name (" + name + ") to confirm:" });
     return out;
   }

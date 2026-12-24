@@ -62,7 +62,33 @@
     return { side: "left", left: Math.max(0, r.left - gap - tip.w), top: top };
   }
 
+  // Tooltip visibility as a pure state machine (Task 38), so node can test it. State: {target, hover, kb, dismissed, pending,
+  // visible}. `target` is whatever the DOM glue passes (an element or a test token); `hover` = the pointer is on the button or on the
+  // bubble; `kb` = keyboard focus (:focus-visible) is on it; `dismissed` = Escape / activation closed it until the pointer or focus
+  // leaves; `pending` = the pointer left and a short grace timer (TIP_GRACE_MS, bridging the gap to the bubble: WCAG 1.4.13
+  // hoverable) will hide it unless the pointer arrives first. Events: enter{node} (node omitted = the bubble itself), leave, timer,
+  // focus{node, visible}, blur, click, escape, gone.
+  var TIP_GRACE_MS = 150;
+  function tipInit() { return { target: null, hover: false, kb: false, dismissed: null, pending: false, visible: false }; }
+  function tipReduce(st, ev) {
+    var n = { target: st.target, hover: st.hover, kb: st.kb, dismissed: st.dismissed, pending: st.pending, visible: st.visible };
+    switch (ev.type) {
+      case "enter": if (ev.node !== undefined) { n.target = ev.node; } n.hover = n.target !== null; n.pending = false; break;
+      case "leave": n.hover = false; n.dismissed = null; n.pending = st.visible && !st.kb; break;
+      case "timer": if (st.pending && !st.hover) { n.pending = false; if (!n.kb) { n.target = null; n.dismissed = null; } } break;
+      case "focus": if (ev.visible) { n.target = ev.node; n.kb = true; } else { n.kb = false; } break;
+      case "blur": n.kb = false; if (!st.hover) { n.target = null; } n.dismissed = null; break;
+      case "click": n.dismissed = n.target; n.kb = false; n.hover = false; n.pending = false; n.target = null; break;
+      case "escape": n.dismissed = n.target; n.target = null; n.hover = false; n.kb = false; n.pending = false; break;
+      case "gone": n = tipInit(); break;
+      default: break;
+    }
+    if (n.target !== null && n.target === n.dismissed) { n.target = null; }     // a dismissed trigger stays quiet
+    n.visible = n.target !== null && (n.hover || n.kb || n.pending);
+    return n;
+  }
+
   var api = { ICON_NAMES: ICON_NAMES, KINDS: KINDS, hasIcon: hasIcon, href: href, buttonSpec: buttonSpec, busySpec: busySpec,
-              tipPosition: tipPosition };
+              tipPosition: tipPosition, tipInit: tipInit, tipReduce: tipReduce, TIP_GRACE_MS: TIP_GRACE_MS };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGIcons = api; }
 })(this);

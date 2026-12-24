@@ -93,7 +93,7 @@ matter on day one:
 | `SMTP_*` | unset | See the SMTP section. |
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
-claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows **Continue with Google**
+claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows the **Google** button
 (no Firebase code and no CSP change on that page). It sets a signed, HttpOnly, 10-minute claim cookie (`__Host-smsgw_invite_claim` over https, `smsgw_invite_claim` over plain http; the `__Host-` prefix makes the browser accept it only
 as `Secure`, `Path=/` and without a `Domain`, so a sibling site on the same parent domain cannot plant or shadow it;
 account id and token row id only, never the link), the login page shows "Accepting the invitation for ph***@example.com", and
