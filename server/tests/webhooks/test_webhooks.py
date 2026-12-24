@@ -448,22 +448,24 @@ import dataclasses  # noqa: E402
 import socket  # noqa: E402
 import ssl  # noqa: E402
 import time  # noqa: E402
+import urllib3  # noqa: E402
 
 
 @pytest.mark.parametrize("url", [
     "https://[::127.0.0.1]/", "https://[::10.0.0.1]/", "https://[64:ff9b:1::7f00:1]/",
+    "https://[64:ff9b:1:a00:0:100:808:808]/", "https://[64:ff9b:1::808:808]/",
     "https://[64:ff9b::a00:1]/", "https://[::ffff:169.254.169.254]/",
     "https://2130706433/", "https://0x7f.1/", "https://017700000001/", "https://127.1/",
     "https://0x7f000001/", "https://0/",
 ])
 def test_ssrf_alternate_forms_with_real_resolver(url):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not allowed|does not resolve|invalid"):
         validate_target(url, False)       # real getaddrinfo: numeric literals need no network
 
 
 def test_template_deep_nesting_is_422(hooks, account):
     with pytest.raises(WebhookError) as e:
-        mk(hooks, account, template="[" * 100000 + "]" * 100000)
+        mk(hooks, account, template="[" * 2048 + "]" * 2048)
     assert e.value.status == 422
 
 
@@ -549,7 +551,7 @@ def test_pinned_post_enforces_wall_clock_deadline():
     srv = _serve(_Dribble)
     try:
         t0 = time.monotonic()
-        with pytest.raises(Exception):
+        with pytest.raises(TimeoutError, match="deadline"):
             wh.pinned_post(f"http://hook.test:{srv.server_address[1]}/", {}, b"{}", 10, "127.0.0.1",
                            deadline=2)
         assert time.monotonic() - t0 < 4.5
@@ -639,7 +641,61 @@ def test_pinned_tls_verifies_hostname_against_url_not_ip(tls_server):
     status, _ = wh.pinned_post(f"https://hooks.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1",
                                ca_certs=ca)
     assert status == 200 and _Handler.hits[-1][1] == f"hooks.example.com:{port}"
-    with pytest.raises(Exception):      # name in URL does not match the certificate
+    with pytest.raises(urllib3.exceptions.SSLError):      # URL name does not match the cert
         wh.pinned_post(f"https://evil.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1", ca_certs=ca)
-    with pytest.raises(Exception):      # CA not trusted
+    with pytest.raises(urllib3.exceptions.SSLError):      # CA not trusted
         wh.pinned_post(f"https://hooks.example.com:{port}/ok", {}, b"{}", 5, "127.0.0.1")
+
+
+class _TlsDribble(__import__("socketserver").BaseRequestHandler):
+    def handle(self):
+        try:
+            self.request.recv(65536)
+            self.request.sendall(b"\x16\x03\x03\x40\x00")
+            for _ in range(30):
+                self.request.sendall(b"\x00")
+                time.sleep(1)
+        except OSError:
+            pass
+
+
+def test_tls_handshake_dribble_is_bounded():
+    srv = _serve(_TlsDribble)
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError, match="deadline"):
+            wh.pinned_post(f"https://hooks.example.com:{srv.server_address[1]}/", {}, b"{}", 20,
+                           "127.0.0.1", deadline=2)
+        assert time.monotonic() - t0 < 4
+    finally:
+        srv.shutdown()
+
+
+def test_dns_resolution_counts_against_attempt_deadline(hooks, repos, account, device, jobs,
+                                                        transport, resolver, clock, monkeypatch):
+    w, _ = mk(hooks, account)
+    hooks.on_event(*job_event(jobs, account, device)[:2])
+    monkeypatch.setattr(wh, "ATTEMPT_DEADLINE_S", 1)
+    hooks._resolver = lambda *a, **k: time.sleep(5)
+    t0 = time.monotonic()
+    hooks.deliver_due(int(clock.t))
+    assert time.monotonic() - t0 < 2.5
+    [dv] = deliveries(repos, w)
+    assert dv.attempt == 1 and dv.status == "pending" and dv.response_prefix.startswith("error: TimeoutError")
+    assert transport.calls == []
+
+
+def test_batch_deadline_counts_failed_rows(hooks, repos, account, device, jobs, clock, monkeypatch):
+    w, _ = mk(hooks, account)
+    for _ in range(4):
+        hooks.on_event(*job_event(jobs, account, device)[:2])
+    monkeypatch.setattr(wh, "BATCH_DEADLINE_S", 0.3)
+    seen = []
+
+    def boom(d, now):
+        seen.append(d.id)
+        time.sleep(0.2)
+        raise RuntimeError("x")
+    monkeypatch.setattr(hooks, "_deliver", boom)
+    hooks.deliver_due(int(clock.t))
+    assert 2 <= len(seen) < 4

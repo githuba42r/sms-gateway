@@ -52,8 +52,9 @@ USER_AGENT = "smsgateway-webhook/1"
 _PLACEHOLDER = re.compile(r"\{\{(from|to|text|device|event|sim)\}\}")
 _SAMPLE = {"from": "+61400000001", "to": "+61400000002", "text": "sample text",
            "device": "Pixel", "event": "message.received", "sim": "+61400000002"}
-_EMBEDDED_V4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"),
-                ipaddress.ip_network("::/96"))
+# 64:ff9b:1::/48 (RFC 8215 local-use NAT64) is deliberately absent: its IPv4 sits at bits
+# 48-63/72-87 (RFC 6052), not the low 32, so it is always rejected via the is_global check.
+_EMBEDDED_V4 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
 
 
 @dataclass(frozen=True)
@@ -123,21 +124,38 @@ def _tracked(base, registry):
     class Tracked(base):
         def _new_conn(self):
             sock = super()._new_conn()
-            registry.append(sock)
+            # A dup survives wrap_socket() detaching the raw fd, so the watchdog can still
+            # shut the connection down during the TLS handshake and the exchange.
+            registry.append(sock.dup())
             return sock
-
-        def connect(self):
-            super().connect()
-            registry.append(self)
     return Tracked
 
 
 def _abort(registry) -> None:
     for c in list(registry):
         try:
-            (c.sock if hasattr(c, "sock") else c).shutdown(socket.SHUT_RDWR)
+            c.shutdown(socket.SHUT_RDWR)
         except Exception:  # noqa: BLE001
             pass
+
+
+def _call_with_timeout(fn, timeout: float):
+    """Run ``fn`` in a daemon thread; raise TimeoutError if it takes longer than ``timeout``."""
+    box: dict = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(max(0.0, timeout))
+    if t.is_alive():
+        raise TimeoutError("deadline exceeded")
+    if "e" in box:
+        raise box["e"]
+    return box["v"]
 
 
 def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str,
@@ -183,9 +201,7 @@ def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str,
             data = resp.read(RESPONSE_CAP)
         finally:
             resp.close()
-        if fired.is_set():
-            raise TimeoutError("attempt deadline exceeded")
-        return resp.status, data.decode("utf-8", "replace")
+        return resp.status, data.decode("utf-8", "replace")   # a fully read reply stands
     except Exception:
         if fired.is_set():
             raise TimeoutError("attempt deadline exceeded") from None
@@ -193,6 +209,11 @@ def pinned_post(url: str, headers: dict, body: bytes, timeout: float, ip: str,
     finally:
         timer.cancel()
         pool.close()
+        for c in registry:
+            try:
+                c.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 # ---------------------------------------------------------------- templates
@@ -343,10 +364,11 @@ class WebhookService:
     def deliver_due(self, now: float) -> int:
         """Attempt up to BATCH_LIMIT due deliveries, stopping after BATCH_DEADLINE_S of wall
         clock; whatever is left stays due for the next tick."""
-        start, n = time.monotonic(), 0
+        start, n, tried = time.monotonic(), 0, 0
         for d in self._r.webhooks.list_due_deliveries(int(now), BATCH_LIMIT):
-            if n and time.monotonic() - start >= BATCH_DEADLINE_S:
+            if tried and time.monotonic() - start >= BATCH_DEADLINE_S:
                 break
+            tried += 1
             try:
                 self._deliver(d, int(now))
                 n += 1
@@ -363,8 +385,11 @@ class WebhookService:
         attempt = d.attempt + 1
         status: Optional[int] = None
         prefix = ""
+        started = time.monotonic()      # the attempt clock covers DNS too
         try:
-            ips = resolve_target(w.url, self._allow_private(), self._resolver)
+            ips = _call_with_timeout(
+                lambda: resolve_target(w.url, self._allow_private(), self._resolver),
+                ATTEMPT_DEADLINE_S)
         except ValueError as e:
             prefix = _clean(f"blocked: {e}")
         except Exception as e:  # noqa: BLE001
@@ -376,7 +401,7 @@ class WebhookService:
                 headers = {"Content-Type": "application/json", "X-Signature": f"sha256={sig}",
                            "X-Webhook-Event": d.event, "X-Webhook-Delivery": d.id,
                            "User-Agent": USER_AGENT}
-                status, text = self._post(w.url, headers, body, ips)
+                status, text = self._post(w.url, headers, body, ips, started)
                 prefix = _clean(text)
             except Exception as e:  # noqa: BLE001
                 status = None
@@ -392,10 +417,10 @@ class WebhookService:
                                          response_status=status, response_prefix=prefix)
         log.info("webhook delivery %s attempt %d -> %s (http %s)", d.id, attempt, st, status)
 
-    def _post(self, url, headers, body, ips) -> tuple[int, str]:
+    def _post(self, url, headers, body, ips, started: Optional[float] = None) -> tuple[int, str]:
         if self._transport is not None:
             return self._transport(url, headers, body, TIMEOUT_S)
-        start, last = time.monotonic(), None
+        start, last = (started if started is not None else time.monotonic()), None
         for ip in ips[:MAX_IPS]:
             left = ATTEMPT_DEADLINE_S - (time.monotonic() - start)
             if left <= 0:
