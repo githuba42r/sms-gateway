@@ -47,6 +47,7 @@ class AndroidKeystoreSigner(private val alias: String = ALIAS) : DeviceSigner {
             .build()
         val g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
         g.initialize(spec)
+        Log.i(TAG, "generating device key strongBox=$strongBox")
         return g.generateKeyPair().public
     }
 

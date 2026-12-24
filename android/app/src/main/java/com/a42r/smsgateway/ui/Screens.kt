@@ -1,0 +1,174 @@
+package com.a42r.smsgateway.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.systemBarsPadding
+import com.a42r.smsgateway.BuildConfig
+import com.a42r.smsgateway.R
+import com.a42r.smsgateway.data.Pairing
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.ConnectionResult
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+
+private val PHONE_PERMS = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun GatewayApp(vm: PairViewModel) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    var devDialog by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            "SMS Gateway", style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { if (BuildConfig.DEBUG) devDialog = true }),
+        )
+        if (state.pairing == null) PairScreen(state, vm) else PairedScreen(state.pairing!!, state, vm)
+        state.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
+        state.devResult?.let { Text(it, modifier = Modifier.testTag("dev_result")) }
+        Spacer(Modifier.height(8.dp))
+        Text("v" + stringResource(R.string.version_display), style = MaterialTheme.typography.labelSmall)
+    }
+    if (devDialog) TextEntryDialog(
+        "Developer: FCM probe", "Paste JSON containing an fcm block. Initialises the Firebase app and logs a token; contacts no server.",
+        "JSON", onDismiss = { devDialog = false }, onOk = { devDialog = false; vm.devProbe(it) },
+    )
+}
+
+@Composable
+fun PairScreen(state: UiState, vm: PairViewModel) {
+    val context = LocalContext.current
+    var manual by remember { mutableStateOf(false) }
+    var rationale by remember { mutableStateOf(false) }
+    var afterPermissions by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (!res.values.all { it }) vm.noticeNoSimPermission()
+        afterPermissions?.invoke(); afterPermissions = null
+    }
+    /** Ask for phone permissions (with a rationale) once, then run [action] whatever the answer. */
+    fun withPhonePermissions(action: () -> Unit) {
+        val have = PHONE_PERMS.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        if (have) action() else { afterPermissions = action; rationale = true }
+    }
+
+    Text("Pair this phone with your SMS Gateway server. In the web UI choose Devices, then Pair, and scan the QR code shown there.")
+    Button(
+        enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("scan"),
+        onClick = { withPhonePermissions { scan(context, vm) } },
+    ) { Text("Scan QR code") }
+    OutlinedButton(
+        enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("manual"),
+        onClick = { manual = true },
+    ) { Text("Enter code manually") }
+    if (state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(Modifier.height(24.dp)); Text("Pairing…") }
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("error")) }
+
+    if (rationale) AlertDialog(
+        onDismissRequest = { rationale = false },
+        title = { Text("Phone access") },
+        text = { Text("SMS Gateway reads which SIM cards and phone numbers this phone has so the server can offer them as sending lines. If you decline, the phone registers with no SIM numbers.") },
+        confirmButton = { TextButton(onClick = { rationale = false; permLauncher.launch(PHONE_PERMS) }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = { rationale = false; vm.noticeNoSimPermission(); afterPermissions?.invoke(); afterPermissions = null }) { Text("Not now") } },
+    )
+    if (manual) {
+        var json by remember { mutableStateOf("") }
+        var code by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { manual = false },
+            title = { Text("Enter pairing code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("A short code alone cannot tell the phone your server's address, key and push settings, so paste the pairing text shown below the QR code in the web UI.")
+                    OutlinedTextField(json, { json = it }, label = { Text("Pairing text (JSON)") }, modifier = Modifier.fillMaxWidth().testTag("json"))
+                    OutlinedTextField(code, { code = it.uppercase() }, singleLine = true, label = { Text("8-character code (optional)") }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = { TextButton(onClick = { manual = false; withPhonePermissions { vm.pair(json, code.ifBlank { null }) } }) { Text("Pair") } },
+            dismissButton = { TextButton(onClick = { manual = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun scan(context: android.content.Context, vm: PairViewModel) {
+    if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) != ConnectionResult.SUCCESS) {
+        vm.reportError("Google Play services is missing or out of date, so the QR scanner and push notifications cannot work on this phone."); return
+    }
+    val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
+    GmsBarcodeScanning.getClient(context, options).startScan()
+        .addOnSuccessListener { b -> b.rawValue?.let { vm.pair(it) } ?: vm.reportError("The QR code was empty.") }
+        .addOnFailureListener { e -> vm.reportError("Scanner unavailable (${e.message}). Use Enter code manually.") }
+}
+
+@Composable
+fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
+    var confirm by remember { mutableStateOf(false) }
+    Text("Paired", style = MaterialTheme.typography.titleLarge)
+    Row1("Server", p.serverUrl)
+    Row1("Device id", p.deviceId)
+    Row1("FCM project", p.fcm?.projectId ?: "(none)")
+    Row1("FCM token", when (state.tokenPresent) { true -> "present"; false -> "missing"; null -> "checking…" })
+    Row1("Last error", state.error ?: "none")
+    OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().testTag("unpair")) { Text("Unpair") }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Unpair this phone?") },
+        text = { Text("Removes the pairing, device key and push token from this phone. Also remove the device in the web UI.") },
+        confirmButton = { TextButton(onClick = { confirm = false; vm.unpair() }) { Text("Unpair") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Row1(label: String, value: String) {
+    Column { Text(label, style = MaterialTheme.typography.labelMedium); Text(value, style = MaterialTheme.typography.bodyLarge) }
+}
+
+@Composable
+fun TextEntryDialog(title: String, message: String, label: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(title) },
+        text = { Column { Text(message); OutlinedTextField(text, { text = it }, label = { Text(label) }, modifier = Modifier.fillMaxWidth()) } },
+        confirmButton = { TextButton(onClick = { onOk(text) }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

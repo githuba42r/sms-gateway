@@ -236,3 +236,20 @@ No API change (docs/api.md is unchanged). All of this is front end; check it in 
 - [ ] **Theme toggle.** The top bar of every page, including Sign in, Sign up, Setup and the invitation / verification pages, has a monitor / sun / moon button. Press it (or Enter while focused): monitor (follow the system) -> sun (light) -> moon (dark) -> monitor. Its name always describes the NEXT state ("Switch to light theme"); a hidden live region says "Theme: light". The whole page, the status colours (green/red/blue), the wizard, banners, confirm panels, code blocks and tooltips change together.
 - [ ] **Remembered, no flash.** Choose dark, reload: the page is dark from the first paint (no white flash). Choose the system setting and change the operating system theme: the page follows. In a private window or with site data blocked the toggle still works for the visit and the page renders; the choice is just not remembered.
 - [ ] **Table alignment.** Users page with several rows (local / Google, user / admin, active / pending / invited / blocked, 2FA on / off, a long name that wraps): the Type, Role, Status, 2FA chips, Devices, Last seen and the action icons are all vertically centred in their row. Same for Devices (admin user detail), Tokens, Webhook deliveries and the Audit log. The action icons sit in one row, evenly spaced, and wrap to a second line instead of overflowing at 375 px.
+
+## Android: pairing (Task 15), manual checks
+
+Prerequisites: the Android debug build `com.a42r.smsgateway` is installed on the phone (`cd android && ./gradlew assembleDebug`, then `adb install -r app/build/outputs/apk/debug/app-debug.apk`), the server at https://sms.dev.z42z.com has its Firebase service-account and client options configured (Setup wizard, Push), and the phone has Google Play services and internet access.
+
+- [ ] In a browser open https://sms.dev.z42z.com and sign in as the user account `philgersekowski` (Google sign-in, or the password you set).
+- [ ] Open Devices, then Pair. A QR code, an 8-character code and a "pairing text" (JSON) appear and expire after 15 minutes.
+- [ ] On the phone open SMS Gateway. The Pair screen shows "Scan QR code" and "Enter code manually".
+- [ ] Tap "Scan QR code". Read the phone-access rationale and tap Continue. Allow the phone permission (or decline: the app must show a notice and still pair, with no SIM numbers).
+- [ ] The system scanner opens (no camera permission prompt). Scan the QR code on the web page.
+- [ ] The app switches to the Paired screen showing server `https://sms.dev.z42z.com`, a device id, the FCM project id, "FCM token: present" and "Last error: none".
+- [ ] In the web UI the Devices list now shows the phone (name like "Samsung SM-S931B") with its SIMs; reload if needed.
+- [ ] Re-use check: tap Unpair in the app, then try scanning the SAME QR code again. The app must show "already used or has expired" (HTTP 410), not a second device.
+- [ ] Expired check: wait 15 minutes on a fresh code and scan. The app shows "pairing code has expired".
+- [ ] Manual path: create a new code, tap "Enter code manually" and paste the pairing text (a short code alone cannot tell the phone the server address, key or push options). Pairing succeeds as above.
+- [ ] Unpair: tap Unpair and confirm. The app returns to the Pair screen. The device is NOT removed from the server by this: remove it in Devices in the web UI.
+- [ ] Error text check: with Wi-Fi and mobile data off, pair attempts show "Cannot reach the server".
