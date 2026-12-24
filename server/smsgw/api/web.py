@@ -225,9 +225,14 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
     @bp.get("/admin/auth")
     def admin_auth():
         from urllib.parse import urlparse
+        from ..web import csp_docs      # documentation strings only; they never influence the headers sent
         host = urlparse(services.settings.public_url).hostname or ""
+        saved = (services.auth.web_config() or {}).get("authDomain")
+        domain = saved if isinstance(saved, str) and re.match(r"^[A-Za-z0-9.-]{1,253}$", saved) else None
         return _page("admin_auth.html", admin=True, section="auth", sdk_vendored=firebase_sdk_available(),
-                     server_host=host if re.match(r"^[A-Za-z0-9.:\[\]-]{1,253}$", host) else "")
+                     server_host=host if re.match(r"^[A-Za-z0-9.:\[\]-]{1,253}$", host) else "",
+                     csp_strict=csp_docs.strict_policy(), csp_google=csp_docs.login_policy_with_google(domain),
+                     csp_override=csp_docs.override_policy(domain))
 
     @bp.get("/admin/audit")
     def admin_audit():

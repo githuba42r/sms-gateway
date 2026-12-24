@@ -177,8 +177,13 @@ Messaging API (V1) is enabled (new projects normally have it on); see "Advanced"
 
 Never commit either file: `.gitignore` excludes `*google-services*.json`, `*firebase-adminsdk*.json` and `*service-account*.json`.
 
-`FCM_SERVICE_ACCOUNT=/path/to/file.json` is an alternative to uploading; an uploaded key takes precedence. The service-account
-key is a secret: treat it like the master key.
+`FCM_SERVICE_ACCOUNT=/path/to/file.json` is an alternative to storing the key through the page. A configuration that comes from
+that file is **read-only in the UI**: the page shows the key as "loaded from the FCM_SERVICE_ACCOUNT file", offers
+*Re-initialise* (re-check with Google) but no upload box and no way to delete the file. To change it, edit the file (or unset the
+variable) and restart the server. If both exist, the key stored through the UI or API wins over the file (the server looks at
+the stored key first and falls back to the file only when none is stored); the UI never creates that situation, because it
+offers upload only while nothing is configured. *Reset* removes only the stored key (and, if you choose, the client options),
+never the file. The service-account key is a secret: treat it like the master key.
 
 ## Running without Firebase
 
@@ -355,16 +360,107 @@ Summary:
    A Google user is created under the signup policy; a Google email never links to an existing active local account; an
    administrator-invited account links through its verified email. Console wording changes over time, the config field names
    do not.
-5. **Login-page security policy (open decision).** `/login` runs under a strict Content-Security-Policy. When Google sign-in is on
-   it additionally allows `connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com
-   https://www.googleapis.com` and `frame-src https://<authDomain> https://accounts.google.com` (that page only; scripts stay
-   `'self'`, the SDK is served from this server, never from a CDN). Firebase's popup flow also loads
-   `https://apis.google.com/js/api.js`, which the strict `script-src 'self'` blocks, so **Google popup sign-in may fail** in the
-   browser (console: *Refused to load the script 'https://apis.google.com/js/api.js'*). Whether to append that one host to
-   `script-src` on `/login` only (one directive in the `after_request` hook in `smsgw/api/web.py`) is **an open decision for the
-   operator**; it has not been made and nothing has been loosened. Local sign-in is unaffected. The popup is opened from the
-   click itself (the Firebase config is fetched and the SDK initialised when the page loads), which is what Safari and strict popup
-   blockers require (not yet verified in a real browser).
+5. **Login-page security policy: three alternatives for Google sign-in.** Every page is sent with a strict
+   Content-Security-Policy (CSP). Firebase's Google popup flow loads `https://apis.google.com/js/api.js`, which `script-src 'self'`
+   blocks, so with Google sign-in switched on and the policy left strict the browser console shows
+   *Refused to load the script 'https://apis.google.com/js/api.js'* on **every** load of `/login`, the button does nothing, and
+   **local login still works**.
+   The app never loosens its own policy; you choose one of three alternatives. (The same text, with your `authDomain` filled in,
+   is step 5 on `/admin/auth`, and the troubleshooting rows are on `/admin/firebase-guide#login-security`.)
+
+   **Which alternative should I pick?**
+
+   | Your situation | Pick |
+   |---|---|
+   | I do not need Google sign-in (or I am not sure yet) | Alternative 1: local sign-in only |
+   | I want Google sign-in on a server people really use (production) | Alternative 2: reverse-proxy override for `/login` |
+   | I want to try Google sign-in on my own computer before deploying | Alternative 3: localhost proxy |
+
+   The strict policy every page gets (and `/login` when Google sign-in is off):
+
+   ```
+   default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'
+   ```
+
+   The policy `/login` sends today once Google sign-in is on and the Firebase SDK is vendored (`<authDomain>` is the `authDomain`
+   you saved in step 4):
+
+   ```
+   default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'
+   ```
+
+   **Alternative 1: Local sign-in only.** *Recommended when* you do not need Google sign-in; this is the default, the simplest and
+   the safest. Leave *Enable Google sign-in* off. Nothing to change anywhere.
+
+   **Alternative 2: Allow Google on the login page via your reverse proxy.** *Recommended when* this is a production server and
+   you want Google sign-in. The app keeps sending its strict policy for `/login`; your proxy **replaces** that header for `/login`
+   only with the same policy plus `https://apis.google.com` in `script-src` (nothing else changes):
+
+   ```
+   default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'
+   ```
+
+   Browsers enforce **all** `Content-Security-Policy` headers of a response together (the intersection), so a proxy that merely
+   *adds* a second header loosens nothing: the proxy must hide or remove the app's header and send its own. nginx (inside the
+   `server` block that already proxies the app; keep your normal `location /` for everything else):
+
+   ```nginx
+   location = /login {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_set_header Host $host;
+       proxy_hide_header Content-Security-Policy;
+       add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'" always;
+   }
+   ```
+
+   (`add_header` inside a `location` replaces any `add_header` lines inherited from the `server` block; repeat the ones you need.)
+   Caddy:
+
+   ```caddyfile
+   example.org {
+       handle /login {
+           reverse_proxy 127.0.0.1:8080 {
+               header_down Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'"
+           }
+       }
+       handle {
+           reverse_proxy 127.0.0.1:8080
+       }
+   }
+   ```
+
+   In Caddy a plain `header_down Content-Security-Policy "..."` replaces the app's header. Do **not** add a deletion line
+   (a `header_down` whose field name starts with `-`) in the same block: Caddy applies deletions after settings, so the header
+   would disappear entirely and the page would run with no policy. Check (exactly one line each, the first with
+   `https://apis.google.com` in `script-src`, the second the strict policy):
+
+   ```sh
+   curl -sI https://your-host/login  | grep -i content-security
+   curl -sI https://your-host/signup | grep -i content-security
+   ```
+
+   *Risks you accept:* scripts from `https://apis.google.com` may run on the login page, in this server's origin, where people
+   type their password (third-party code on the credentials page). Allow it for `/login` only: the signed-in pages (messages,
+   devices, tokens, admin) never get it, which is what the proxy rule limits. *Revert* by deleting the override from the proxy and
+   reloading it; the app's strict policy is back at once, with nothing to change in the app.
+
+   **Alternative 3: Try it on your own machine (localhost).** *Recommended when* you want to test before deploying. With the server
+   running at `http://localhost:8080` and step 4 done, run one command in another terminal (Linux; on macOS or Windows use
+   `-p 8081:8081` instead of `--network host` and `host.docker.internal:8080` instead of `127.0.0.1:8080`):
+
+   ```sh
+   docker run --rm --network host caddy:2-alpine caddy reverse-proxy --from :8081 --to 127.0.0.1:8080 --header-down "Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://<authDomain> https://accounts.google.com; frame-ancestors 'none'"
+   ```
+
+   Open `http://localhost:8081/login` (not 8080). `localhost` is already in Firebase's *Authorized domains* list, so nothing needs
+   adding there. The test proxy applies the policy to every page it serves, which is fine for a test; stop it with Ctrl+C.
+
+   Troubleshooting: two `Content-Security-Policy` lines in `curl -sI` and the same console error (a second header can only narrow:
+   replace, do not add); override configured but `/login` still shows the app's policy (the rule does not match `/login`, the proxy
+   was not reloaded, or an earlier rule catches the request); the popup opens but login fails with `auth/unauthorized-domain` (the
+   host you opened the server from is missing in Firebase's *Authorized domains*: add exactly that host name, no scheme or port).
+   Popup opening from the click itself (the config is fetched and the SDK initialised at page load) is what Safari and strict
+   popup blockers require; not yet verified in a real browser.
 
 The SDK bundle is vendored: `server/tools/vendor_firebase.sh` rebuilds it from a pinned `package-lock.json` (`npm ci`), and
 `server/tools/vendor_firebase.sh --check` verifies that a rebuild matches the recorded SHA-256. Third-party notices are in

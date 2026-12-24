@@ -10,7 +10,7 @@
 
 <section class="card">
 <h2>Login security setup</h2>
-<p>Five short steps cover how people sign in to this server. Steps 1, 2, 3 and 5 need nothing from Google; step 4 (Google sign-in) is optional and needs a Firebase project. Extra detail and an error table: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>. Google changes console wording from time to time; the field names (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code>) stay the same and the form below checks what you enter.</p>
+<p>Five short steps cover how people sign in to this server. Steps 1, 2, 3 and 5 need nothing from Google; step 4 (Google sign-in) is optional and needs a Firebase project, and step 5 offers three alternatives for making Google sign-in work in the browser. Extra detail and an error table: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>. Google changes console wording from time to time; the field names (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code>) stay the same and the form below checks what you enter.</p>
 <p class="status-line" id="auth-overall" role="status" aria-live="polite">Loading the current state&hellip;</p>
 </section>
 
@@ -96,13 +96,82 @@
 </section>
 
 <section class="card step" id="step-5">
-<h2>Step 5 &mdash; The login page's security policy (open decision)</h2>
-<p><strong>Honest current state:</strong> the login page runs under a strict Content-Security-Policy: scripts only from this server. Firebase's Google popup flow additionally loads a script from <code>https://apis.google.com</code> and frames your project's <code>authDomain</code>. Because the policy is strict, <strong>Google popup sign-in may be blocked in the browser</strong> until the operator decides to allow those exact hosts on the login page only. That decision has not been made and nothing here changes the policy; <code>docs/self-hosting.md</code> has the details.</p>
+<h2>Step 5 &mdash; The login page's security policy: three alternatives for Google sign-in</h2>
+<p><strong>Why this step exists:</strong> every page of this server is sent with a strict Content-Security-Policy (CSP), the browser's rule list for what a page may load. On <code>/login</code> the policy is only as wide as the app needs for its own Firebase code, but Google's popup helper script comes from <code>https://apis.google.com</code>, which the strict <code>script-src 'self'</code> does <strong>not</strong> allow. This server never loosens that by itself: you choose below, and any change is made at your reverse proxy, not in the app.</p>
+<table class="filetable" id="csp-picker">
+  <caption>Which alternative should I pick?</caption>
+  <thead><tr><th>Your situation</th><th>Pick</th></tr></thead>
+  <tbody>
+    <tr><td>I do not need Google sign-in (or I am not sure yet)</td><td><a href="#alt-local">Alternative 1: Local sign-in only</a></td></tr>
+    <tr><td>I want Google sign-in on a server people really use (production)</td><td><a href="#alt-proxy">Alternative 2: Allow Google on <code>/login</code> via your reverse proxy</a></td></tr>
+    <tr><td>I want to try Google sign-in on my own computer before deploying</td><td><a href="#alt-localhost">Alternative 3: Try it on your own machine (localhost)</a></td></tr>
+  </tbody>
+</table>
+
+<div id="alt-local">
+<h3>Alternative 1 &mdash; Local sign-in only (the default)</h3>
+<p><strong>Recommended when</strong> you do not need Google sign-in. This is the simplest and safest choice and what you have unless you do something else.</p>
 <ul>
-  <li><strong>Symptom:</strong> pressing <em>Sign in with Google</em> does nothing or shows &ldquo;Google sign-in failed&rdquo;, and the browser console (F12) says <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> because it violates the Content Security Policy.</li>
-  <li><strong>Who decides:</strong> the operator of this server (the project owner), not this page. Local username/password sign-in is not affected at all.</li>
+  <li>Leave <em>Enable Google sign-in</em> in step 4 switched off (or never configure step 4). The login page then shows only username and password, and its policy stays the strict one for every page:
+    <pre class="snippet"><code>{{ csp_strict }}</code></pre></li>
+  <li>Nothing to install or change on the proxy.</li>
 </ul>
-<p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you have either tested Google sign-in successfully in your browser, or noted that it is blocked and left the decision to the operator.</p>
+</div>
+
+<div id="alt-proxy">
+<h3>Alternative 2 &mdash; Allow Google on the login page via your reverse proxy</h3>
+<p><strong>Recommended when</strong> this is a production server and you want <em>Sign in with Google</em>. The app keeps sending its own policy for <code>/login</code>; your reverse proxy <strong>replaces</strong> that one header for <code>/login</code> only.</p>
+<p><strong>What the app sends today</strong> on <code>/login</code> once step 4 is switched on and the Firebase SDK is vendored (every other page keeps the strict policy shown in alternative 1):</p>
+<pre class="snippet"><code>{{ csp_google }}</code></pre>
+<p><strong>What your proxy should send instead</strong> for <code>/login</code> only. It is the policy above with exactly one change: <code>https://apis.google.com</code> added to <code>script-src</code> (<code>frame-src</code> already names your <code>authDomain</code>, taken from step 4b{% if csp_override and '<authDomain>' in csp_override %}; the text <code>&lt;authDomain&gt;</code> below stands for it until you save step 4b{% endif %}):</p>
+<pre class="snippet"><code>{{ csp_override }}</code></pre>
+<div class="note-box" id="csp-intersection">
+<strong>Replace the header, do not add a second one.</strong> Browsers enforce <em>all</em> Content-Security-Policy headers of a response together: the page may only do what <em>every</em> policy allows (the intersection). A proxy that merely adds a second header therefore loosens nothing, and the console keeps showing the same refusal. The proxy must hide or remove the header from the app and send its own.
+</div>
+<h4>nginx</h4>
+<pre class="snippet"><code>location = /login {
+    proxy_pass http://127.0.0.1:8080;          # your smsgw address
+    proxy_set_header Host $host;
+    proxy_hide_header Content-Security-Policy;   # drop the app's header ...
+    add_header Content-Security-Policy "{{ csp_override }}" always;   # ... and send this one
+}</code></pre>
+<p>Keep your normal <code>location /</code> block for everything else (it keeps the app's strict policy). <code>always</code> makes nginx send the header on error pages too. Note that <code>add_header</code> in a <code>location</code> replaces any <code>add_header</code> lines inherited from the <code>server</code> block, so repeat the ones you need there.</p>
+<h4>Caddy</h4>
+<pre class="snippet"><code>example.org {
+    handle /login {
+        reverse_proxy 127.0.0.1:8080 {
+            header_down Content-Security-Policy "{{ csp_override }}"
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8080
+    }
+}</code></pre>
+<p>In Caddy a plain <code>header_down Content-Security-Policy "..."</code> <em>replaces</em> the app's header. Do <strong>not</strong> also add a deletion line for that header (a <code>header_down</code> whose field name starts with <code>-</code>) in the same block: Caddy applies deletions after settings, so the header would vanish entirely and the page would run with no policy at all.</p>
+<h4>Check it</h4>
+<pre class="snippet"><code>curl -sI https://your-host/login  | grep -i content-security   # exactly ONE line, script-src 'self' https://apis.google.com
+curl -sI https://your-host/signup | grep -i content-security   # the strict policy, unchanged</code></pre>
+<p><strong>The risks you accept:</strong> scripts from <code>https://apis.google.com</code> may run on the login page, in this server's origin, with access to what that page holds (the typed password and the login form). Google is a large, trusted party and Firebase's own sample setup needs this, but it is third-party code on the page where people enter credentials. That is why you allow it <strong>only for <code>/login</code></strong>: the signed-in pages (messages, devices, tokens, admin) never get it, and that is what the proxy rule limits. To <strong>revert</strong>, delete the override block from the proxy and reload it; the app's strict policy is then in force again at once, with nothing to change in the app.</p>
+</div>
+
+<div id="alt-localhost">
+<h3>Alternative 3 &mdash; Try it on your own machine (localhost)</h3>
+<p><strong>Recommended when</strong> you want to test Google sign-in before deploying anything. It starts a throwaway proxy on a second port that applies the same override; your server on port 8080 keeps its strict policy. Nothing is installed besides a Docker image, and nothing in this repository changes.</p>
+<ol>
+  <li>Run this server on your own computer as usual (it listens on <code>http://localhost:8080</code>) and finish step 4 (project, Web app config, <em>Enable</em>).</li>
+  <li>In another terminal run one command (Linux; on macOS or Windows replace <code>--network host</code> with <code>-p 8081:8081</code> and <code>127.0.0.1:8080</code> with <code>host.docker.internal:8080</code>):
+<pre class="snippet"><code>docker run --rm --network host caddy:2-alpine caddy reverse-proxy --from :8081 --to 127.0.0.1:8080 --header-down "Content-Security-Policy: {{ csp_override }}"</code></pre></li>
+  <li>Open <a href="http://localhost:8081/login" target="_blank" rel="noopener noreferrer">http://localhost:8081/login</a> (not 8080) and press <em>Sign in with Google</em>. <code>localhost</code> is already in Firebase's <strong>Authorized domains</strong> list, so nothing needs adding there.</li>
+  <li>Stop the proxy with Ctrl+C. Port 8081 applies the policy to every page it serves, which is fine for a test and not for anything else.</li>
+</ol>
+</div>
+
+<h3>What you see when the policy blocks Google</h3>
+<ul>
+  <li><strong>Symptom:</strong> with Google sign-in switched on and the policy still strict, the browser console (F12) shows <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> because it violates the Content Security Policy, on <strong>every</strong> load of <code>/login</code>. Pressing <em>Sign in with Google</em> then does nothing or shows &ldquo;Google sign-in failed&rdquo;. <strong>Local login still works</strong> throughout.</li>
+  <li>Two policy headers in one response, a proxy rule that does not match <code>/login</code>, and <code>auth/unauthorized-domain</code> are in the <a href="/admin/firebase-guide#login-security">troubleshooting table</a>.</li>
+</ul>
+<p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you have picked one alternative. For alternatives 2 and 3 the check above shows exactly one policy header on <code>/login</code> containing <code>https://apis.google.com</code> in <code>script-src</code>, and <em>Sign in with Google</em> opens the Google popup.</p>
 </section>
 
 <section class="card">

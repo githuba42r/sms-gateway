@@ -48,7 +48,7 @@ def test_auth_page_content_covers_the_requirements(env):
             "never links automatically to an existing active local account", "verified email",
             "Sign in with Google", "Firebase authentication",
             # 5 csp
-            "https://apis.google.com", "Refused to load the script", "may be blocked", "operator",
+            "https://apis.google.com", "Refused to load the script", "Recommended when", "Which alternative should I pick?",
             # wording caveat
             "Google changes console wording"):
         assert needle in html, needle
@@ -58,7 +58,7 @@ def test_auth_page_content_covers_the_requirements(env):
 def test_auth_page_does_not_claim_google_popup_works(env):
     html = _auth(env)
     assert "will work" not in html and "works under" not in html
-    assert "has not been made" in html or "has not been made" in html.replace("\n", " ")
+    assert "never loosens" in html
 
 
 def test_console_links_are_new_tab_noopener_and_generic_until_a_project_is_saved(env):
@@ -106,7 +106,8 @@ def test_login_page_policy_is_unchanged_and_strict_by_default(env):
 
 
 def test_no_real_project_values_anywhere_in_the_repo():
-    needles = ["AIzaSyAf8" + "hlr", "135fd01c19c6" + "fc6c2b3590"]
+    needles = ["AIzaSyAf8" + "hlr", "135fd01c19c6" + "fc6c2b3590", "fcmsmsgateway" + "-a6338", "4225231" + "5057"]
+    key_pattern = re.compile(r"AIza[0-9A-Za-z_-]{35}")      # what secret scanners look for in a Google API key
     skip = {".git", ".venv", "node_modules", "__pycache__", "data-dev", "egg-info"}
     for p in ROOT.rglob("*"):
         if not p.is_file() or any(s in p.parts or s in str(p) for s in skip) or p.suffix in (".png", ".jpg", ".pyc", ".apk"):
@@ -119,6 +120,7 @@ def test_no_real_project_values_anywhere_in_the_repo():
             continue
         for n in needles:
             assert n not in t, f"{p} contains a real project value"
+        assert not key_pattern.search(t), f"{p} contains something shaped like a Google API key"
 
 
 def test_docs_mirror_the_in_app_instructions_and_record_the_open_decision():
@@ -126,13 +128,14 @@ def test_docs_mirror_the_in_app_instructions_and_record_the_open_decision():
     for needle in ("Login security setup", "admin enable <username>", "admin reset-password", "admin disable-totp",
                    "Get started", "Sign-in method", "Authorized domains", "auth/unauthorized-domain", "current_key",
                    "10 recovery codes", "copy the one-time link", "https://apis.google.com/js/api.js",
-                   "open decision", "IDENTITY_PROVIDER=firebase", "firebase_web_config", "vendor_firebase.sh --check",
+                   "Which alternative should I pick?", "IDENTITY_PROVIDER=firebase", "firebase_web_config", "vendor_firebase.sh --check",
                    "/admin/firebase-guide#login-security"):
         assert needle in sh, needle
     acc = (ROOT / "docs" / "acceptance-phase1.md").read_text()
     for needle in ("literal browser walkthrough", "Authorized domains", "Sign in with Google", "auth/invalid-api-key",
                    "auth/unauthorized-domain", "auth/operation-not-allowed", "Refused to load the script",
-                   "admin enable", "cannot_modify_self", "vendor_firebase.sh --check"):
+                   "admin enable", "cannot_modify_self", "vendor_firebase.sh --check", "Alternative 2", "Alternative 3",
+                   "two Content-Security-Policy"):
         assert needle in acc, needle
 
 
