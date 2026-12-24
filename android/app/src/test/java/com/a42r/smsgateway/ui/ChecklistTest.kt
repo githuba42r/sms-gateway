@@ -1,0 +1,61 @@
+package com.a42r.smsgateway.ui
+
+import com.a42r.smsgateway.ui.ChecklistRow.Id
+import com.a42r.smsgateway.ui.ChecklistRow.State
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChecklistTest {
+    private fun perm(granted: Boolean, asked: Boolean = false, canAsk: Boolean = true) = PermissionSnapshot(granted, asked, canAsk)
+    private val allGood = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true)
+    private fun rows(i: ChecklistInputs) = Checklist.build(i).rows.associate { it.id to it.state }
+
+    @Test fun everythingGrantedIsAllSet() {
+        val c = Checklist.build(allGood)
+        assertTrue(c.allSet); assertTrue(c.rows.filter { it.id != Id.RestrictedSettings }.all { it.state == State.Ok })
+    }
+
+    @Test fun neverAskedPermissionOffersTheDialog() {
+        val r = rows(allGood.copy(sendSms = perm(false)))
+        assertEquals(State.NeedsAction, r[Id.SendSms]); assertEquals(State.Ok, r[Id.PhoneInfo])
+        assertFalse(Checklist.build(allGood.copy(sendSms = perm(false))).allSet)
+    }
+
+    @Test fun deniedWithoutRationaleAfterAskingIsPermanentAndPointsToAppInfo() {
+        val r = rows(allGood.copy(phone = perm(false, asked = true, canAsk = false)))
+        assertEquals(State.PermanentlyDenied, r[Id.PhoneInfo])
+    }
+
+    @Test fun deniedOnceButStillAskableIsNeedsAction() {
+        assertEquals(State.NeedsAction, rows(allGood.copy(notifications = perm(false, asked = true, canAsk = true)))[Id.Notifications])
+    }
+
+    @Test fun notificationsNotApplicableBelowAndroid13AndDoNotBlockAllSet() {
+        val i = allGood.copy(sdk = 31, notifications = perm(false))
+        assertEquals(State.NotApplicable, rows(i)[Id.Notifications]); assertTrue(Checklist.build(i).allSet)
+    }
+
+    @Test fun batteryRowIsUnrestrictedOrNeedsAction() {
+        assertEquals(State.NeedsAction, rows(allGood.copy(batteryUnrestricted = false))[Id.Battery])
+        assertFalse(Checklist.build(allGood.copy(batteryUnrestricted = false)).allSet)
+    }
+
+    @Test fun restrictedSettingsGuidanceOnlyOnAndroid13Plus() {
+        assertEquals(State.Guidance, rows(allGood)[Id.RestrictedSettings])
+        assertEquals(null, rows(allGood.copy(sdk = 31))[Id.RestrictedSettings])
+    }
+
+    @Test fun guidanceNeverCountsAgainstAllSetButIsHighlightedWhenAPermissionIsBlocked() {
+        assertTrue(Checklist.build(allGood).allSet)
+        assertTrue(Checklist.build(allGood.copy(sendSms = perm(false, true, false))).highlightRestricted)
+        assertFalse(Checklist.build(allGood).highlightRestricted)
+    }
+
+    @Test fun rowsAreInTheDocumentedOrderAndExtensible() {
+        assertEquals(listOf(Id.SendSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.RestrictedSettings), Checklist.build(allGood).rows.map { it.id })
+        val extra = Checklist.build(allGood, extraRows = listOf(ChecklistRow(Id.ReceiveSms, State.NeedsAction)))
+        assertFalse(extra.allSet); assertEquals(Id.ReceiveSms, extra.rows.last { it.id != Id.RestrictedSettings }.id)
+    }
+}

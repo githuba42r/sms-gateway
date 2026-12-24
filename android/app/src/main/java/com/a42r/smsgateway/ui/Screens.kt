@@ -23,7 +23,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,19 +49,38 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 private val PHONE_PERMS = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
 
 @Composable
-fun GatewayApp(vm: PairViewModel) {
+fun GatewayApp(vm: PairViewModel, hvm: HeartbeatViewModel = androidx.hilt.navigation.compose.hiltViewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val hb by hvm.ui.collectAsStateWithLifecycle()
+    var screen by rememberSaveable { mutableStateOf(Screen.Home) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { hvm.refresh() }
+    // After a pairing the setup checklist opens by itself, once.
+    LaunchedEffect(state.pairing != null) { if (state.pairing != null && hvm.consumeAutoSetup()) screen = Screen.Setup }
+    if (state.pairing == null) screen = Screen.Home
+    androidx.activity.compose.BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
     Column(
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("SMS Gateway", style = MaterialTheme.typography.headlineMedium)
-        if (state.pairing == null) PairScreen(state, vm) else PairedScreen(state.pairing!!, state, vm)
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
+        val pairing = state.pairing
+        when {
+            pairing == null -> PairScreen(state, vm)
+            screen == Screen.Setup -> OnboardingScreen(hvm) { screen = Screen.Home }
+            screen == Screen.Settings -> SettingsScreen(hb, pairing.serverUrl, hvm::setInterval, hvm::sendNow) { screen = Screen.Home }
+            else -> PairedScreen(pairing, state, vm) {
+                LocalStatusRows(hb)
+                OutlinedButton(onClick = { screen = Screen.Setup }, modifier = Modifier.fillMaxWidth().testTag("open_setup")) { Text(stringResource(R.string.open_setup)) }
+                OutlinedButton(onClick = { screen = Screen.Settings }, modifier = Modifier.fillMaxWidth().testTag("open_settings")) { Text(stringResource(R.string.open_settings)) }
+            }
+        }
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
         Spacer(Modifier.height(8.dp))
         Text("v" + stringResource(R.string.version_display), style = MaterialTheme.typography.labelSmall)
     }
 }
+
+private enum class Screen { Home, Setup, Settings }
 
 @Composable
 fun PairScreen(state: UiState, vm: PairViewModel) {
@@ -142,7 +163,7 @@ private fun scan(context: android.content.Context, vm: PairViewModel) {
 }
 
 @Composable
-fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
+fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel, extras: @Composable () -> Unit = {}) {
     var confirm by remember { mutableStateOf(false) }
     Text("Paired", style = MaterialTheme.typography.titleLarge)
     Row1("Server", p.serverUrl)
@@ -153,6 +174,7 @@ fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
     if (state.pairingInvalid) Text("The server rejected this phone (401). First check the phone's date and time are set automatically (a clock more than 5 minutes off is rejected). If the clock is right, the device was removed or blocked on the server: unpair and pair again.", color = MaterialTheme.colorScheme.error)
     Row1("Last doorbell", formatTime(state.lastDoorbellMs))
     Row1("Last job", (state.lastJobState ?: "none") + (state.lastJobMs?.let { " at " + formatTime(it) } ?: ""))
+    extras()
     SmsPermissionRow(state, vm)
     LimitsSection(state, vm)
     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().testTag("unpair")) { Text("Unpair") }

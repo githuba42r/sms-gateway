@@ -1,3 +1,79 @@
 <resources>
     <string name="app_name">SMS Gateway</string>
+
+    <!-- Paired screen: local status and navigation -->
+    <string name="local_battery">Battery</string>
+    <string name="local_battery_value">%1$d%%</string>
+    <string name="local_battery_charging">%1$d%%, charging</string>
+    <string name="local_battery_unknown">unknown</string>
+    <string name="local_network">Network</string>
+    <string name="network_wifi">Wi-Fi</string>
+    <string name="network_cellular">Mobile data</string>
+    <string name="network_ethernet">Ethernet</string>
+    <string name="network_none">No connection</string>
+    <string name="open_setup">Setup checklist</string>
+    <string name="open_settings">Heartbeat settings</string>
+    <string name="back">Back</string>
+
+    <!-- Heartbeat settings -->
+    <string name="settings_title">Heartbeat settings</string>
+    <string name="settings_intro">The phone tells your server it is alive, with its battery, network and SIM list, on this schedule. The server shows it as offline after missing two of them. Android decides the exact time to save battery, so a heartbeat can be a little late.</string>
+    <string name="settings_interval_title">How often to check in</string>
+    <string name="interval_15m">Every 15 minutes</string>
+    <string name="interval_30m">Every 30 minutes</string>
+    <string name="interval_1h">Every hour (default)</string>
+    <string name="interval_3h">Every 3 hours</string>
+    <string name="interval_6h">Every 6 hours</string>
+    <string name="interval_24h">Every 24 hours</string>
+    <string name="interval_other">Every %1$d minutes</string>
+    <string name="send_heartbeat_now">Send heartbeat now</string>
+    <string name="send_heartbeat_queued">Heartbeat requested. The result appears below in a few seconds.</string>
+    <string name="settings_server">Server</string>
+    <string name="settings_last_heartbeat">Last heartbeat</string>
+    <string name="settings_last_never">never</string>
+    <string name="settings_last_line">%1$s: %2$s</string>
+    <string name="hb_ok">OK (HTTP 200)</string>
+    <string name="hb_unauthorized">The server rejected this phone (401). Check that the phone\'s date and time are set automatically.</string>
+    <string name="hb_rate_limited">The server asked the phone to slow down (429). It will retry later.</string>
+    <string name="hb_rejected">The server refused the heartbeat (HTTP %1$d).</string>
+    <string name="hb_server_error">Server error (HTTP %1$d). The phone will retry.</string>
+    <string name="hb_network">Could not reach the server. The phone will retry.</string>
+    <string name="settings_sent_title">What the server was last told</string>
+    <string name="settings_sent_battery">Battery: %1$s</string>
+    <string name="settings_sent_network">Network: %1$s</string>
+    <string name="settings_sims_title">SIMs reported in the last heartbeat</string>
+    <string name="settings_sims_none">None reported yet. Allow phone access in the setup checklist.</string>
+    <string name="settings_sim_row">%1$s (number ending %2$s)</string>
+    <string name="settings_sim_row_unnamed">SIM %1$d (number ending %2$s)</string>
+    <string name="settings_sim_row_no_number">%1$s (number not available)</string>
+    <string name="sim_fallback">SIM %1$d</string>
+    <string name="settings_sim_default_note">Choose the default SIM on the server\'s Devices page.</string>
+
+    <!-- Setup checklist -->
+    <string name="setup_title">Setup checklist</string>
+    <string name="setup_all_set">All set. This phone is ready to send messages and check in.</string>
+    <string name="setup_todo">A few things still need your attention.</string>
+    <string name="status_done">Done</string>
+    <string name="status_needed">Needs action</string>
+    <string name="status_blocked">Blocked: allow it in App info</string>
+    <string name="status_na">Not needed on this Android version</string>
+    <string name="status_info">Read this if a permission cannot be turned on</string>
+    <string name="step_sms_title">Send SMS</string>
+    <string name="step_sms_why">Needed to send the messages your server queues.</string>
+    <string name="step_sms_action">Allow sending SMS</string>
+    <string name="step_phone_title">Phone and SIM information</string>
+    <string name="step_phone_why">Needed to report your SIM numbers to your server.</string>
+    <string name="step_phone_action">Allow phone access</string>
+    <string name="step_notif_title">Notifications</string>
+    <string name="step_notif_why">Android shows a small notice while the phone works in the background. Without this permission the notice is hidden but the work still runs.</string>
+    <string name="step_notif_action">Allow notifications</string>
+    <string name="step_battery_title">Battery: unrestricted</string>
+    <string name="step_battery_why">Set Battery to Unrestricted for SMS Gateway so Android does not delay or stop its check-ins. Open App info, tap Battery, choose Unrestricted. The phone cannot change this for you.</string>
+    <string name="step_battery_ok">Battery use is unrestricted.</string>
+    <string name="step_battery_action">Open App info</string>
+    <string name="step_battery_list_action">Open battery optimisation list</string>
+    <string name="step_restricted_title">If a permission cannot be turned on</string>
+    <string name="step_restricted_body">Apps installed outside the Play Store are blocked from some permissions on Android 13 and newer. To lift the block: 1. Open App info for SMS Gateway. 2. Tap the three-dot menu at the top right. 3. Choose Allow restricted settings (Android asks for your screen lock). 4. Come back here and allow the permission. If the menu item is missing the block is not active. On Android 15 the menu item can stay greyed out or missing while Enhanced Confirmation is on for the installer; turn that off for the app you installed it with (for example Files or your browser) in its App info, then try again.</string>
+    <string name="step_open_app_info">Open App info</string>
+    <string name="step_denied_hint">Android will not show the permission dialog again. Open App info, Permissions, and allow it there.</string>
 </resources>
