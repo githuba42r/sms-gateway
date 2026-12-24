@@ -1,13 +1,15 @@
 """Engine construction and migrations (SQLite / PostgreSQL / MySQL)."""
 from __future__ import annotations
 
+from importlib import resources
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, event
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
+# Shipped as package data (smsgw/migrations) so wheels and the Docker image can migrate.
+MIGRATIONS_DIR = Path(str(resources.files("smsgw") / "migrations"))
 
 
 def normalize_url(url: str) -> str:
