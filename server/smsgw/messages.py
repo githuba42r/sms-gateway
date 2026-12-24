@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
@@ -26,7 +27,11 @@ SEARCH_SCAN_LIMIT = 5000
 DEFAULT_PAGE = 50
 MAX_PAGE = 200
 CONVERSATIONS_LIMIT = 100
-_ALNUM_SENDER = re.compile(r"^(?=.*[A-Za-z])[A-Za-z0-9 ._&+-]{1,20}$")
+MAX_SENDER_CHARS = 64
+MAX_QUERY_CHARS = 200
+MAX_TS_MS = 2 ** 53
+MAX_SIM_ID = 2 ** 31 - 1
+_E164 = re.compile(r"^\+[0-9]+$")
 _DAY_MS = 86_400_000
 
 
@@ -72,6 +77,8 @@ def decode_cursor(c: str) -> tuple[int, str]:
         ts, mid = base64.urlsafe_b64decode(c + "=" * (-len(c) % 4)).decode().split(":", 1)
         if not mid:
             raise ValueError
+        if not 0 <= int(ts) <= MAX_TS_MS:
+            raise ValueError
         return int(ts), mid
     except Exception:  # noqa: BLE001
         raise MessageError(400, "bad_cursor") from None
@@ -83,23 +90,26 @@ class MessageService:
         self._events, self._bell, self._now = events, doorbell, now
 
     # ---- addresses ----
-    def _canonical(self, raw, allow_alnum: bool) -> str:
-        """E.164 for numbers; for inbound alphanumeric sender ids the string as-is."""
+    def _canonical(self, raw, allow_free: bool, status: int = 422) -> str:
+        """E.164 for numbers. For inbound, any other printable id of 1-64 chars (alphanumeric
+        sender ids, short codes) is accepted as-is."""
         if not isinstance(raw, str) or not raw.strip():
-            raise MessageError(422, "bad_address")
+            raise MessageError(status, "bad_address")
         try:
             return normalise_number(raw, self._settings.default_region)
         except ValueError:
-            if allow_alnum and _ALNUM_SENDER.match(raw.strip()):
-                return raw.strip()
-            raise MessageError(422, "bad_address") from None
+            v = raw.strip()
+            if (allow_free and len(v) <= MAX_SENDER_CHARS
+                    and not any(unicodedata.category(c) == "Cc" for c in v)):
+                return v
+            raise MessageError(status, "bad_address") from None
 
     def _blind(self, account_id: str, address: str) -> str:
-        key = address if address.startswith("+") else address.lower()
+        key = address if _E164.match(address) else address.lower()
         return self._crypto.blind_index(account_id, key)
 
     def conversation_blind(self, account_id: str, raw: str) -> str:
-        return self._blind(account_id, self._canonical(raw, True))
+        return self._blind(account_id, self._canonical(raw, True, 400))
 
     # ---- ingest ----
     def _validate(self, i: int, it: InboundItem) -> tuple[str, str]:
@@ -111,10 +121,11 @@ class MessageService:
             raise bad("bad_direction")
         if not isinstance(it.body, str) or len(it.body) > MAX_BODY_CHARS:
             raise bad("bad_body")
-        if isinstance(it.ts_ms, bool) or not isinstance(it.ts_ms, int) or it.ts_ms < 0:
+        if isinstance(it.ts_ms, bool) or not isinstance(it.ts_ms, int) or not 0 <= it.ts_ms <= MAX_TS_MS:
             raise bad("bad_ts")
         sim = it.sim_subscription_id
-        if sim is not None and (isinstance(sim, bool) or not isinstance(sim, int)):
+        if sim is not None and (isinstance(sim, bool) or not isinstance(sim, int)
+                                    or not -MAX_SIM_ID <= sim <= MAX_SIM_ID):
             raise bad("bad_sim")
         try:
             addr = self._canonical(it.address, it.direction == "in")
@@ -174,25 +185,35 @@ class MessageService:
         nxt = encode_cursor(rows[-1].ts_ms, rows[-1].id) if more else None
         return [self.plain(m) for m in rows], nxt
 
-    def conversations(self, account_id: str, device_id: Optional[str] = None) -> list[dict]:
-        return [{"address": self.plain(m).address, "last_ts_ms": m.ts_ms, "count": n}
-                for m, n in self._r.messages.list_conversations(
-                    account_id, device_id=device_id, limit=CONVERSATIONS_LIMIT)]
+    def conversations(self, account_id: str, device_id: Optional[str] = None
+                      ) -> tuple[list[dict], bool]:
+        rows = self._r.messages.list_conversations(
+            account_id, device_id=device_id, limit=CONVERSATIONS_LIMIT + 1)
+        out = [{"address": self.plain(m).address, "last_ts_ms": m.ts_ms, "count": n}
+               for m, n in rows[:CONVERSATIONS_LIMIT]]
+        return out, len(rows) > CONVERSATIONS_LIMIT
 
     def search(self, account_id: str, q: str, device_id: Optional[str] = None
-               ) -> tuple[list[PlainMessage], bool]:
+               ) -> tuple[list[PlainMessage], bool, int]:
+        """Returns (results, truncated, skipped_unreadable_rows)."""
         needle = q.casefold()
         since = int(self._now() * 1000) - SEARCH_WINDOW_DAYS * _DAY_MS
         rows = self._r.messages.search_recent(account_id, since, SEARCH_SCAN_LIMIT, device_id)
         truncated = len(rows) >= SEARCH_SCAN_LIMIT
         out: list[PlainMessage] = []
+        skipped = 0
         for m in rows:
-            p = self.plain(m)
+            try:
+                p = self.plain(m)
+            except Exception as e:  # noqa: BLE001
+                skipped += 1
+                log.error("search: unreadable message id=%s: %s", m.id, e.__class__.__name__)
+                continue
             if needle in p.body.casefold() or needle in p.address.casefold():
                 if len(out) == SEARCH_MAX_RESULTS:
-                    return out, True
+                    return out, True, skipped
                 out.append(p)
-        return out, truncated
+        return out, truncated or skipped > 0, skipped
 
     # ---- resync ----
     def push_configured(self) -> bool:

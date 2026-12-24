@@ -72,6 +72,79 @@ def test_missing_device_is_not_a_duplicate(msgs, account):
         msgs.ingest(ghost, [item()])
 
 
+def test_short_code_in_accepted_out_rejected(client, dsign, msgs, device, account, repos, services):
+    assert post(client, dsign, [raw("sc", address="1987")]).status_code == 200
+    assert post(client, dsign, [raw("sc2", direction="out", address="1987")]).status_code == 422
+    blind = services.crypto.blind_index(account.id, "1987")
+    assert len(repos.messages.list_conversation(account.id, blind)) == 1
+
+
+def test_conversation_lookup_by_short_code_and_sender_id(client, msgs, device, token):
+    msgs.ingest(device, [item("a", address="1987", body="code"), item("b", address="TELSTRA", body="tel")])
+    for q, body in (("1987", "code"), ("TELSTRA", "tel"), ("telstra", "tel")):
+        j = client.get(f"/api/v1/messages?conversation={q}", headers=auth(token)).get_json()
+        assert [m["body"] for m in j["messages"]] == [body]
+    assert client.get("/api/v1/messages?conversation=", headers=auth(token)).status_code == 200
+
+
+def test_mixed_batch_stores_nothing(client, dsign, repos, device):
+    r = post(client, dsign, [raw("good"), raw("bad", direction="x")])
+    assert r.status_code == 422
+    assert repos.messages.get_by_device_msg(device.id, "good") is None
+
+
+def test_bad_cursor_overflow_is_400(client, token):
+    import base64
+    c = base64.urlsafe_b64encode(f"{2**70}:abc".encode()).decode()
+    assert client.get(f"/api/v1/messages?after={c}", headers=auth(token)).status_code == 400
+
+
+def test_query_too_long(client, token):
+    assert client.get("/api/v1/search?q=" + "a" * 201, headers=auth(token)).status_code == 400
+
+
+def test_conversations_truncated_flag(client, msgs, device, token, monkeypatch):
+    import smsgw.messages as m
+    monkeypatch.setattr(m, "CONVERSATIONS_LIMIT", 2)
+    msgs.ingest(device, [item(f"m{i}", address=f"04123456{i:02d}", ts=i) for i in range(10, 13)])
+    j = client.get("/api/v1/conversations", headers=auth(token)).get_json()
+    assert len(j["conversations"]) == 2 and j["truncated"] is True
+
+
+def test_search_scan_limit_truncates(client, msgs, device, token, clock, monkeypatch):
+    import smsgw.messages as m
+    monkeypatch.setattr(m, "SEARCH_SCAN_LIMIT", 3)
+    now_ms = int(clock.t * 1000)
+    msgs.ingest(device, [item(f"m{i}", body="x", ts=now_ms - i) for i in range(5)])
+    assert client.get("/api/v1/search?q=x", headers=auth(token)).get_json()["truncated"] is True
+
+
+def test_search_skips_corrupt_row(client, msgs, device, token, clock, repos):
+    from sqlalchemy import update
+    now_ms = int(clock.t * 1000)
+    msgs.ingest(device, [item("a", body="needle", ts=now_ms), item("b", body="needle", ts=now_ms - 1)])
+    with repos.messages.engine.begin() as c:
+        c.execute(update(s.messages).where(s.messages.c.device_msg_id == "b").values(body_enc=b"garbage"))
+    j = client.get("/api/v1/search?q=needle", headers=auth(token))
+    assert j.status_code == 200
+    j = j.get_json()
+    assert len(j["results"]) == 1 and j["skipped"] == 1 and j["truncated"] is True
+
+
+def test_search_isolated_between_accounts(client, msgs, device, repos, services):
+    msgs.ingest(device, [item("a", body="needle", ts=int(1_000_000 * 1000))])
+    bob = repos.accounts.create("bob", status="active", now=1)
+    t = services.tokens.issue_token(bob.id, {"read"}, None, "r")
+    assert client.get("/api/v1/search?q=needle", headers=auth(t)).get_json()["results"] == []
+
+
+def test_resync_restricted_token_other_device(client, repos, account, device, services, bell):
+    repos.devices.create(Device(id="dev2", account_id=account.id, name="B", created_ts=1))
+    t = services.tokens.issue_token(account.id, {"send"}, "dev1", "r")
+    assert client.post("/api/v1/devices/dev2/resync", headers=auth(t)).status_code in (403, 404)
+    assert bell.rings == []
+
+
 def test_alphanumeric_sender_allowed_in_not_out(msgs, device, account, repos, services):
     msgs.ingest(device, [item("t", address="TELSTRA")])
     blind = services.crypto.blind_index(account.id, "telstra")
@@ -83,8 +156,9 @@ def test_alphanumeric_sender_allowed_in_not_out(msgs, device, account, repos, se
 
 @pytest.mark.parametrize("bad", [
     {"device_msg_id": ""}, {"device_msg_id": "x" * 129}, {"direction": "sideways"},
-    {"body": "x" * 5001}, {"body": 5}, {"ts_ms": "now"}, {"ts_ms": True}, {"address": "!!"},
-    {"address": ""}])
+    {"body": "x" * 5001}, {"body": 5}, {"ts_ms": "now"}, {"ts_ms": True}, {"address": "bad\x00id"},
+    {"address": "x" * 65}, {"address": ""}, {"ts_ms": 2 ** 53 + 1}, {"ts_ms": 2 ** 80},
+    {"sim_subscription_id": 2 ** 31}])
 def test_validation_rejects(client, dsign, bad):
     r = post(client, dsign, [raw(**bad)])
     assert r.status_code == 422
@@ -130,7 +204,7 @@ def test_list_messages_validation_and_scope(client, services, account, token):
     h = auth(token)
     assert client.get("/api/v1/messages?after=%%%", headers=h).status_code == 400
     assert client.get("/api/v1/messages?limit=abc", headers=h).status_code == 400
-    assert client.get("/api/v1/messages?conversation=zzz!", headers=h).status_code == 400
+    assert client.get("/api/v1/messages?conversation=bad%00id", headers=h).status_code == 400
     send_only = services.tokens.issue_token(account.id, {"send"}, None, "s")
     assert client.get("/api/v1/messages", headers=auth(send_only)).status_code == 403
     assert client.get("/api/v1/messages").status_code == 401
@@ -235,7 +309,7 @@ def test_sync_cursor(client, dsign, msgs, device):
 
 def test_logs_never_include_body_or_full_number(client, dsign, caplog):
     caplog.set_level(logging.DEBUG)
-    post(client, dsign, [raw("a", body="SECRETBODYTEXT"), raw("a", body="SECRETBODYTEXT")])
+    assert post(client, dsign, [raw("a", body="SECRETBODYTEXT"), raw("a", body="SECRETBODYTEXT")]).status_code == 200
     post(client, dsign, [raw("bad", body="SECRETBODYTEXT", direction="x")])
     text = caplog.text
     assert "SECRETBODYTEXT" not in text and "0412345678" not in text and "61412345678" not in text

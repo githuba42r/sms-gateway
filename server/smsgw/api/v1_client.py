@@ -6,7 +6,7 @@ from typing import Optional
 from flask import Blueprint, Response, g, jsonify, request
 
 from ..jobs import JobError, JobService
-from ..messages import SEARCH_WINDOW_DAYS, MessageError, MessageService
+from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..tokens import TokenService
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
@@ -90,13 +90,14 @@ def make_client_blueprint(services: Services, jobs: JobService,
                 device_id=restrict or device_id, after=request.args.get("after") or None,
                 limit=limit)
         except MessageError as e:
-            return jsonify(error=e.code, detail=e.detail), (400 if e.code == "bad_address" else e.status)
+            return jsonify(error=e.code, detail=e.detail), e.status
         return jsonify(messages=[_pub(m) for m in msgs], next_cursor=nxt)
 
     @bp.get("/api/v1/conversations")
     def conversations():
         restrict = _read_scope()
-        return jsonify(conversations=messages.conversations(g.account.id, restrict))
+        convs, truncated = messages.conversations(g.account.id, restrict)
+        return jsonify(conversations=convs, truncated=truncated)
 
     @bp.get("/api/v1/search")
     def search():
@@ -104,9 +105,11 @@ def make_client_blueprint(services: Services, jobs: JobService,
         q = (request.args.get("q") or "").strip()
         if not q:
             abort_json(400, "q required")
-        res, truncated = messages.search(g.account.id, q, restrict)
+        if len(q) > MAX_QUERY_CHARS:
+            abort_json(400, f"q too long (max {MAX_QUERY_CHARS})")
+        res, truncated, skipped = messages.search(g.account.id, q, restrict)
         return jsonify(results=[_pub(m) for m in res], window_days=SEARCH_WINDOW_DAYS,
-                       truncated=truncated)
+                       truncated=truncated, skipped=skipped)
 
     @bp.post("/api/v1/devices/<device_id>/resync")
     def resync(device_id):
