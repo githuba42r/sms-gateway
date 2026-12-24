@@ -158,6 +158,8 @@ class JobService:
     def enqueue_ex(self, account: Account, to, text, device_id=None, sim=None,
                    idempotency_key=None, *, restrict_device_id=None) -> tuple[list[Job], bool]:
         """Returns (jobs, created). ``created`` is False when everything was an idempotent replay."""
+        if account.status != "active":
+            raise Forbidden("account_inactive")
         recipients = self._validate_recipients(to)
         if not isinstance(text, str) or not text.strip():
             raise BadRequest("empty_text")
@@ -251,6 +253,9 @@ class JobService:
         device = self._r.devices.get(job.device_id)
         if device is None:
             return job
+        if self._owner_inactive(job.account_id):
+            self._r.jobs.set_state(job.id, "failed", now, expect="queued", failure_reason="owner_disabled")
+            return self._r.jobs.get(job.id)
         attempts = job.doorbell_attempts + 1
         res = self._bell.ring(device, "send", push_id=job.id)
         if res.status in ("retry", "invalid") and attempts < DOORBELL_MAX_ATTEMPTS:
@@ -358,7 +363,19 @@ class JobService:
             log.error("job %s: event sink failed: %s", job.id, e.__class__.__name__)
 
     # ---- expiry ----
+    def _owner_inactive(self, account_id: str) -> bool:
+        a = self._r.accounts.get(account_id)
+        return a is None or a.status != "active"
+
     def expire_sweep(self, now: int) -> None:
+        # queued jobs of locked-out owners are failed, never rung or leased
+        for a in self._r.accounts.list_all():
+            if a.status == "active":
+                continue
+            for d in self._r.devices.list_for_account(a.id):
+                for j in self._r.jobs.list_queued_for_device(d.id):
+                    self._r.jobs.set_state(j.id, "failed", now, expect="queued",
+                                           failure_reason="owner_disabled")
         for j in self._r.jobs.list_stale_queued(now, self._settings.job_ttl_s):
             self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
         # A lapsed lease means the phone may or may not have sent: unknown, never retried.

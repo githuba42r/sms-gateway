@@ -304,6 +304,9 @@ class WebhookService:
         device = self._r.devices.get(p["device_id"])
         if device is None or device.account_id != account_id:
             return
+        owner = self._r.accounts.get(account_id)
+        if owner is None or owner.status != "active":
+            return
         sub_id, number = None, None
         msg: Optional[dict] = None
         if event == "message.received":
@@ -382,6 +385,11 @@ class WebhookService:
         if w is None or not w.enabled:
             self._r.webhooks.update_delivery(d.id, status="failed", attempt=d.attempt,
                                              next_attempt_ts=None, response_prefix="webhook_disabled")
+            return
+        owner = self._r.accounts.get(w.account_id)
+        if owner is None or owner.status != "active":
+            self._r.webhooks.update_delivery(d.id, status="failed", attempt=d.attempt,
+                                             next_attempt_ts=None, response_prefix="owner_disabled")
             return
         attempt = d.attempt + 1
         status: Optional[int] = None

@@ -154,7 +154,7 @@ class Sink:
 @pytest.fixture
 def world(repos):
     crypto = EnvelopeCrypto(MASTER)
-    acct = repos.accounts.create("alice")
+    acct = repos.accounts.create("alice", status="active")
     dev = repos.devices.create(Device(id="dev1", account_id=acct.id, name="p", fcm_token="FT",
                                       push_key_enc=crypto.encrypt(PUSH_KEY, b"dev1")))
     return crypto, acct, dev

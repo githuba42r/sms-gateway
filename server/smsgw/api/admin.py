@@ -75,7 +75,7 @@ class Services:
         return cls(repos, settings, master_key,
                    accounts,
                    LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,
-                   crypto, DeviceAuth(repos.devices), pairing,
+                   crypto, DeviceAuth(repos.devices, repos.accounts), pairing,
                    limiter or InProcessRateLimiter(clock=now),
                    TwoFactorService(repos.accounts, crypto, master_key, now,
                                     recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),

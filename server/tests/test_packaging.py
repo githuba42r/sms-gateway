@@ -53,3 +53,17 @@ def test_wheel_contains_migrations_and_runs_them_from_a_non_repo_cwd(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=work, capture_output=True, text=True,
                        env={"PYTHONPATH": str(site), "PATH": "/usr/bin"})
     assert r.returncode == 0 and "OK" in r.stdout, r.stderr[-2000:]
+
+
+def test_read_version_sources(monkeypatch, tmp_path):
+    import smsgw.app as appmod
+    props = tmp_path / "version.properties"
+    props.write_text("MAJOR=2\nMINOR=3\nPATCH=4\nVERSION_CODE=9\n")
+    monkeypatch.setattr(appmod, "_VERSION_FILE", props)
+    assert appmod.read_version() == "2.3.4"                       # source tree
+    monkeypatch.setattr(appmod, "_VERSION_FILE", tmp_path / "missing")
+    from importlib.metadata import version
+    assert appmod.read_version() == version("smsgw")              # installed package metadata
+    import importlib.metadata as md
+    monkeypatch.setattr(md, "version", lambda n: (_ for _ in ()).throw(md.PackageNotFoundError(n)))
+    assert appmod.read_version() == "0.0.0"

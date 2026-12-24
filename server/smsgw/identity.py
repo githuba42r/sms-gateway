@@ -241,8 +241,9 @@ class AccountService:
             raise
 
     def approve(self, account_id: str) -> bool:
-        """Pending (or, as an admin override, unverified) -> active. Never an invited account: it has no
-        password; ``InvalidState`` for those and for anything already decided."""
+        """Make an account ``active``: approves a ``pending`` (or, as an admin override, ``unverified``) signup and
+        re-enables a ``disabled`` or ``rejected`` one. Never an ``invited`` account (it has no password yet and
+        is activated by its invitation link): ``InvalidState``. False when the account does not exist."""
         acct = self._accounts.get(account_id)
         if acct is not None and acct.status == "invited":
             raise InvalidState()

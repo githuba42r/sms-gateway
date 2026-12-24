@@ -102,7 +102,9 @@ class AccountLifecycle:
                                            int(self._now()) - SQUAT_AFTER_S)
 
     def purge_unverified(self, now: float) -> tuple[int, int]:
-        """Scheduler housekeeping: drop unverified accounts older than 48 h, clear rejected accounts' email."""
+        """Scheduler housekeeping (hourly): delete never-used ``unverified`` accounts older than 48 h and clear the
+        email of never-used ``rejected`` ones. Accounts that were ever active (``disabled`` etc.) are never touched.
+        Returns (deleted, cleared)."""
         return self._repos.accounts.purge_stale(int(now) - PURGE_UNVERIFIED_AFTER_S)
 
     def _send_verify(self, acct: Account, email: str) -> None:

@@ -68,10 +68,18 @@ def load_master_key(path: Path) -> bytes:
 
 
 def read_version() -> str:
+    """Version shown by /healthz: the checkout's ``version.properties`` when running from a source tree,
+    else the installed package metadata (the Docker build stamps it from ``--build-arg SMSGW_VERSION``),
+    else "0.0.0"."""
     try:
         props = dict(line.strip().split("=", 1) for line in _VERSION_FILE.read_text().splitlines()
                      if "=" in line)
         return f"{props['MAJOR']}.{props['MINOR']}.{props['PATCH']}"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from importlib.metadata import version
+        return version("smsgw")
     except Exception:  # noqa: BLE001
         return "0.0.0"
 

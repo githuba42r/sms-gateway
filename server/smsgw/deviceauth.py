@@ -7,7 +7,7 @@ from typing import Callable, Mapping, Optional
 
 from flask import g, jsonify, request
 
-from .db.repos import DeviceRepo, Device
+from .db.repos import AccountRepo, DeviceRepo, Device
 from .pairing import load_public_key, sha256_hex, verify_signature
 
 SKEW_S = 300
@@ -15,8 +15,9 @@ BLOCKED_STATUSES = {"revoked", "unregistered", "disabled", "pending"}
 
 
 class DeviceAuth:
-    def __init__(self, devices: DeviceRepo):
+    def __init__(self, devices: DeviceRepo, accounts: AccountRepo):
         self._devices = devices
+        self._accounts = accounts
 
     def authenticate(self, headers: Mapping[str, str], method: str, path: str,
                      body: bytes, now: float) -> Optional[Device]:
@@ -38,6 +39,9 @@ class DeviceAuth:
         if (dev is None or not dev.device_auth_hash or not dev.device_pubkey
                 or not hmac.compare_digest(dev.device_auth_hash, h)
                 or dev.status in BLOCKED_STATUSES):
+            return None
+        owner = self._accounts.get(dev.account_id)      # read fresh on every request: no stale grants
+        if owner is None or owner.status != "active":
             return None
         try:
             key = load_public_key(dev.device_pubkey)

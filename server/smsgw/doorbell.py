@@ -24,6 +24,9 @@ class DoorbellService:
         return self._fcm.get() is not None
 
     def ring(self, device, type: RingType, push_id: str) -> FcmResult:
+        owner = self._repos.accounts.get(device.account_id)
+        if owner is None or owner.status != "active":
+            return FcmResult("invalid", "owner_inactive")      # never wake a phone for a disabled owner
         client = self._fcm.get()
         if client is None:
             return FcmResult("not_configured")
