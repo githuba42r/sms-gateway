@@ -121,3 +121,42 @@ test("email recovery: an expired challenge returns to the password step, rate li
   assert.match(ev[1][1], /too many|later/i);
   assert.ok(!ev.includes("sent"));
 });
+
+// ---- invitation claim banner: Cancel ----
+function claimHarness(api) {
+  const ev = [];
+  const ui = { done: () => {}, flash: (m) => ev.push(["flash", m]), claimBusy: (b) => ev.push(["busy", b]),
+               claimCancelled: () => ev.push(["cancelled"]) };
+  return { flow: create({ api, ui, errorText: () => "err" }), ev };
+}
+
+test("cancelClaim success hides the banner and reports in the status region, control re-enabled", async () => {
+  const h = claimHarness(() => Promise.resolve(ok({ ok: true })));
+  await h.flow.cancelClaim();
+  assert.deepStrictEqual(h.ev.map((e) => e[0]), ["busy", "cancelled", "flash", "busy"]);
+  assert.deepStrictEqual(h.ev.filter((e) => e[0] === "busy").map((e) => e[1]), [true, false]);
+});
+
+test("cancelClaim network failure (rejecting api) re-enables the control, shows an inline error, keeps the banner", async () => {
+  const h = claimHarness(() => Promise.reject(new Error("offline")));
+  await h.flow.cancelClaim();
+  assert.ok(!h.ev.some((e) => e[0] === "cancelled"));
+  assert.deepStrictEqual(h.ev.filter((e) => e[0] === "busy").map((e) => e[1]), [true, false]);
+  assert.match(h.ev.find((e) => e[0] === "flash")[1], /Could not cancel the invitation/);
+});
+
+test("cancelClaim API failure (not ok / status 0) re-enables the control and keeps the banner", async () => {
+  for (const res of [bad(0, null), bad(500, { error: "x" })]) {
+    const h = claimHarness(() => Promise.resolve(res));
+    await h.flow.cancelClaim();
+    assert.ok(!h.ev.some((e) => e[0] === "cancelled"));
+    assert.deepStrictEqual(h.ev.filter((e) => e[0] === "busy").map((e) => e[1]), [true, false]);
+    assert.match(h.ev.find((e) => e[0] === "flash")[1], /Could not cancel the invitation/);
+  }
+});
+
+test("cancelClaim survives a throwing api call (synchronous throw)", async () => {
+  const h = claimHarness(() => { throw new Error("boom"); });
+  await h.flow.cancelClaim();
+  assert.deepStrictEqual(h.ev.filter((e) => e[0] === "busy").map((e) => e[1]), [true, false]);
+});

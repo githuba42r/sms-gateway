@@ -193,7 +193,7 @@ class FirebaseIdentity:
         tok = self._tokens.consume_by_id(claim.token_id, "invite", int(self._now()))
         if tok is None or tok.account_id != claim.account_id:
             if tok is not None:
-                self._tokens.unconsume(tok.id)                  # a token that does not belong to the claim: untouched
+                self._tokens.unconsume_if_latest(tok.id, tok.account_id, "invite", int(self._now()))   # not the claim's: untouched
             return dead
         cand = self._accounts.get(claim.account_id)
         if cand is None or cand.status != "invited":
@@ -202,7 +202,8 @@ class FirebaseIdentity:
             won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid,
                                                   email_verified=_emailed(tok))
         except Conflict:
-            self._tokens.unconsume(tok.id)                      # a failed activation must not burn the invitation
+            # a failed activation must not burn the invitation, but a Resend that landed meanwhile keeps the old one dead
+            self._tokens.unconsume_if_latest(tok.id, tok.account_id, "invite", int(self._now()))
             return FirebaseResult(None, "invalid", claim_spent=True)
         if not won:
             return dead
@@ -236,7 +237,7 @@ class FirebaseIdentity:
         try:
             won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid, email_verified=True)
         except Conflict:
-            self._tokens.unconsume(tok.id)                  # a failed activation must not burn the invitation
+            self._tokens.unconsume_if_latest(tok.id, tok.account_id, "invite", int(self._now()))   # see _claim_link
             return None
         if not won:
             return self._accounts.by_external_id(uid)       # lost a race to another sign-in

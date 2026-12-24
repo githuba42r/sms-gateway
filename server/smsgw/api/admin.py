@@ -20,7 +20,7 @@ from ..db.repos import Account, Conflict, Repos
 from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LocalIdentity,
                         SetupRequired)
 from ..invites import AccountLifecycle
-from ..inviteclaim import COOKIE as CLAIM_COOKIE, InviteClaims
+from ..inviteclaim import InviteClaims
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
@@ -239,7 +239,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         to ANY verified Google account; it is single use and cleared on every terminal outcome."""
         if not services.auth.firebase_enabled():
             return jsonify(error="invalid credentials"), 401
-        cookie = request.cookies.get(CLAIM_COOKIE)
+        cookie = services.claims.read(request)
         claim = services.claims.verify(cookie) if cookie else None
         res = services.firebase.check_ex(b, claim)
         if res.reason == "pending_approval":

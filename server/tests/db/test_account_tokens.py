@@ -259,3 +259,25 @@ def test_consume_by_id_has_one_winner_under_concurrency(repos):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert out.count(True) == 1
+
+
+def test_unconsume_if_latest_only_when_no_newer_live_token(repos, account):
+    t = repos.account_tokens
+    t.issue(account.id, "invite", "h1", expires_ts=900, now=100)
+    won = t.consume_live_for_account(account.id, "invite", 150)
+    assert t.unconsume_if_latest(won.id, account.id, "invite", 151) is True        # nothing newer: restored
+    assert t.live_by_id(won.id, "invite", 152) is not None
+    won = t.consume_by_id(won.id, "invite", 153)
+    new = t.issue(account.id, "invite", "h2", expires_ts=900, now=154)             # an admin Resend
+    assert t.unconsume_if_latest(won.id, account.id, "invite", 155) is False       # a newer live token exists: stays dead
+    assert t.live_by_id(won.id, "invite", 156) is None and t.live_by_id(new, "invite", 156) is not None
+    # a newer token of ANOTHER kind does not block, and an expired newer one does not either
+    t.revoke(account.id, "invite", 160)
+    t.issue(account.id, "invite", "h3", expires_ts=170, now=161)
+    assert t.unconsume_if_latest(won.id, account.id, "invite", 200) is True        # h3 expired at 170
+    assert t.live_by_id(won.id, "invite", 201) is not None
+    # wrong account / kind: no-op
+    t.consume_by_id(won.id, "invite", 202)
+    assert t.unconsume_if_latest(won.id, "other", "invite", 203) is False
+    assert t.unconsume_if_latest(won.id, account.id, "verify", 203) is False
+    assert t.live_by_id(won.id, "invite", 204) is None

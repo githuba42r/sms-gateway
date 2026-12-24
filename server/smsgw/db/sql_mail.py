@@ -1,7 +1,7 @@
 """One-time account tokens and the outgoing-mail outbox."""
 from __future__ import annotations
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, exists, insert, select, update
 
 from . import schema as s
 from .repos import AccountToken, OutboxRow
@@ -61,6 +61,15 @@ class SqlAccountTokenRepo(Base):
 
     def unconsume(self, token_id):
         self._exec(update(s.account_tokens).where(s.account_tokens.c.id == token_id).values(used_ts=None))
+
+    def unconsume_if_latest(self, token_id, account_id, kind, now):
+        t = s.account_tokens
+        # One UPDATE; the NOT EXISTS reads a derived table over the same table so MySQL/MariaDB accept it (error 1093 otherwise).
+        live = (select(t.c.id).where(t.c.account_id == account_id, t.c.kind == kind, t.c.used_ts.is_(None),
+                                     t.c.expires_ts > now).subquery("live"))
+        return self._exec(update(t).where(t.c.id == token_id, t.c.account_id == account_id, t.c.kind == kind,
+                                          t.c.used_ts.is_not(None), ~exists().where(live.c.id.is_not(None)))
+                          .values(used_ts=None)) == 1
 
     def revoke(self, account_id, kind, now):
         t = s.account_tokens

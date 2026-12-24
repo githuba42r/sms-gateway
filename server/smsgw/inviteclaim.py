@@ -14,9 +14,18 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-COOKIE = "smsgw_invite_claim"
+COOKIE_HTTP = "smsgw_invite_claim"
+COOKIE_SECURE = "__Host-" + COOKIE_HTTP
 TTL_S = 600
 PURPOSE = "invite-claim"
+
+
+def cookie_name(secure: bool) -> str:
+    """THE name of the claim cookie. Over https it carries the ``__Host-`` prefix, so a browser only accepts it when it is
+    ``Secure``, ``Path=/`` and has no ``Domain``: a sibling vhost on the same parent domain can neither plant nor shadow it.
+    Over plain http (where ``Secure`` is impossible) the unprefixed name is used. Every reader, writer and clearer goes
+    through this function (via ``InviteClaims.cookie_name``)."""
+    return COOKIE_SECURE if secure else COOKIE_HTTP
 
 
 @dataclass(frozen=True)
@@ -38,6 +47,11 @@ class InviteClaims:
     def __init__(self, master_key: bytes, now: Callable[[], float] = time.time, *, secure: bool = False):
         self._key = hmac.new(master_key, b"smsgw|invite-claim", hashlib.sha256).digest()
         self._now, self._secure = now, secure
+        self.cookie_name = cookie_name(secure)
+
+    def read(self, request) -> Optional[str]:
+        """The raw claim cookie value of a flask request (only the name this deployment uses; the other variant is ignored)."""
+        return request.cookies.get(self.cookie_name)
 
     def sign(self, account_id: str, token_id: str) -> str:
         payload = json.dumps({"p": PURPOSE, "a": account_id, "t": token_id, "e": int(self._now()) + TTL_S},
@@ -63,8 +77,8 @@ class InviteClaims:
 
     # ---- cookie plumbing (flask response) ----
     def set(self, resp, account_id: str, token_id: str) -> None:
-        resp.set_cookie(COOKIE, self.sign(account_id, token_id), max_age=TTL_S, httponly=True,
+        resp.set_cookie(self.cookie_name, self.sign(account_id, token_id), max_age=TTL_S, httponly=True,
                         secure=self._secure, samesite="Lax", path="/")
 
     def clear(self, resp) -> None:
-        resp.delete_cookie(COOKIE, path="/", httponly=True, secure=self._secure, samesite="Lax")
+        resp.delete_cookie(self.cookie_name, path="/", httponly=True, secure=self._secure, samesite="Lax")

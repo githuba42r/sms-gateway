@@ -60,8 +60,24 @@
     function cancel() { challenge = null; }
     function continueAfterNotice() { ui.done(); }
 
+    // invitation claim banner "Cancel": drops the signed claim cookie server side. A failure (network, API) keeps the banner,
+    // re-enables the control and reports in the aria-live region, so Cancel can simply be pressed again.
+    var CLAIM_FAIL = "Could not cancel the invitation. Try again.";
+    function cancelClaim() {
+      ui.claimBusy(true);
+      var p;
+      try { p = Promise.resolve(env.api("DELETE", "/api/v1/auth/invite/claim")); } catch (e) { p = Promise.reject(e); }
+      return p.then(function (res) {
+        if (!res || !res.ok) { return ui.flash(CLAIM_FAIL); }
+        ui.claimCancelled();
+        ui.flash("The invitation was set aside. You can open the invitation link again at any time.");
+      }).catch(function () {
+        ui.flash(CLAIM_FAIL);
+      }).then(function () { ui.claimBusy(false); });
+    }
+
     return { submitPassword: submitPassword, submitCode: submitCode, requestEmailRecovery: requestEmailRecovery, cancel: cancel,
-             continueAfterNotice: continueAfterNotice };
+             continueAfterNotice: continueAfterNotice, cancelClaim: cancelClaim };
   }
 
   if (typeof module !== "undefined" && module.exports) { module.exports = { create: create }; }

@@ -9,7 +9,6 @@ from pathlib import Path
 
 from flask import Blueprint, abort, g, jsonify, make_response, redirect, render_template, request
 
-from ..inviteclaim import COOKIE as CLAIM_COOKIE
 from ..mail import mask_email
 from .admin import Services, resolve_principal
 
@@ -114,7 +113,7 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         google = (not setup) and firebase_login_ready()
         # an invitation claim (invite page, "Continue with Google") is shown only while it is valid AND Google
         # sign-in is offered; anything else is ignored and the cookie cleared
-        cookie = request.cookies.get(CLAIM_COOKIE)
+        cookie = services.claims.read(request)
         claimed = None
         if cookie and google:
             target = services.lifecycle.claim_account(services.claims.verify(cookie))

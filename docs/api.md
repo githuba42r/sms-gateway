@@ -80,7 +80,7 @@ project id as audience (editable at run time, no restart). Rate limit as for log
 google_email_unverified | invitation_expired`; `409 setup_required` (no administrator yet: Google can never create the first account).
 
 `403 signup_disabled` also carries `"google_email": "g***@gmail.com"` (the caller's OWN Google address, masked) when the token has one.
-An **invitation claim** (cookie `smsgw_invite_claim`, see [`POST /api/v1/auth/invite/claim`](#post-apiv1authinviteclaim)) changes the
+An **invitation claim** (cookie `__Host-smsgw_invite_claim` when `PUBLIC_URL` is https, else `smsgw_invite_claim`; see [`POST /api/v1/auth/invite/claim`](#post-apiv1authinviteclaim)) changes the
 evaluation order: (a) a Google uid already linked to an account logs in normally; (b) else a valid claim links THAT invited account to
 this Google user (needs `email_verified: true`, else `403 google_email_unverified`; the Google email need not equal the invited one;
 the invitation is consumed atomically, so concurrent claims have one winner; a replaced, revoked, used or expired invitation or an
@@ -92,7 +92,9 @@ terminal outcome.
 
 **public**, JSON only, no CSRF token (the invitation token is the credential). Rate limit 20/hour per client IP. Body `{"token": "<invitation token>"}`.
 Checks that the invitation is live and its account is still `invited` **without consuming it**, then sets the claim cookie
-`smsgw_invite_claim` (signed with its own key and purpose, payload account id + token row id + expiry, never the raw token;
+`__Host-smsgw_invite_claim` (over a plain-http `PUBLIC_URL`: `smsgw_invite_claim`; the `__Host-` prefix makes browsers accept it only as `Secure`,
+`Path=/` and without a `Domain`, so a sibling vhost on the same parent domain cannot plant or shadow it, and the unprefixed name is ignored
+when `PUBLIC_URL` is https; signed with its own key and purpose, payload account id + token row id + expiry, never the raw token;
 `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=600`, `Secure` when `PUBLIC_URL` is https; a new claim replaces an older one) and answers
 `200 {"ok": true, "masked_email": "ph***@example.com", "next": "/login"}`. A dead token (unknown, used, expired, revoked, replaced, account
 not invited) answers the same `400 {"error":"invalid_or_expired", ...}` as [`invite/accept`](#post-apiv1authinviteaccept). The login page then
@@ -100,7 +102,7 @@ shows a banner and [`POST /api/v1/auth/login/firebase`](#post-apiv1authloginfire
 
 ### `DELETE /api/v1/auth/invite/claim`
 
-**public**, no CSRF. Clears the claim cookie: `200 {"ok": true}` (used by the login page's Cancel).
+**public**, no CSRF. Clears the claim cookie (under the same deployment-specific name as above): `200 {"ok": true}` (used by the login page's Cancel).
 
 ### `GET /api/v1/auth/firebase-config`
 

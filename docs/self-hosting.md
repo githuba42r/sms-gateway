@@ -87,10 +87,15 @@ matter on day one:
 | `MASTER_KEY_FILE`, `SERVER_KEY_FILE` | `/data/master.key`, `/data/server.pem` | Created on first start with mode 0600. |
 | `IDENTITY_PROVIDER`, `FIREBASE_PROJECT_ID` | `local`, unset | Defaults only. With `IDENTITY_PROVIDER=firebase` and a project id (this variable, or one saved in the admin UI) Google sign-in is **on by default** until an administrator saves a choice on the Authentication page; it still needs a complete Web app config, entered there or in the legacy settings key `firebase_web_config` (read as a validated fallback). `FIREBASE_PROJECT_ID` alone does not switch it on. Otherwise Google (Firebase) sign-in is switched on and configured at run time under *Settings, Authentication* (`/admin/auth`: project id and the Web app config; no restart). The Firebase JS SDK is vendored in the repository (`server/tools/vendor_firebase.sh` rebuilds it); the page shows a warning if it is missing. Local username/password sign-in cannot be turned off. |
 | `SIGNUP_ENABLED`, `SIGNUP_REQUIRES_APPROVAL` | `false`, `true` | Defaults for the signup policy, which is editable at run time on `/admin/auth`. Anonymous signup is off by default; invite users from *Users* instead. |
+| `ALLOW_PRIVATE_WEBHOOKS` | `false` | See the security checklist. |
+| `TRUST_PROXY` | `false` | See the reverse proxy section. |
+| `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
+| `SMTP_*` | unset | See the SMTP section. |
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
 claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows **Continue with Google**
-(no Firebase code and no CSP change on that page). It sets a signed, HttpOnly, 10-minute claim cookie (`smsgw_invite_claim`:
+(no Firebase code and no CSP change on that page). It sets a signed, HttpOnly, 10-minute claim cookie (`__Host-smsgw_invite_claim` over https, `smsgw_invite_claim` over plain http; the `__Host-` prefix makes the browser accept it only
+as `Secure`, `Path=/` and without a `Domain`, so a sibling site on the same parent domain cannot plant or shadow it;
 account id and token row id only, never the link), the login page shows "Accepting the invitation for ph***@example.com", and
 the Google login with ANY Google account whose email Google reports as verified activates the invited account and links that
 Google user (the Google email does not have to equal the invited address and is not copied over it). The invitation is consumed
@@ -99,10 +104,6 @@ emailed a notice with the masked Google address, and the audit log records `user
 with no claim and no email match is still refused while signups are closed (`signup_disabled`, naming their own masked address).
 **Accepted risk:** whoever obtains the unused link before the invitee can claim the account, the same trust as setting a password
 through the link; revoke or resend a link you think has leaked.
-| `ALLOW_PRIVATE_WEBHOOKS` | `false` | See the security checklist. |
-| `TRUST_PROXY` | `false` | See the reverse proxy section. |
-| `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
-| `SMTP_*` | unset | See the SMTP section. |
 
 ## Reverse proxy and TLS
 

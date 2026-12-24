@@ -12,7 +12,8 @@ from smsgw.db.repos import Conflict
 from smsgw.mail import FakeMailer
 
 LINK = re.compile(r"https?://sms\.example\.com/invite/([A-Za-z0-9_-]+)")
-COOKIE = "smsgw_invite_claim"
+COOKIE_HTTP = "smsgw_invite_claim"
+COOKIE = "__Host-smsgw_invite_claim"                      # the default build() is https: the prefixed name
 CFG = {"apiKey": "AIzaSyDUMMYKEY-12345", "authDomain": "p-proj1.firebaseapp.com", "appId": "1:123456:web:abcdef",
        "projectId": "p-proj1"}
 GOOGLE = {"email": "gina@gmail.com", "email_verified": True}
@@ -58,8 +59,8 @@ def google_login(client, id_token="tok-gina"):
     return client.post("/api/v1/auth/login/firebase", json={"id_token": id_token})
 
 
-def cookie_header(r):
-    return [h for h in r.headers.getlist("Set-Cookie") if h.startswith(COOKIE + "=")]
+def cookie_header(r, name=COOKIE):
+    return [h for h in r.headers.getlist("Set-Cookie") if h.startswith(name + "=")]
 
 
 # ---------------- claim endpoint ----------------
@@ -85,7 +86,9 @@ def test_claim_valid_sets_signed_cookie_and_does_not_consume(tmp_path):
 def test_claim_cookie_not_secure_over_http(tmp_path):
     w = build(tmp_path, https=False)
     _, tok = invite(w)
-    h = cookie_header(claim(w.app.test_client(), tok))[0]
+    r = claim(w.app.test_client(), tok)
+    assert not cookie_header(r)                                                   # the __Host- name is https only
+    h = cookie_header(r, COOKIE_HTTP)[0]
     assert "Secure" not in h and "HttpOnly" in h and "SameSite=Lax" in h and "Max-Age=600" in h
 
 
@@ -446,14 +449,32 @@ def test_login_banner_only_with_a_valid_cookie_and_is_escaped(tmp_path):
 
 
 def test_login_banner_text_is_html_escaped(tmp_path):
+    from smsgw.mail import mask_email
     w = build(tmp_path)
     enable_google(w)
     uid, tok = invite(w)
     c = claimed_client(w, tok)
-    w.repos.accounts.set_email(uid, "<b>x</b>@example.com", verified=False)    # hostile stored value (not reachable via the API)
+    hostile = "&'xyz@example.com"                           # first two characters are HTML-significant, mask_email allows them
+    assert mask_email(hostile) == "&'***@example.com"
+    w.repos.accounts.set_email(uid, hostile, verified=False)                 # hostile stored value (not reachable via the API)
     html = c.get("/login").get_data(as_text=True)
-    assert "<b>x</b>" not in html and "&lt;b&gt;" not in html or "invite-claim-banner" not in html
-    assert "<b>" not in html
+    assert 'id="invite-claim-banner"' in html                                # the banner IS rendered
+    assert "&amp;&#39;***@example.com" in html                               # escaped forms
+    assert "&'***" not in html and "&'" not in html.split('id="invite-claim-banner"', 1)[1].split("</div>", 1)[0]
+
+
+def test_login_banner_absent_but_no_500_for_an_address_that_cannot_be_masked(tmp_path):
+    from smsgw.mail import mask_email
+    w = build(tmp_path)
+    enable_google(w)
+    uid, tok = invite(w)
+    c = claimed_client(w, tok)
+    w.repos.accounts.set_email(uid, "<b>x</b>@example.com", verified=False)
+    assert mask_email("<b>x</b>@example.com") is None
+    r = c.get("/login")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "invite-claim-banner" not in html and "<b>x</b>" not in html
+    assert cookie_header(r)                                                  # the unusable claim is cleared
 
 
 def test_login_page_without_google_ignores_a_claim(tmp_path):
@@ -478,3 +499,87 @@ def test_csp_of_invite_and_login_equal_the_previous_values(tmp_path):
                    "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com "
                    "https://www.googleapis.com; frame-src https://p-proj1.firebaseapp.com https://accounts.google.com; "
                    "frame-ancestors 'none'")
+
+
+# ---------------- M1: __Host- cookie name ----------------
+def test_claim_cookie_name_rule_both_variants(tmp_path):
+    from smsgw.inviteclaim import cookie_name
+    assert cookie_name(True) == "__Host-smsgw_invite_claim" and cookie_name(False) == "smsgw_invite_claim"
+    w = build(tmp_path)                                                       # https
+    _, tok = invite(w)
+    r = claim(w.app.test_client(), tok)
+    assert not cookie_header(r, COOKIE_HTTP)
+    h = cookie_header(r)[0]
+    flags = [x.strip().lower() for x in h.split(";")[1:]]
+    assert "secure" in flags and "path=/" in flags and "httponly" in flags
+    assert not any(f.startswith("domain") for f in flags)                      # required by the __Host- prefix
+    (tmp_path / "http").mkdir()
+    w2 = build(tmp_path / "http", https=False)
+    _, tok2 = invite(w2)
+    r2 = claim(w2.app.test_client(), tok2)
+    assert not cookie_header(r2) and cookie_header(r2, COOKIE_HTTP)
+    assert not any(x.strip().lower().startswith("domain") for x in cookie_header(r2, COOKIE_HTTP)[0].split(";"))
+
+
+def test_http_named_cookie_is_ignored_when_public_url_is_https(tmp_path):
+    w = build(tmp_path)                                                       # https
+    enable_google(w)
+    uid, tok = invite(w)
+    value = cookie_header(claim(w.app.test_client(), tok))[0].split(";")[0].split("=", 1)[1]
+    planted = w.app.test_client()
+    planted.set_cookie(COOKIE_HTTP, value)                                    # a sibling vhost / downgrade plants the plain name
+    assert "invite-claim-banner" not in planted.get("/login").get_data(as_text=True)
+    r = google_login(planted)
+    assert r.status_code in (401, 403) and w.repos.accounts.get(uid).status == "invited"
+    assert w.repos.accounts.get(uid).external_id is None
+    ok = w.app.test_client()                                                  # the prefixed name does work
+    ok.set_cookie(COOKIE, value)
+    assert "invite-claim-banner" in ok.get("/login").get_data(as_text=True)
+
+
+def test_clear_endpoint_uses_the_deployment_cookie_name(tmp_path):
+    for https, name in ((True, COOKIE), (False, COOKIE_HTTP)):
+        (tmp_path / str(https)).mkdir()
+        w = build(tmp_path / str(https), https=https)
+        r = w.app.test_client().delete("/api/v1/auth/invite/claim")
+        assert r.status_code == 200 and cookie_header(r, name) and not cookie_header(r, COOKIE if not https else COOKIE_HTTP)
+
+
+# ---------------- M2: conditional unconsume ----------------
+def _resend_then_conflict(w, uid, monkeypatch):
+    def boom(*a, **k):
+        w.admin.post(f"/api/v1/admin/users/{uid}/resend-invite", headers=w.csrf)   # lands between consume and the failure
+        raise Conflict("external id taken")
+    monkeypatch.setattr(w.repos.accounts, "activate_invited", boom)
+
+
+def test_conflict_after_a_resend_does_not_revive_the_old_token(tmp_path, monkeypatch):
+    w = build(tmp_path)
+    uid, tok = invite(w)
+    old = w.repos.account_tokens.live_by_hash(__import__("hashlib").sha256(tok.encode()).hexdigest(), ("invite",), 0)
+    c = claimed_client(w, tok)
+    _resend_then_conflict(w, uid, monkeypatch)
+    r = google_login(c)
+    assert r.status_code == 401 and r.json == {"error": "invalid credentials"}
+    assert w.repos.account_tokens.live_by_id(old.id, "invite", 0) is None       # old stays dead
+    assert claim(w.app.test_client(), tok).status_code == 400
+    w.deliver()                                                                 # exactly one live token: the resent one
+    live = [m for m in w.fm.to("ivy@example.com") if LINK.search(m["text"])]
+    newtok = LINK.search(live[-1]["text"]).group(1)
+    assert newtok != tok and claim(w.app.test_client(), newtok).status_code == 200
+
+
+# ---------------- M5: the acceptance doc quotes the banner exactly ----------------
+def test_acceptance_doc_banner_text_equals_the_rendered_banner(tmp_path):
+    import html as _html
+    from pathlib import Path
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "acceptance-phase1.md").read_text()
+    m = re.search(r'A banner reads "(Accepting the invitation for [^"]+)"', doc)
+    assert m, "the acceptance doc no longer quotes the banner"
+    w = build(tmp_path)
+    enable_google(w)
+    _, tok = invite(w)                                                          # ivy@example.com -> i***@example.com
+    page = claimed_client(w, tok).get("/login").get_data(as_text=True)
+    p = re.search(r'<div id="invite-claim-banner"[^>]*>\s*<p>(.*?)</p>', page, re.S).group(1)
+    rendered = " ".join(_html.unescape(re.sub(r"<[^>]+>", "", p)).split())
+    assert m.group(1) == rendered, (m.group(1), rendered)

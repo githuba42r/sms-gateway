@@ -33,6 +33,8 @@
         byId("login-form").password.value = "";
         SG.flash(m);
       },
+      claimBusy: function (b) { var c = byId("claim-cancel"); if (c) { c.disabled = !!b; } },
+      claimCancelled: function () { byId("invite-claim-banner").hidden = true; },
       showRecoveryNotice: function (n) {
         byId("totp-form").hidden = true;
         byId("recovery-left").textContent = String(n);
@@ -80,17 +82,7 @@
 
   // invitation claim banner: "Cancel" drops the signed claim cookie (server side) and the banner
   var cancel = byId("claim-cancel");
-  if (cancel) {
-    cancel.addEventListener("click", function () {
-      cancel.disabled = true;
-      SG.api("DELETE", "/api/v1/auth/invite/claim").then(function (res) {
-        cancel.disabled = false;
-        if (!res.ok) { return SG.flash("Could not cancel the invitation. Try again."); }
-        byId("invite-claim-banner").hidden = true;
-        SG.flash("The invitation was set aside. You can open the invitation link again at any time.");
-      });
-    });
-  }
+  if (cancel) { cancel.addEventListener("click", function () { flow.cancelClaim(); }); }
 
   // Google sign-in: only wired when the server rendered the button (Firebase enabled + configured + SDK vendored).
   // The public web config is fetched and the SDK initialised on PAGE LOAD (googlelogin.js); the click handler only
