@@ -18,13 +18,24 @@
   <li>Register an Android app with package name <code>com.a42r.smsgateway</code>.</li>
   <li>Leave the API key unrestricted, or add the release signing SHA-1 to its restrictions.</li>
   <li>Project settings, Service accounts: generate a new private key and download the JSON.</li>
-  <li>Paste the service-account JSON below. The server stores it encrypted and never shows it again.</li>
+  <li>Paste the service-account JSON below (or upload the file) and press <em>Validate and store</em>. The server checks it with Google, stores it encrypted and never shows it again; the box then becomes a read-only summary with <em>Reset</em> and <em>Re-initialise</em> buttons.</li>
   <li>Enter the public client options (from the Android app's <code>google-services.json</code>). They are embedded in new pairing QR codes.</li>
 </ol>
 <form id="sa-form">
-  <label>Service-account JSON <textarea name="sa" rows="8" spellcheck="false" autocomplete="off" placeholder="{ ... }"></textarea></label>
-  <label>or upload a file <input type="file" id="sa-file" accept="application/json,.json"></label>
-  <button type="submit">Validate and store</button>
+  <div id="sa-edit">
+    <label>Service-account JSON <textarea name="sa" id="sa-text" rows="8" spellcheck="false" autocomplete="off" placeholder="{ ... }"></textarea></label>
+    <label>or upload a file <input type="file" id="sa-file" accept="application/json,.json"></label>
+    <button type="submit" id="sa-submit">Validate and store</button>
+  </div>
+  <div id="sa-done" hidden>
+    <label>Service account <textarea id="sa-summary" rows="3" readonly spellcheck="false"></textarea></label>
+    <div class="row">
+      <button type="button" id="sa-reinit">Re-initialise</button>
+      <button type="button" id="sa-reset" class="danger">Reset</button>
+    </div>
+    <p class="muted" id="sa-reset-note" hidden></p>
+  </div>
+  <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
 </form>
 </section>
 <section class="card">
@@ -34,7 +45,8 @@
   <label>applicationId <input name="applicationId" autocomplete="off" placeholder="1:1234567890:android:abc123"></label>
   <label>apiKey <input name="apiKey" autocomplete="off"></label>
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
-  <button type="submit">Save client options</button>
+  <button type="submit" id="opts-submit">Save client options</button>
+  <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 </form>
 </section>
 <section class="card">
@@ -43,4 +55,5 @@
 <button id="fcm-remove" type="button" class="danger">Remove Firebase configuration</button>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='admin_fcm.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_fcm.js') }}"></script>{% endblock %}

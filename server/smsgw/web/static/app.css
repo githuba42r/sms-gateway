@@ -72,3 +72,10 @@ a.chip:hover { border-color: var(--accent); }
 .inline-form label { margin: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0 0 1rem; }
 .facts dt { color: var(--muted); } .facts dd { margin: 0; }
+[hidden] { display: none !important; }
+.inline-status { display: flex; align-items: center; gap: .5rem; min-height: 1.5rem; margin: .5rem 0 0; font-weight: 600; }
+.inline-status.ok { color: var(--ok); }
+.inline-status.error { color: var(--danger); }
+.spinner { width: 1rem; height: 1rem; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: sg-spin .8s linear infinite; }
+@keyframes sg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }

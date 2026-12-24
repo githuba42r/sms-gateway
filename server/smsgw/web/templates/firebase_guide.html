@@ -41,7 +41,7 @@
 <section class="card">
 <h2>Status and removal</h2>
 <p>Status: push is <strong id="guide-state">...</strong>.</p>
-<p>To return the server to the no-push state (the stored service account and client options are deleted; sends return <code>503 push_unavailable</code> again), use <em>Remove Firebase configuration</em> on <a href="/admin/fcm">/admin/fcm</a>.</p>
+<p>To return the server to the no-push state (the stored service account and client options are deleted; sends return <code>503 push_unavailable</code> again), use <em>Reset</em> (service account only) or <em>Remove Firebase configuration</em> on <a href="/admin/fcm">/admin/fcm</a>.</p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='firebase_guide.js') }}"></script>{% endblock %}

@@ -437,17 +437,26 @@ Body `{"to"}`. Sends synchronously. Rate limit 5 per 10 minutes. `200 {"ok":true
 
 ### `GET /api/v1/admin/fcm`
 
-Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","client_options":{projectId,applicationId,apiKey,gcmSenderId}|null}`.
+Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","stored_ts":<unix seconds the stored key was saved>|null,"client_options":{projectId,applicationId,apiKey,gcmSenderId}|null}`.
+`source` is `db` for a key stored through the UI/API and `file` when it comes from the `FCM_SERVICE_ACCOUNT` file (no `stored_ts`). The key, client email and key id are never returned.
 
 ### `PUT /api/v1/admin/fcm`
 
 Body `{"service_account": <JSON object or JSON string>, "client_options": {projectId, applicationId, apiKey, gcmSenderId}}`
 (either or both). The service account is validated by minting a token, then stored encrypted. `200` status;
-`422 invalid_service_account | invalid_client_options | nothing_to_update`.
+`422 invalid_service_account | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound:
+`504 network_timeout` (nothing stored) or `502 network_error` when Google cannot be reached; `detail` is a readable message with no secrets.
+
+### `POST /api/v1/admin/fcm/reinit`
+
+Re-run validation against the key already in use (stored or file-configured): drops the cached client and mints a fresh
+token, bounded to 15 s. Rate limit 10 per minute. `200 {"ok":true,"project_id","checked_ts"}`;
+`422 {"ok":false,"error":"not_configured"|"invalid_service_account","detail"}`; `502 network_error`; `504 network_timeout`.
+Audit action `settings.fcm.reinit` (no values).
 
 ### `DELETE /api/v1/admin/fcm`
 
-Remove the stored service account and client options. `200` status (`source: "file"` if `FCM_SERVICE_ACCOUNT` still points at a file).
+Remove the stored service account and, unless `?keep_client_options=1` is given, the client options. `200` status (`source: "file"` if `FCM_SERVICE_ACCOUNT` still points at a file).
 
 ## Device protocol
 

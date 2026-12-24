@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -134,22 +135,72 @@ def _load_info(src) -> dict:
     return info
 
 
+class ServiceAccountError(ValueError):
+    """A readable, secret-free failure. ``code`` is the API error code (invalid_service_account | network_timeout)."""
+
+    def __init__(self, message: str, code: str = "invalid_service_account"):
+        super().__init__(message)
+        self.code = code
+
+
+def describe_mint_error(e: BaseException) -> ServiceAccountError:
+    """Map an exception from minting an OAuth token to a readable message. Never includes exception text
+    (it can echo key material); only the exception type is used to choose the wording."""
+    name = type(e).__name__
+    if isinstance(e, TimeoutError) or "Timeout" in name or "timed out" in str(e).lower():
+        return ServiceAccountError("timed out talking to Google: check the server's network access to "
+                                   "oauth2.googleapis.com", "network_timeout")
+    if "Transport" in name or "Connection" in name or "Resolution" in name:
+        return ServiceAccountError(f"could not reach Google to validate the key ({name}): check the server's "
+                                   "network and DNS access to oauth2.googleapis.com", "network_error")
+    if name == "RefreshError":
+        return ServiceAccountError("Google rejected the key (revoked, deleted, wrong project, or the server "
+                                   "clock is wrong): generate a new private key and try again")
+    if name in ("MalformedError", "ValueError", "KeyError", "TypeError"):
+        return ServiceAccountError(f"the private key could not be read ({name}): paste the complete, unmodified "
+                                   "JSON file downloaded from Firebase")
+    return ServiceAccountError(f"could not mint an OAuth token from the service account ({name})")
+
+
+def mint_bounded(source: Callable[[], str], timeout_s: float) -> str:
+    """Call ``source()`` on a daemon thread and give up after ``timeout_s`` (google-auth's own HTTP timeout is
+    120 s, far too long for a request). Raises ServiceAccountError."""
+    box: dict = {}
+
+    def run() -> None:
+        try:
+            box["token"] = source()
+        except BaseException as e:  # noqa: BLE001
+            box["err"] = e
+    t = threading.Thread(target=run, name="fcm-mint", daemon=True)
+    t.start()
+    t.join(timeout_s)
+    if t.is_alive():
+        raise describe_mint_error(TimeoutError())
+    if "err" in box:
+        raise describe_mint_error(box["err"])
+    if not box.get("token"):
+        raise ServiceAccountError("could not mint an OAuth token from the service account")
+    return box["token"]
+
+
 def validate_service_account(src, token_source_factory: Callable[[dict], TokenSource]
-                             = google_token_source) -> None:
-    """Raises ValueError with a readable message if the service account is unusable."""
-    info = _load_info(src)
+                             = google_token_source, timeout_s: float = 15.0) -> None:
+    """Raises ServiceAccountError (a ValueError) with a readable message if the service account is unusable."""
+    try:
+        info = _load_info(src)
+    except ValueError as e:
+        raise ServiceAccountError(str(e)) from e
     missing = [k for k in _REQUIRED if not info.get(k)]
     if missing:
-        raise ValueError("service account missing fields: " + ", ".join(missing))
+        raise ServiceAccountError("service account missing fields: " + ", ".join(missing))
     if info["type"] != "service_account":
-        raise ValueError("service account type must be 'service_account'")
+        raise ServiceAccountError("service account type must be 'service_account'")
     try:
-        token = token_source_factory(info)()
+        source = token_source_factory(info)
     except Exception as e:  # noqa: BLE001
-        raise ValueError(f"could not mint an OAuth token from the service account "
-                         f"({type(e).__name__})") from e
-    if not token:
-        raise ValueError("could not mint an OAuth token from the service account")
+        raise describe_mint_error(e) from e
+    mint_bounded(source, timeout_s)
 
 
 class FcmProvider:
@@ -161,10 +212,26 @@ class FcmProvider:
         self._transport, self._factory = transport, token_source_factory
         self._client: Optional[FcmClient] = None
         self._sig: object = object()  # sentinel: never equal to a real signature
+        self.last_error: Optional[str] = None
 
     def invalidate(self) -> None:
         self._sig = object()
         self._client = None
+
+    def check(self, timeout_s: float = 15.0) -> FcmClient:
+        """Drop the cache, rebuild the client from the stored key and mint a fresh token (bounded).
+        Raises ServiceAccountError; code ``not_configured`` when nothing is configured."""
+        self.invalidate()
+        client = self.get()
+        if client is None:
+            if self._sig is None:
+                raise ServiceAccountError("no service account is configured", "not_configured")
+            raise ServiceAccountError(self.last_error or "the stored service account is unusable")
+        inv = getattr(client._token, "invalidate", None)
+        if inv:
+            inv()
+        mint_bounded(client._token, timeout_s)
+        return client
 
     def get(self) -> Optional[FcmClient]:
         raw = self._repo.get(SETTING_KEY)
@@ -172,7 +239,7 @@ class FcmProvider:
         sig = ("db", raw) if raw else (("file", str(path)) if path else None)
         if sig == self._sig:
             return self._client
-        self._sig, self._client = sig, None
+        self._sig, self._client, self.last_error = sig, None, None
         if sig is None:
             log.warning("fcm: no service account configured; doorbells disabled")
             return None
@@ -187,6 +254,7 @@ class FcmProvider:
                 raise ValueError("missing fields")
             self._client = FcmClient(info, self._transport, self._factory(info))
         except Exception as e:  # noqa: BLE001
+            self.last_error = describe_mint_error(e).args[0]
             log.error("fcm: service account unusable (%s source): %s", sig[0], type(e).__name__)
             self._client = None
         return self._client

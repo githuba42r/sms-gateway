@@ -7,10 +7,13 @@ from typing import Any
 
 from flask import Blueprint, g, jsonify, request
 
-from ..fcm import SETTING_KEY, FcmProvider, validate_service_account
+from ..fcm import SETTING_KEY, FcmProvider, ServiceAccountError, validate_service_account
+from ..ratelimit import rate_limit
 from .admin import Services, abort_json, enforce_csrf, forbid_admin, require_admin_session, resolve_principal
 
 CLIENT_OPTIONS_KEY = "fcm_client_options"
+STORED_TS_KEY = "fcm_service_account_stored_ts"
+VALIDATE_TIMEOUT_S = 15.0       # bound on contacting Google when validating/re-initialising a key
 CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
 _MAX_OPTION_LEN = 512
 _MAX_SA_BYTES = 32 * 1024
@@ -85,9 +88,24 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
                 opts = {k: d[k] for k in CLIENT_OPTION_FIELDS if k in d}
         except ValueError:
             opts = None
+        stored_ts = None
+        if source == "db":
+            try:
+                stored_ts = int(repos.settings.get(STORED_TS_KEY) or 0) or None
+            except ValueError:
+                stored_ts = None
         return {"configured": client is not None, "source": source if client is not None else None,
+                "stored_ts": stored_ts if client is not None else None,
                 "project_id": client.project_id if client is not None else None,
                 "client_options": opts}
+
+    def _sa_error(e: ServiceAccountError, ok_key: bool = True):
+        """422 for a bad key, 504 for a timeout, 502 for an unreachable Google. Messages hold no secrets."""
+        status = {"network_timeout": 504, "network_error": 502, "not_configured": 422}.get(e.code, 422)
+        body = {"error": e.code, "detail": str(e)}
+        if ok_key:
+            body = {"ok": False, **body}
+        return jsonify(body), status
 
     @bp.get("/api/v1/admin/fcm")
     def get_fcm():
@@ -118,7 +136,9 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             if len(info_json) > _MAX_SA_BYTES:
                 return jsonify(error="invalid_service_account", detail="service account too large"), 422
             try:
-                validate_service_account(sa, token_source_factory)
+                validate_service_account(sa, token_source_factory, VALIDATE_TIMEOUT_S)
+            except ServiceAccountError as e:
+                return _sa_error(e, ok_key=False)
             except ValueError as e:
                 return jsonify(error="invalid_service_account", detail=str(e)), 422
         clean = None
@@ -136,6 +156,7 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         if info_json is not None:
             blob = services.crypto.encrypt(info_json, SETTING_KEY.encode())
             repos.settings.set(SETTING_KEY, base64.b64encode(blob).decode())
+            repos.settings.set(STORED_TS_KEY, str(int(services.now())))
             fcm.invalidate()
         if clean is not None:
             repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
@@ -143,14 +164,31 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
                               "fields=" + ",".join(n for n, v in (("service_account", info_json), ("client_options", clean)) if v is not None))
         return jsonify(_status())
 
+    @bp.post("/api/v1/admin/fcm/reinit")
+    def reinit_fcm():
+        """Re-run validation against the stored (or file-configured) key: drop the cached client, mint a token."""
+        _admin()
+        rate_limit(services, f"fcmreinit:acct:{g.account.id}", 10, 60)
+        try:
+            client = fcm.check(VALIDATE_TIMEOUT_S)
+        except ServiceAccountError as e:
+            services.audit.record(g.account.id, "settings.fcm.reinit", "settings", "fcm", "result=failed")
+            return _sa_error(e)
+        services.audit.record(g.account.id, "settings.fcm.reinit", "settings", "fcm", "result=ok")
+        return jsonify(ok=True, project_id=client.project_id, checked_ts=int(services.now()))
+
     @bp.delete("/api/v1/admin/fcm")
     def delete_fcm():
-        """Remove the stored service account and client options: back to the no-push state."""
+        """Remove the stored service account (and, unless ?keep_client_options=1, the client options)."""
         _admin()
+        keep = request.args.get("keep_client_options") in ("1", "true")
         repos.settings.delete(SETTING_KEY)
-        repos.settings.delete(CLIENT_OPTIONS_KEY)
+        repos.settings.delete(STORED_TS_KEY)
+        if not keep:
+            repos.settings.delete(CLIENT_OPTIONS_KEY)
         fcm.invalidate()
-        services.audit.record(g.account.id, "settings.fcm.delete", "settings", "fcm")
+        services.audit.record(g.account.id, "settings.fcm.delete", "settings", "fcm",
+                              "fields=service_account" + ("" if keep else ",client_options"))
         return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file
 
     return bp
