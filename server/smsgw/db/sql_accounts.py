@@ -293,6 +293,38 @@ class SqlDeviceRepo(Base):
     def update_status(self, device_id, status): self._set(device_id, status=status)
     def update_fcm_token(self, device_id, fcm_token): self._set(device_id, fcm_token=fcm_token)
 
+    # states in which a device must never be (re)activated or have a token written by a device-initiated call
+    _NO_REPAIR = ("revoked", "blocked", "disabled", "pending")
+
+    def update_fcm_token_if_usable(self, device_id, fcm_token):
+        """Repair write, atomic against a concurrent block/unpair. None = refused (device is revoked/blocked/disabled/
+        pending or gone: nothing written). True = the device was ``unregistered`` and is now ``active`` (offline flag
+        re-armed). False = token stored, status untouched. Two conditional single-row UPDATEs in one transaction; each
+        re-checks the status itself, so no interleaving can write a token to, or activate, a terminal device."""
+        t = s.devices
+        with self.engine.begin() as c:
+            r = c.execute(update(t).where(t.c.id == device_id, t.c.status == "unregistered")
+                          .values(fcm_token=fcm_token, status="active", offline_notified=False))
+            if r.rowcount:
+                return True
+            r = c.execute(update(t).where(t.c.id == device_id,
+                                          t.c.status.notin_(self._NO_REPAIR + ("unregistered",)))
+                          .values(fcm_token=fcm_token))
+            if r.rowcount:
+                return False
+            # lost a race to a doorbell UNREGISTERED between the two statements: the first one now matches
+            r = c.execute(update(t).where(t.c.id == device_id, t.c.status == "unregistered")
+                          .values(fcm_token=fcm_token, status="active", offline_notified=False))
+            return True if r.rowcount else None
+
+    def mark_unregistered_if_token(self, device_id, sent_token):
+        """FCM said ``sent_token`` is gone: flag the device only if that is still its token and it is not in a
+        terminal state (compare-and-swap; a repair that landed meanwhile wins)."""
+        t = s.devices
+        return bool(self._exec(update(t).where(
+            t.c.id == device_id, t.c.fcm_token == sent_token,
+            t.c.status.notin_(self._NO_REPAIR + ("unregistered",))).values(status="unregistered")))
+
     def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
                          app_version=None, unrestricted_battery=None):
         # a heartbeat also re-arms the one-shot offline notification

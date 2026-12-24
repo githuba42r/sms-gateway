@@ -282,3 +282,49 @@ def test_sent_data_keys_exact_and_no_secrets_logged(repos, world, caplog):
     for secret in ("tok-123", PUSH_KEY.decode(), base64.b64encode(PUSH_KEY).decode(),
                    body["data"]["p"], dev.fcm_token):
         assert secret not in text
+
+
+# ---- Task 38: UNREGISTERED is a compare-and-swap on the token the doorbell was sent to ----
+def _repair_during_send(repos, new_token):
+    """FCM client whose UNREGISTERED answer arrives after the phone has already repaired its token."""
+    class C:
+        def send(self, tok, data):
+            assert repos.devices.update_fcm_token_if_usable("dev1", new_token) is False   # still `active`
+            from smsgw.fcm import FcmResult
+            return FcmResult("unregistered")
+    return C()
+
+
+def test_stale_unregistered_answer_does_not_undo_a_landed_repair(repos, world):
+    crypto, acct, dev = world
+    mk_job(repos, acct)
+    sink = Sink()
+    r = svc(repos, crypto, _repair_during_send(repos, "NEWTOKEN" * 4), sink).ring(dev, "send", "p20")
+    assert r.status == "retry"                                   # scheduler retries with the new token
+    d = repos.devices.get("dev1")
+    assert d.status == "active" and d.fcm_token == "NEWTOKEN" * 4
+    assert repos.jobs.get("j1").state == "queued"               # not failed
+    assert sink.events == []
+
+
+def test_unregistered_for_the_current_token_still_fails_jobs(repos, world):
+    crypto, acct, dev = world
+    mk_job(repos, acct)
+    sink = Sink()
+    r = svc(repos, crypto, client(FakeTransport(404, REAL_UNREG)), sink).ring(dev, "send", "p21")
+    assert r.status == "unregistered"
+    assert repos.devices.get("dev1").status == "unregistered"
+    assert repos.jobs.get("j1").failure_reason == "device_unregistered"
+    assert sink.events[0][0] == "device.unregistered"
+
+
+@pytest.mark.parametrize("st", ["blocked", "revoked"])
+def test_unregistered_never_overwrites_a_terminal_state(repos, world, st):
+    crypto, acct, dev = world
+    class C:
+        def send(self, tok, data):
+            repos.devices.update_status("dev1", st)               # owner blocked it while FCM was answering
+            from smsgw.fcm import FcmResult
+            return FcmResult("unregistered")
+    svc(repos, crypto, C()).ring(dev, "send", "p22")
+    assert repos.devices.get("dev1").status == st

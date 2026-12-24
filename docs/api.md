@@ -570,7 +570,7 @@ METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
 ```
 
 `METHOD` upper case; `PATH` is the request path plus query string as the server reconstructs it (`/api/v1/device/jobs/pull`,
-or `/path?x=1`; percent-decoded, see the notes below); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
+or `/path?x=1`; the path is percent-decoded, the query string is not, see the notes below); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
 `TIMESTAMP` is the header value. See [Notes for client implementers](#notes-for-client-implementers) for exactly which
 path string the server signs. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
 revoked/unregistered device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature). The reply never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
@@ -620,27 +620,33 @@ A device that has not been heard from for 2x its interval is reported `stale` an
 
 ### `PUT /api/v1/device/fcm-token`
 
-**device** (repair-path variant). Body `{"fcm_token": "<20..4096 chars, no whitespace or control characters>"}`. Replaces the
+**device** (repair-path variant). Body `{"fcm_token": "<20..4096 characters from A-Z a-z 0-9 _ : ->"}` (the FCM token alphabet;
+anything else, Unicode, zero-width or bidi characters included, is `422`). Replaces the
 FCM registration token the server rings. `200 {"ok":true,"status":"<online|stale|unreachable>"}`; the token is
 never echoed. Idempotent: an unchanged token returns `200` and writes nothing (no audit entry).
 
 Status rules: unlike every other device endpoint this one **also accepts an `unregistered` device** (the server marked it
 when FCM said the token was gone; refusing it would make recovery impossible). On success an `unregistered` device returns
-to `active` and its offline notification re-arms; queued jobs that were already failed `device_unregistered` stay failed.
+to `active` and its offline notification re-arms (`offline_notified` is reset **only when restoring**, not on every successful
+PUT; heartbeats re-arm it otherwise); queued jobs that were already failed `device_unregistered` stay failed.
 `revoked`, `blocked`, `disabled`, `pending` devices, devices whose owner account is not `active`, unknown devices, a bad
 signature or a stale timestamp all get the generic `401 {"error":"device authentication failed"}`. An `unreachable` device
-stays `unreachable` until its next heartbeat.
+stays `unreachable` until its next heartbeat. The write is one conditional update: if the owner unpairs or blocks the device
+while the request is in flight, the token is **not** written, the device is not reactivated and the reply is the same generic
+`401`. A late FCM `UNREGISTERED` answer for a token the device has since replaced is ignored (the next doorbell retry uses the
+new token). An administrator can block an `unregistered` device; it then stays blocked.
 
-Errors: `400` body not a JSON object; `422 bad_fcm_token` (missing, not a string, length outside 20..4096, whitespace or
-control characters); `429 rate_limited` (10 per hour per device, `Retry-After`). Audited as `device.fcm_token.update`
+Errors: `400` body not a JSON object; `422 bad_fcm_token` (missing, not a string, length outside 20..4096, any character
+outside `A-Za-z0-9_:-`); `429 rate_limited` (10 per hour per device, `Retry-After`). Audited as `device.fcm_token.update`
 (device id and `changed=true|false`, never the token).
 
 ## Notes for client implementers
 
-- **Signed path.** The server signs Werkzeug's `request.full_path` (percent-**decoded**, query string included, trailing
-  `?` stripped) and ignores any `SCRIPT_NAME` prefix. A `server_url` that has a sub-path (`https://host/sms`) or encoded
-  characters in the path will therefore fail verification; serve the API at the root of its own host and sign the path
-  after decoding.
+- **Signed path.** The server signs Werkzeug's `request.full_path`: the **path** is percent-**decoded** but the **query
+  string is not** (a request for `/a%20b?x=%20y&z=1` is signed as `/a b?x=%20y&z=1`), a trailing `?` is stripped, and any
+  `SCRIPT_NAME` prefix is ignored. A `server_url` that has a sub-path (`https://host/sms`) or encoded characters in the path
+  will therefore fail verification; serve the API at the root of its own host and sign the path after decoding. No device
+  route currently takes a query string, so in practice the signed path is the plain decoded path.
 - **Clock skew.** Requests must be within 300 s of server time. Clients may correct their clock offset from the response
   `Date` header of any call (a `401` included) and retry once.
 - **Unregistered repair.** If the server marked the device `unregistered`, every endpoint except

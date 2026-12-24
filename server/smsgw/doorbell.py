@@ -45,13 +45,19 @@ class DoorbellService:
         data = seal_doorbell(push_key, push_id, payload)
         result = client.send(device.fcm_token, data)
         if result.status == "unregistered":
-            self._handle_unregistered(device)
+            if not self._handle_unregistered(device, device.fcm_token):
+                # the token changed while FCM was answering (a repair landed): this answer is stale
+                return FcmResult("retry", "token_changed")
         elif result.status != "ok":
             log.warning("doorbell: device=%s result=%s", device.id, result.status)
         return result
 
-    def _handle_unregistered(self, device) -> None:
-        self._repos.devices.update_status(device.id, "unregistered")
+    def _handle_unregistered(self, device, sent_token) -> bool:
+        """Compare-and-swap: only the token FCM just rejected may flag the device. False = nothing done (a repair
+        landed, or the device is blocked/revoked), so queued jobs are left for the next retry on the new token."""
+        if not self._repos.devices.mark_unregistered_if_token(device.id, sent_token):
+            log.info("doorbell: device=%s unregistered answer ignored (token changed or device not usable)", device.id)
+            return False
         now = int(self._now())
         failed = 0
         for job in self._repos.jobs.list_queued_for_device(device.id):
@@ -65,3 +71,4 @@ class DoorbellService:
                                    "failed_jobs": failed})
         except Exception as e:  # noqa: BLE001
             log.error("doorbell: event sink failed: %s", e.__class__.__name__)
+        return True

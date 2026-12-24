@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 60
 MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
-FCM_TOKEN_RE = re.compile(r"[^\s\x00-\x1f\x7f]{20,4096}")
+# the real FCM registration token alphabet (ASCII only: no whitespace, control, zero-width or bidi characters)
+FCM_TOKEN_RE = re.compile(r"[A-Za-z0-9_:\-]{20,4096}")
 _STORED_TERMINAL = ("revoked", "unregistered", "unreachable", "blocked")
 
 
@@ -73,20 +74,19 @@ class DeviceService:
         return {"server_time": ts, "interval_s": interval or self._interval(device)}
 
     def update_fcm_token(self, device: Device, token: Any) -> tuple[bool, bool, Device]:
-        """Stores a fresh FCM token pushed by the phone. Returns (token_changed, status_restored, fresh row). An ``unregistered``
-        device is restored to ``active`` (its offline flag re-armed); queued jobs already failed stay failed."""
+        """Stores a fresh FCM token pushed by the phone. Returns (token_changed, status_restored, fresh row).
+        ``device`` is the row read at authentication time; the write is ONE conditional UPDATE (see
+        ``DeviceRepo.update_fcm_token_if_usable``) so an unpair/block that lands meanwhile wins. An ``unregistered``
+        device is restored to ``active`` and only then is its offline flag re-armed; queued jobs already failed stay
+        failed. A refused write raises the generic 401 (the device is no longer usable)."""
         if not isinstance(token, str) or not FCM_TOKEN_RE.fullmatch(token):
-            raise DeviceError("bad_fcm_token", "fcm_token must be 20..4096 characters without whitespace",
+            raise DeviceError("bad_fcm_token", "fcm_token must be 20..4096 characters from A-Z a-z 0-9 _ : -",
                               status=422)
-        changed = token != device.fcm_token
-        if changed:
-            self._r.devices.update_fcm_token(device.id, token)
-        restored = device.status == "unregistered"
-        if restored:
-            self._r.devices.update_status(device.id, "active")
-            self._r.devices.set_offline_notified(device.id, False)
+        restored = self._r.devices.update_fcm_token_if_usable(device.id, token)
+        if restored is None:
+            raise DeviceError("device_unusable", status=401)
         fresh = self._r.devices.get(device.id) or device
-        return changed, restored, fresh
+        return token != device.fcm_token, restored, fresh
 
     @staticmethod
     def _parse_sims(raw: Any) -> list[tuple[int, str, Optional[str]]]:
@@ -217,8 +217,8 @@ class DeviceService:
 
     def block(self, device: Device) -> bool:
         """Admin action (reversible): DeviceAuth refuses it, no doorbell/probe is sent, queued jobs fail with
-        ``device_blocked``. False when it is not in a state that can be blocked (already blocked or revoked)."""
-        if device.status in ("blocked", "revoked", "unregistered"):
+        ``device_blocked``. False when it is already blocked or revoked. An ``unregistered`` device can be blocked (it can reactivate itself)."""
+        if device.status in ("blocked", "revoked"):
             return False
         self._r.devices.update_status(device.id, "blocked")
         now = int(self._now())

@@ -136,6 +136,8 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             try:
                 changed, restored, dev = devsvc.update_fcm_token(g.device, b.get("fcm_token"))
             except DeviceError as e:
+                if e.status == 401:      # blocked/unpaired while the request was in flight: same reply as the auth failure
+                    return jsonify(error="device authentication failed"), 401
                 return jsonify(error=e.code, detail=e.detail), e.status
             if changed or restored:
                 services.audit.record(g.device.account_id, "device.fcm_token.update", "device", dev.id,
