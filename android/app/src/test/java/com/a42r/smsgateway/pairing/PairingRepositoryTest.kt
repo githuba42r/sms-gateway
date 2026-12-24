@@ -229,6 +229,33 @@ class PairingRepositoryTest {
         store.current = Pairing("dev", "a", "k", "https://sms.example.com", "PEM", null)
         r.removedByServer("dev"); assertEquals(afterPair + 2, forgotten)
     }
+
+    /** Task 17: the inbound outbox (message content) and history progress belong to the old pairing too. */
+    @Test fun everyWipeClearsTheInboundOutbox() = runTest {
+        val dao = com.a42r.smsgateway.sms.FakeOutboxDao()
+        val status = com.a42r.smsgateway.sms.InboundStatusStore(com.a42r.smsgateway.memKv())
+        val outbox = com.a42r.smsgateway.sms.testOutbox(dao, status)
+        var cancels = 0
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, deviceName = "n", model = "m", nowSeconds = { 1000 },
+            cancelWork = { cancels++ }, forgetInbound = { outbox.clear(); status.clear() })
+        outbox.record("old", listOf(com.a42r.smsgateway.sms.sms(1)))
+        r.pair(payload)
+        assertTrue(dao.outbox.isEmpty())
+        outbox.record(store.current!!.deviceId, listOf(com.a42r.smsgateway.sms.sms(2)))
+        r.unpair()
+        assertTrue(dao.outbox.isEmpty()); assertTrue(dao.ledger.isEmpty()); assertEquals(null, status.lastInbound())
+        store.current = Pairing("dev", "a", "k", "https://sms.example.com", "PEM", null)
+        outbox.record("dev", listOf(com.a42r.smsgateway.sms.sms(3)))
+        r.removedByServer("dev")
+        assertTrue(dao.outbox.isEmpty()); assertTrue(cancels >= 3)
+    }
+
+    @Test fun aFailingInboundWipeNeverStopsTheRest() = runTest {
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, deviceName = "n", model = "m", nowSeconds = { 1000 },
+            forgetInbound = { throw IllegalStateException("db") })
+        r.pair(payload); r.unpair()
+        assertEquals(null, store.current)
+    }
 }
 
 /** Task 47: wipe because the server removed this phone. */

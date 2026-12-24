@@ -55,6 +55,9 @@ data class UiState(
     val limitsUnavailable: Boolean = false,
     /** The server removed this phone (unpair push or device_unknown/device_revoked): the unpaired screen says so. */
     val removedFromServer: Boolean = false,
+    /** Task 17: newest received SMS (time + upload state only) and the unacknowledged count dropped by the outbox cap. */
+    val lastInbound: com.a42r.smsgateway.sms.LastInbound? = null,
+    val inboundDroppedUnseen: Int = 0,
 )
 
 @HiltViewModel
@@ -67,6 +70,7 @@ class PairViewModel @Inject constructor(
     private val limiter: SendLimiter,
     private val heartbeatSettings: com.a42r.smsgateway.heartbeat.HeartbeatSettings,
     private val contacts: com.a42r.smsgateway.contacts.ContactsCoordinator,
+    private val inbound: com.a42r.smsgateway.sms.InboundStatusStore,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
@@ -77,6 +81,7 @@ class PairViewModel @Inject constructor(
     private fun UiState.withStatus() = copy(
         lastDoorbellMs = gw.lastDoorbellMs, lastJobState = gw.lastJobState, lastJobMs = gw.lastJobMs,
         pairingInvalid = gw.pairingInvalid, removedFromServer = gw.removedFromServer,
+        lastInbound = inbound.lastInbound(), inboundDroppedUnseen = inbound.droppedUnseen,
         limits = limiter.config, usage = limiter.usage(), lastLimit = gw.lastLimit, lastLimitMs = gw.lastLimitMs,
         pairingResetMs = gw.storageResetMs("pairing"), limitsResetMs = gw.storageResetMs("limits"),
         storageUnavailable = !store.available, limitsUnavailable = !limiter.available,

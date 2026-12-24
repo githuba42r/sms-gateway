@@ -12,7 +12,8 @@ class MainStatusTest {
     private fun inputs(
         last: HeartbeatResult? = hb(Kind.Ok), lastOk: Long? = now - 60_000, invalid: Boolean = false, storage: Boolean = false,
         reset: Long? = null, limitsReset: Long? = null, limitsDown: Boolean = false, job: String? = null, jobMs: Long? = null, interval: Int = 3600,
-    ) = MainInputs(now, interval, last, lastOk, invalid, storage, reset, limitsReset, limitsDown, job, jobMs)
+        inbound: com.a42r.smsgateway.sms.LastInbound? = null, dropped: Int = 0,
+    ) = MainInputs(now, interval, last, lastOk, invalid, storage, reset, limitsReset, limitsDown, job, jobMs, inbound, dropped)
 
     @Test fun recentOkHeartbeatIsConnected() {
         val s = MainStatus.of(inputs())
@@ -95,6 +96,27 @@ class MainStatusTest {
     @Test fun mainScreenStateCarriesOnlyStatusNoSettings() {
         val fields = MainScreenState::class.java.declaredFields.filter { !it.isSynthetic && !java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet()
         assertEquals(setOf("connection", "attention", "lastMessage", "lastPingMs"), fields)
+    }
+
+    // ---- Task 17: received messages on the main screen ----
+    @Test fun aReceivedMessageNewerThanTheLastSendIsTheLastMessage() {
+        val inb = com.a42r.smsgateway.sms.LastInbound(now - 1_000, com.a42r.smsgateway.sms.InboundState.Uploaded)
+        assertEquals(LastMessage(now - 1_000, Direction.Received, MessageStatus.Uploaded), MainStatus.of(inputs(job = "sent", jobMs = now - 5_000, inbound = inb)).lastMessage)
+        assertEquals(LastMessage(now - 5_000, Direction.Sent, MessageStatus.Sent),
+            MainStatus.of(inputs(job = "sent", jobMs = now - 5_000, inbound = inb.copy(timeMs = now - 9_000))).lastMessage)
+    }
+
+    @Test fun receivedStatesMap() {
+        fun st(s: com.a42r.smsgateway.sms.InboundState) = MainStatus.of(inputs(inbound = com.a42r.smsgateway.sms.LastInbound(now, s))).lastMessage!!.status
+        assertEquals(MessageStatus.Uploading, st(com.a42r.smsgateway.sms.InboundState.Pending))
+        assertEquals(MessageStatus.Uploaded, st(com.a42r.smsgateway.sms.InboundState.Uploaded))
+        assertEquals(MessageStatus.NotUploaded, st(com.a42r.smsgateway.sms.InboundState.NotUploaded))
+    }
+
+    @Test fun droppedInboundMessagesShowTheLowestPriorityBanner() {
+        assertEquals(Attention.InboundDropped, MainStatus.of(inputs(dropped = 3)).attention)
+        assertEquals(Connection.Connected, MainStatus.of(inputs(dropped = 3)).connection)
+        assertEquals(Attention.LimitsReset, MainStatus.of(inputs(dropped = 3, limitsReset = now)).attention)
     }
 }
 

@@ -37,4 +37,19 @@ class LogHygieneTest {
             assertTrue("${f.name} must not println", !Regex("println|printStackTrace|Timber").containsMatchIn(f.readText()))
         }
     }
+
+    /** Task 17: inbound SMS content (sender, body, keys) never reaches logcat, and nothing is printed. */
+    @Test fun inboundCodeLogsOnlyCountsAndCodes() {
+        val bad = Regex("(?i)(address|body|sender|\\.key\\b|\\bkeys?\\b|text|originat|pdu|\\$\\{?it\\b|\\$\\{?m\\b|\\$\\{?row|\\$\\{?item)")
+        val names = listOf("sms/SmsReceiver.kt", "sms/SmsPdu.kt", "sms/InboundOutbox.kt", "sms/InboundUploader.kt", "sms/HistorySync.kt",
+            "sms/AndroidSmsSource.kt", "sms/InboundStatus.kt", "sms/InboundIntake.kt", "db/Outbox.kt", "work/InboundUploadWorker.kt", "work/HistorySyncWorker.kt")
+        for (n in names) {
+            val f = File(root, n); assertTrue("missing $n", f.exists())
+            val src = f.readText()
+            assertTrue("$n must not print", !Regex("println|printStackTrace|Timber").containsMatchIn(src))
+            src.lines().filter { Regex("\\bLog\\.[a-z]\\(").containsMatchIn(it) }.forEach {
+                assertTrue("$n logs: $it", !bad.containsMatchIn(it.substringAfter("(")))
+            }
+        }
+    }
 }

@@ -201,6 +201,8 @@ class SendRunnerTest {
             override suspend fun updateFcmToken(token: String) = com.a42r.smsgateway.net.TokenUpdateOutcome.Ok
             override suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>) = com.a42r.smsgateway.net.ContactsPageOutcome.Ok
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw PairingInvalidException()
+            override suspend fun uploadMessages(items: List<com.a42r.smsgateway.net.UploadItem>) = com.a42r.smsgateway.net.MessagesOutcome.RetryLater(null)
+            override suspend fun syncCursor() = com.a42r.smsgateway.net.CursorOutcome.RetryLater(null)
         }
         assertEquals(FlushResult.Done, JobReporter(bad, ledger, state).flush())
     }

@@ -112,6 +112,9 @@
     <string name="msg_delivered">delivered</string>
     <string name="msg_failed">failed</string>
     <string name="msg_unknown">status unknown</string>
+    <string name="msg_uploading">waiting to upload</string>
+    <string name="msg_uploaded">uploaded to your server</string>
+    <string name="msg_not_uploaded">not uploaded (see Messages)</string>
     <string name="msg_line">%1$s, %2$s</string>
     <string name="time_just_now">just now</string>
     <plurals name="time_minutes_ago"><item quantity="one">%1$d minute ago</item><item quantity="other">%1$d minutes ago</item></plurals>
@@ -122,6 +125,7 @@
     <string name="attn_storage">Secure storage on this phone cannot be opened right now (the phone may still be starting up). Nothing was deleted. Wait a minute and reopen the app.</string>
     <string name="attn_reset">This phone\'s pairing was reset on %1$s: its encrypted storage could not be read. Nothing on the server was changed. Remove the old device in the web UI (Devices) and pair again.</string>
     <string name="attn_limits_unavailable">The sending limits storage cannot be opened right now, so every send is refused until it can. Nothing was deleted. See Settings, Sending limits.</string>
+    <plurals name="attn_inbound_dropped"><item quantity="one">%1$d received text was not uploaded: the phone\'s upload queue was full (the oldest are dropped). The text is still in your messages app. See Settings, Messages and history.</item><item quantity="other">%1$d received texts were not uploaded: the phone\'s upload queue was full (the oldest are dropped). They are still in your messages app. See Settings, Messages and history.</item></plurals>
     <string name="attn_limits_reset">Your sending limits were reset to the defaults on %1$s. Check them in Settings, Sending limits.</string>
 
     <!-- Settings pages -->

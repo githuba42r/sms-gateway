@@ -32,6 +32,8 @@ class PairingRepository(
     private val state: com.a42r.smsgateway.data.GatewayState? = null,
     /** Contacts sync state (counts and times) belongs to the old pairing: forgotten on every wipe. */
     private val forgetContacts: () -> Unit = {},
+    /** The inbound outbox (message content), its ledger and the history progress belong to the old pairing: cleared on every wipe. */
+    private val forgetInbound: suspend () -> Unit = {},
 ) : com.a42r.smsgateway.net.DeviceGoneHandler {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
@@ -120,6 +122,7 @@ class PairingRepository(
     private suspend fun wipe() {
         runCatching { cancelWork() }
         runCatching { forgetContacts() }
+        try { forgetInbound() } catch (e: CancellationException) { throw e } catch (e: Exception) { /* rows of another pairing are never uploaded anyway */ }
         runCatching { ledger?.clear() }
         // After a process restart the named app may not be live yet; bring it up so its token can be deleted.
         store.load()?.fcm?.let { runCatching { firebase.ensure(it) } }

@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Inbound SMS (Task 17): received texts are copied ONLY to the user's own paired server. The app is NOT the default SMS app
+         and never asks to be: SMS_RECEIVED reaches any app holding RECEIVE_SMS. READ_SMS is optional (history upload only). -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
     <!-- Optional: when granted, the contacts (names, numbers, labels) are uploaded to the user's own paired server only. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
@@ -47,6 +51,17 @@
 
         <!-- Per-part sent/delivery callbacks from SmsManager; reachable only through our own explicit PendingIntents. -->
         <receiver android:name=".sms.SmsResultReceiver" android:exported="false" />
+
+        <!-- SMS_RECEIVED from the telephony stack. Exported because the system delivers it; BROADCAST_SMS (signature|privileged)
+             means only the platform can send it, so no other app can inject fake "received" messages. -->
+        <receiver
+            android:name=".sms.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <!-- WorkManager's foreground service (expedited work fallback): declare the type for API 34+. -->
         <service

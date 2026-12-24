@@ -9,7 +9,8 @@ import org.junit.Test
 
 class ChecklistTest {
     private fun perm(granted: Boolean, asked: Boolean = false, canAsk: Boolean = true) = PermissionSnapshot(granted, asked, canAsk)
-    private val allGood = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true, contacts = perm(true))
+    private val allGood = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true, contacts = perm(true),
+        receiveSms = perm(true), readSms = perm(true))
     private fun rows(i: ChecklistInputs) = Checklist.build(i).rows.associate { it.id to it.state }
 
     @Test fun everythingGrantedIsAllSet() {
@@ -54,9 +55,10 @@ class ChecklistTest {
     }
 
     @Test fun rowsAreInTheDocumentedOrderAndExtensible() {
-        assertEquals(listOf(Id.SendSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.RestrictedSettings), Checklist.build(allGood).rows.map { it.id })
-        val extra = Checklist.build(allGood, extraRows = listOf(ChecklistRow(Id.ReceiveSms, State.NeedsAction)))
-        assertFalse(extra.allSet); assertEquals(Id.ReceiveSms, extra.rows.last { it.id != Id.RestrictedSettings }.id)
+        assertEquals(listOf(Id.SendSms, Id.ReceiveSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.ReadSms, Id.RestrictedSettings),
+            Checklist.build(allGood).rows.map { it.id })
+        val extra = Checklist.build(allGood.copy(sdk = 31), extraRows = listOf(ChecklistRow(Id.Battery, State.NeedsAction)))
+        assertFalse(extra.allSet); assertEquals(State.NeedsAction, extra.rows.last().state)
     }
 
     // ---- Task 42: contacts row (optional: never blocks "all set", never nags) ----
@@ -77,5 +79,35 @@ class ChecklistTest {
     @Test fun contactsRowIsListedBeforeTheRestrictedGuidance() {
         val ids = Checklist.build(allGood).rows.map { it.id }
         assertTrue(ids.indexOf(Id.Contacts) in (ids.indexOf(Id.Battery) + 1) until ids.indexOf(Id.RestrictedSettings))
+    }
+
+    // ---- Task 17: receive SMS (required for inbound) and read SMS (optional, history only) ----
+    @Test fun receiveSmsRowIsARequiredPermissionRow() {
+        fun st(c: PermissionSnapshot) = rows(allGood.copy(receiveSms = c))[Id.ReceiveSms]
+        assertEquals(State.Ok, st(perm(true)))
+        assertEquals(State.NeedsAction, st(perm(false)))
+        assertEquals(State.NeedsAction, st(perm(false, asked = true, canAsk = true)))
+        assertEquals(State.PermanentlyDenied, st(perm(false, asked = true, canAsk = false)))
+        assertFalse(Checklist.build(allGood.copy(receiveSms = perm(false))).allSet)
+    }
+
+    @Test fun aBlockedReceiveSmsHighlightsTheRestrictedSettingsGuidance() {
+        assertTrue(Checklist.build(allGood.copy(receiveSms = perm(false, true, false))).highlightRestricted)
+        assertFalse(Checklist.build(allGood.copy(receiveSms = perm(false, true, true))).highlightRestricted)
+    }
+
+    @Test fun readSmsIsOptionalLikeContactsButItsBlockIsARestrictedSetting() {
+        fun st(c: PermissionSnapshot) = rows(allGood.copy(readSms = c))[Id.ReadSms]
+        assertEquals(State.Ok, st(perm(true)))
+        assertEquals(State.Optional, st(perm(false)))
+        assertEquals(State.NotAllowed, st(perm(false, asked = true, canAsk = true)))
+        assertEquals(State.PermanentlyDenied, st(perm(false, asked = true, canAsk = false)))
+        for (c in listOf(perm(false), perm(false, true, true), perm(false, true, false))) assertTrue(Checklist.build(allGood.copy(readSms = c)).allSet)
+        assertTrue(Checklist.build(allGood.copy(readSms = perm(false, true, false))).highlightRestricted)
+    }
+
+    @Test fun smsRowsDefaultToNotGrantedSoOlderCallersAreNotToldAllIsSet() {
+        val i = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true)
+        assertEquals(State.NeedsAction, rows(i)[Id.ReceiveSms]); assertFalse(Checklist.build(i).allSet)
     }
 }

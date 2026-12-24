@@ -91,6 +91,35 @@ sealed interface ContactsPageOutcome {
     data class RetryLater(val http: Int?) : ContactsPageOutcome
 }
 
+/** One message of a `POST /api/v1/device/messages` batch (docs/api.md). Message content: never log it. */
+data class UploadItem(val deviceMsgId: String, val direction: String, val address: String, val body: String, val simSubscriptionId: Int?, val tsMs: Long)
+
+/** The server's answer to one messages batch (all-or-nothing on the server). */
+sealed interface MessagesOutcome {
+    /** 2xx: the ids the server listed in `acked` (stored now or already stored). */
+    data class Ok(val acked: List<String>) : MessagesOutcome
+    /** 409: the batch is already stored. */
+    object Duplicate : MessagesOutcome
+    /** 422: [index] is the offending message from `detail` "messages[i]" (null = the batch as a whole), [code] the error code. */
+    data class Invalid(val index: Int?, val code: String?) : MessagesOutcome
+    /** 413: send fewer at once. */
+    object TooLarge : MessagesOutcome
+    data class RateLimited(val retryAfterS: Long?) : MessagesOutcome
+    /** Other 4xx: do not retry the same request now. */
+    data class Rejected(val http: Int) : MessagesOutcome
+    /** 5xx or network ([http] null). */
+    data class RetryLater(val http: Int?) : MessagesOutcome
+}
+
+sealed interface CursorOutcome {
+    /** The newest message time the server already has for this device (null = none). */
+    data class Ok(val maxTsMs: Long?) : CursorOutcome
+    data class RateLimited(val retryAfterS: Long?) : CursorOutcome
+    data class Rejected(val http: Int) : CursorOutcome
+    /** 5xx, network ([http] null), or an unreadable 2xx body. */
+    data class RetryLater(val http: Int?) : CursorOutcome
+}
+
 interface GatewayApi {
     /** `POST /api/v1/device/heartbeat`. 401 throws [PairingInvalidException]. */
     suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): HeartbeatOutcome
@@ -104,6 +133,11 @@ interface GatewayApi {
 
     /** `POST /api/v1/device/contacts`, one page of a snapshot. Personal data: never logged. 401 throws [PairingInvalidException]. */
     suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>): ContactsPageOutcome
+    /** `POST /api/v1/device/messages`, at most 100 items. Message content: never logged. 401 throws [PairingInvalidException]. */
+    suspend fun uploadMessages(items: List<UploadItem>): MessagesOutcome
+
+    /** `GET /api/v1/device/sync-cursor`. 401 throws [PairingInvalidException]. */
+    suspend fun syncCursor(): CursorOutcome
 }
 
 class OkHttpGatewayApi(
@@ -183,6 +217,66 @@ class OkHttpGatewayApi(
         }
     }
 
+    override suspend fun uploadMessages(items: List<UploadItem>): MessagesOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val body = messagesJson(items)
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", MESSAGES_PATH, body) }
+        catch (e: GatewayIoException) { return@withContext MessagesOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> MessagesOutcome.Ok(ackedIds(it))
+                it.code == 409 -> MessagesOutcome.Duplicate
+                it.code == 413 -> MessagesOutcome.TooLarge
+                it.code == 422 -> errorObject(it).let { o -> MessagesOutcome.Invalid(o?.second?.let(::messageIndex), o?.first) }
+                it.code == 429 -> MessagesOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> MessagesOutcome.RetryLater(it.code)
+                else -> MessagesOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    override suspend fun syncCursor(): CursorOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", SYNC_CURSOR_PATH, ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext CursorOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> {
+                    val v = try {
+                        val text = it.peekBody(MAX_ERROR_BODY + 1).string()
+                        if (text.length > MAX_ERROR_BODY) null else (Json.parseToJsonElement(text) as? JsonObject)?.get("max_ts_ms")
+                    } catch (e: Exception) { null }
+                    when {
+                        v is JsonNull -> CursorOutcome.Ok(null)
+                        v is JsonPrimitive && !v.isString && v.longOrNull != null -> CursorOutcome.Ok(v.longOrNull)
+                        else -> CursorOutcome.RetryLater(it.code)
+                    }
+                }
+                it.code == 429 -> CursorOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> CursorOutcome.RetryLater(it.code)
+                else -> CursorOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    /** `error` and `detail` of a small JSON error body. */
+    private fun errorObject(resp: okhttp3.Response): Pair<String?, String?>? = try {
+        val text = resp.peekBody(MAX_ERROR_BODY + 1).string()
+        if (text.length > MAX_ERROR_BODY) null else (Json.parseToJsonElement(text) as? JsonObject)?.let { o ->
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            s("error") to s("detail")
+        }
+    } catch (e: Exception) { null }
+
+    private fun ackedIds(resp: okhttp3.Response): List<String> = try {
+        val text = resp.peekBody(MAX_ACK_BODY + 1).string()
+        if (text.length > MAX_ACK_BODY) emptyList()
+        else ((Json.parseToJsonElement(text) as? JsonObject)?.get("acked") as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+    } catch (e: Exception) { emptyList() }
+
     private fun errorCode(resp: okhttp3.Response): String? = try {
         val text = resp.peekBody(MAX_ERROR_BODY + 1).string()
         if (text.length > MAX_ERROR_BODY) null else ((Json.parseToJsonElement(text) as? JsonObject)?.get("error") as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -258,8 +352,9 @@ class OkHttpGatewayApi(
         if (!base.startsWith("https://") && !allowInsecure) throw InsecureServerException()
         val headers = try { DeviceAuthHeaders.build(deviceAuth, signer, method, path, body, now()) }
         catch (e: Exception) { throw GatewayIoException("sign_failed", e) }
+        // GET carries no body (OkHttp refuses one); it is signed as the SHA-256 of the empty string, which is what the server hashes.
         val req = Request.Builder().url(base + path)
-            .method(method, body.toRequestBody("application/json".toMediaType()))
+            .method(method, if (method == "GET") null else body.toRequestBody("application/json".toMediaType()))
             .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         val resp = try { client.newCall(req).execute() } catch (e: IOException) { throw GatewayIoException("io", e) }
         if (resp.isSuccessful && state.pairingInvalid) state.pairingInvalid = false      // any 2xx proves the server accepts this phone again
@@ -288,6 +383,21 @@ class OkHttpGatewayApi(
         const val HEARTBEAT_PATH = "/api/v1/device/heartbeat"
         const val TOKEN_PATH = "/api/v1/device/fcm-token"
         const val CONTACTS_PATH = "/api/v1/device/contacts"
+        const val MESSAGES_PATH = "/api/v1/device/messages"
+        const val SYNC_CURSOR_PATH = "/api/v1/device/sync-cursor"
+        /** 100 acked ids of up to 128 chars each. */
+        private const val MAX_ACK_BODY = 64 * 1024L
+        private val MESSAGE_INDEX = Regex("^messages\\[(\\d{1,3})]$")
+        internal fun messageIndex(detail: String): Int? = MESSAGE_INDEX.find(detail.trim())?.groupValues?.get(1)?.toIntOrNull()
+
+        /** Compact JSON in the documented shape; deterministic, so a resend of the same batch is byte-identical. */
+        fun messagesJson(items: List<UploadItem>): ByteArray = JsonObject(mapOf("messages" to kotlinx.serialization.json.JsonArray(items.map { m ->
+            JsonObject(linkedMapOf(
+                "device_msg_id" to JsonPrimitive(m.deviceMsgId), "direction" to JsonPrimitive(m.direction),
+                "address" to JsonPrimitive(m.address), "body" to JsonPrimitive(m.body),
+                "sim_subscription_id" to (m.simSubscriptionId?.let { JsonPrimitive(it) } ?: JsonNull), "ts_ms" to JsonPrimitive(m.tsMs),
+            ))
+        }))).toString().toByteArray(Charsets.UTF_8)
         private const val MAX_BODY = 64 * 1024L
         private const val MAX_ERROR_BODY = 4 * 1024L
         private const val TAG = "GwApi"

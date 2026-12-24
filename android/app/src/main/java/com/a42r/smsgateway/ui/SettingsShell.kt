@@ -134,7 +134,7 @@ fun MainScreen(env: SettingsEnv) {
     val st = env.state
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(30_000); value = System.currentTimeMillis() } }
     val s = MainStatus.of(MainInputs(now, env.hb.intervalS, env.hb.last, env.hb.lastOkMs, st.pairingInvalid, st.storageUnavailable, st.pairingResetMs,
-        st.limitsResetMs, st.limitsUnavailable, st.lastJobState, st.lastJobMs))
+        st.limitsResetMs, st.limitsUnavailable, st.lastJobState, st.lastJobMs, st.lastInbound, st.inboundDroppedUnseen))
     st.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.testTag("main_notice")) }
     s.attention?.let { AttentionBanner(it, st) }
     val connText = stringResource(when (s.connection) {
@@ -157,6 +157,7 @@ fun MainScreen(env: SettingsEnv) {
 private fun messageStatusRes(s: MessageStatus) = when (s) {
     MessageStatus.Sending -> R.string.msg_sending; MessageStatus.Sent -> R.string.msg_sent; MessageStatus.Delivered -> R.string.msg_delivered
     MessageStatus.Failed -> R.string.msg_failed; MessageStatus.Unknown -> R.string.msg_unknown
+    MessageStatus.Uploading -> R.string.msg_uploading; MessageStatus.Uploaded -> R.string.msg_uploaded; MessageStatus.NotUploaded -> R.string.msg_not_uploaded
 }
 
 @Composable
@@ -189,6 +190,7 @@ private fun AttentionBanner(a: Attention, st: UiState) {
         Attention.PairingReset -> stringResource(R.string.attn_reset, formatTime(st.pairingResetMs))
         Attention.LimitsUnavailable -> stringResource(R.string.attn_limits_unavailable)
         Attention.LimitsReset -> stringResource(R.string.attn_limits_reset, formatTime(st.limitsResetMs))
+        Attention.InboundDropped -> pluralStringResource(R.plurals.attn_inbound_dropped, st.inboundDroppedUnseen, st.inboundDroppedUnseen)
     }
     Card(Modifier.fillMaxWidth().testTag("main_banner"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Text(text, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)

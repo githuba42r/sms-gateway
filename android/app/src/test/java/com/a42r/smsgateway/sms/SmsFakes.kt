@@ -59,6 +59,10 @@ class FakeApi : GatewayApi {
     override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome {
         reports += listOf(jobId, state, segments, reason); return reportResult
     }
+    /** Task 17: device messages upload + sync cursor, scripted in [FakeMessagesApi]. */
+    val messages = FakeMessagesApi()
+    override suspend fun uploadMessages(items: List<com.a42r.smsgateway.net.UploadItem>) = messages.upload(items)
+    override suspend fun syncCursor() = messages.syncCursor()
 }
 
 fun job(id: String = "job-1", to: String = "+61412345678", text: String = "hello", sim: Int? = 2, lease: Long = 1_800_000_120L) =

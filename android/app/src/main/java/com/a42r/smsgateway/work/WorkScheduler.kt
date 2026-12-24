@@ -115,13 +115,64 @@ object WorkScheduler {
         wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME)
     }
 
-    /** Unpair: no queued work may talk to the old server. */
+    // ---- inbound SMS (Task 17) ----
+
+    /**
+     * Unique `upload-inbound` after a message was stored (or on a doorbell / app start). Same policy as the report flush: a
+     * request while a run is active appends exactly one follow-up, so a message stored just after the run's last outbox read is
+     * never stranded. Expedited when quota allows (a text should reach the server within seconds), network-constrained, backoff.
+     */
+    fun enqueueInboundUpload(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        var failed = false
+        val states = try { wm.getWorkInfosForUniqueWork(WorkNames.UPLOAD_INBOUND).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
+        val req = OneTimeWorkRequestBuilder<InboundUploadWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        wm.enqueueUniqueWork(WorkNames.UPLOAD_INBOUND, ReportPolicy.choose(states, failed), req)
+    }
+
+    /** After a 429: a delayed one-time run once the server's Retry-After has passed. */
+    fun enqueueInboundUploadRetry(context: Context, afterS: Long) {
+        val req = OneTimeWorkRequestBuilder<InboundUploadWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WorkNames.UPLOAD_INBOUND_RETRY, ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** Unique `history-sync` (not expedited: it can be long). [replace]: a new user request; otherwise KEEP. */
+    fun enqueueHistorySync(context: Context, request: com.a42r.smsgateway.sms.HistoryRequest, replace: Boolean, delayS: Long = 0) {
+        val req = OneTimeWorkRequestBuilder<HistorySyncWorker>()
+            .setInputData(androidx.work.workDataOf(HistorySyncWorker.KEY_REQUEST to request.wire)).setConstraints(connected)
+            .setInitialDelay(delayS, TimeUnit.SECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(if (delayS > 0) WorkNames.HISTORY_SYNC_RETRY else WorkNames.HISTORY_SYNC,
+            if (replace || delayS > 0) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
+    }
+
+    fun cancelHistorySync(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(WorkNames.HISTORY_SYNC); wm.cancelUniqueWork(WorkNames.HISTORY_SYNC_RETRY)
+    }
+
+    /** Unpair / device removed / re-pair: no queued work may talk to the old server. Every unique name the app uses. */
     fun cancelAll(context: Context) {
         val wm = WorkManager.getInstance(context)
-        wm.cancelUniqueWork(SEND); wm.cancelUniqueWork(REPORT); wm.cancelUniqueWork(TOKEN_SYNC)
-        wm.cancelUniqueWork(HEARTBEAT); wm.cancelUniqueWork(HEARTBEAT_NOW); wm.cancelUniqueWork(HEARTBEAT_RETRY)
-        wm.cancelUniqueWork(ContactsWorkSpec.PERIODIC_NAME); cancelContactsOneTime(context)
+        WorkNames.all.forEach { wm.cancelUniqueWork(it) }
     }
+}
+
+/** Every unique work name, so [WorkScheduler.cancelAll] cannot forget one (pinned by a test). */
+object WorkNames {
+    const val UPLOAD_INBOUND = "upload-inbound"
+    const val UPLOAD_INBOUND_RETRY = "upload-inbound-retry"
+    const val HISTORY_SYNC = "history-sync"
+    const val HISTORY_SYNC_RETRY = "history-sync-retry"
+    val all: List<String> = listOf(
+        WorkScheduler.SEND, WorkScheduler.REPORT, WorkScheduler.TOKEN_SYNC,
+        WorkScheduler.HEARTBEAT, WorkScheduler.HEARTBEAT_NOW, WorkScheduler.HEARTBEAT_RETRY,
+        ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME,
+        UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY,
+    )
 }
 
 /**
