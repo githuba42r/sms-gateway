@@ -419,6 +419,7 @@ INLINE = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>|<style\b|\sstyle\s*=|\son[a-z
 
 
 @pytest.mark.parametrize("path,page,public", [("/invite/{t}", "invite", True), ("/verify-email/{t}", "verify-email", True),
+                                              ("/totp/recover/{t}", "totp-recover", True),
                                               ("/signup", "signup", True), ("/admin/users", "admin-users", False)])
 def test_new_pages_are_clean_and_declare_the_right_public_rule(tmp_path, path, page, public):
     w = build(tmp_path, signup_enabled=True)

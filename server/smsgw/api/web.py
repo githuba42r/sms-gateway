@@ -110,6 +110,10 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         cfg = _firebase_config()
         return _link_page("invite.html", token, firebase_config=json.dumps(cfg, separators=(",", ":")) if cfg else None)
 
+    @bp.get("/totp/recover/<token>")
+    def totp_recover_page(token):
+        return _link_page("totp_recover.html", token)
+
     @bp.get("/verify-email/<token>")
     def verify_email_page(token):
         return _link_page("verify_email.html", token)

@@ -16,7 +16,19 @@
   <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
   <label class="inline"><input type="checkbox" name="recovery"> Use a recovery code instead</label>
   <div class="actions"><button type="submit">Verify</button> <button type="button" id="totp-cancel" class="secondary">Back</button></div>
+  <p><button type="button" id="totp-lost" class="link">Lost your authenticator?</button></p>
 </form>
+<div id="lost-box" hidden>
+  <h2>Lost your authenticator?</h2>
+  <div id="lost-email">
+    <p>We can email a one-time recovery link (valid for 30 minutes) to the verified email address on your account. Using it turns off two-factor authentication and your recovery codes, and then you set up a new authenticator.</p>
+    <button type="button" id="lost-send">Email me a recovery link</button>
+  </div>
+  <p id="lost-noemail" hidden>Email recovery is not available because this server cannot send email.</p>
+  <p class="muted">You can also go back and use one of your recovery codes, or ask an administrator to turn off two-factor for your account.</p>
+  <p id="lost-sent" class="notice" hidden>If the account has a verified email address, a recovery link has been sent. Open it on this or any device.</p>
+  <button type="button" id="lost-back" class="secondary">Back to the code</button>
+</div>
 <div id="recovery-notice" hidden>
   <p class="notice">Recovery code accepted. You have <strong id="recovery-left">0</strong> recovery codes left. Generate new ones under Security after signing in.</p>
   <button type="button" id="recovery-continue">Continue</button>

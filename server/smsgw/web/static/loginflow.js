@@ -1,6 +1,7 @@
 // Two-step sign-in logic, DOM-free so it runs under node (tests/web/js/loginflow.test.js).
 //   env.api(method, path, body) -> Promise<{status, ok, data}>;  env.errorText(res)
-//   env.ui: done(), showSecondStep(), showFirstStep(msg), flash(msg), showRecoveryNotice(remaining)
+//   env.ui: done(), showSecondStep(emailRecoveryOffered), showFirstStep(msg), flash(msg), showRecoveryNotice(remaining),
+//           showEmailRecoverySent()
 (function (root) {
   "use strict";
   function create(env) {
@@ -15,7 +16,7 @@
       return env.api("POST", "/api/v1/auth/login", { username: username, password: password }).then(function (res) {
         if (res.ok && res.data && res.data.totp_required && res.data.challenge) {
           challenge = res.data.challenge;
-          return ui.showSecondStep();
+          return ui.showSecondStep(res.data.email_recovery === true);
         }
         return res.ok ? ui.done() : fail(res);
       });
@@ -40,10 +41,26 @@
       });
     }
 
+    // "Lost your authenticator?": asks for an emailed recovery link. The answer is deliberately generic (the
+    // server does not say whether the account has a verified address), so the UI only ever says "if ...".
+    function requestEmailRecovery() {
+      if (!challenge) { return Promise.resolve(); }
+      return env.api("POST", "/api/v1/auth/login/totp/email-recovery", { challenge: challenge }).then(function (res) {
+        if (res.ok) { return ui.showEmailRecoverySent(); }
+        var e = res.data && res.data.error;
+        if (e === "challenge_expired" || e === "invalid_challenge") {
+          challenge = null;
+          return ui.showFirstStep("That sign-in attempt timed out. Enter your password again.");
+        }
+        if (res.status === 429) { return ui.flash("Too many recovery emails requested. Try again later, or use a recovery code."); }
+        return ui.flash("Could not request a recovery link: " + env.errorText(res));
+      });
+    }
+
     function cancel() { challenge = null; }
     function continueAfterNotice() { ui.done(); }
 
-    return { submitPassword: submitPassword, submitCode: submitCode, cancel: cancel,
+    return { submitPassword: submitPassword, submitCode: submitCode, requestEmailRecovery: requestEmailRecovery, cancel: cancel,
              continueAfterNotice: continueAfterNotice };
   }
 

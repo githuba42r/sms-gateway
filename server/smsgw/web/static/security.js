@@ -3,10 +3,30 @@
   var SG = window.SG;
   function byId(id) { return document.getElementById(id); }
 
+  var gate = window.SGSetupGate.create(), gateChecked = false;
+  function renderGate() {
+    var st = gate.state();
+    byId("setup-gate").hidden = !(st === "forced" || st === "confirm");
+    byId("gate-skip").hidden = st !== "forced";
+    byId("gate-confirm").hidden = st !== "confirm";
+  }
+  byId("gate-skip").addEventListener("click", function () { gate.skip(); renderGate(); });
+  byId("gate-back").addEventListener("click", function () { gate.back(); renderGate(); });
+  byId("gate-confirm-skip").addEventListener("click", function () { gate.confirmSkip(); renderGate(); });
+
   function load() {
     return SG.api("GET", "/api/v1/account/security").then(function (r) {
       if (!r.ok) { return; }
       var d = r.data;
+      if (!gateChecked) {                          // arrived from the email recovery link: force the new-authenticator screen
+        gateChecked = true;
+        if (window.SGSetupGate.wantsForcedSetup(window.location.search, d)) {
+          byId("setup-gate").hidden = false;
+          renderGate();
+          byId("enrol-begin").click();
+        } else { gate.enrolled(); }
+      }
+      if (d.totp_enabled) { gate.enrolled(); renderGate(); }
       byId("sec-state").textContent = d.totp_enabled ? "on" : "off";
       byId("sec-remaining").textContent = d.totp_enabled ? "(" + d.recovery_codes_remaining + " recovery codes left)" : "";
       byId("enrol-start").hidden = d.totp_enabled;
@@ -75,5 +95,34 @@
       load();
     });
   });
+
+  // ---- account email ----
+  var codeNeeded = false;
+  function loadEmail() {
+    SG.api("GET", "/api/v1/account/email").then(function (r) {
+      if (!r.ok) { return; }
+      byId("email-current").textContent = r.data.email || "none";
+      byId("email-state").textContent = r.data.email ? (r.data.email_verified ? "(verified)" : "(not verified)") : "";
+      byId("email-form").hidden = !r.data.can_verify;
+      if (!r.data.can_verify) {
+        byId("email-note").textContent = "This server cannot send email, so the address cannot be changed or verified here.";
+      }
+    });
+    SG.api("GET", "/api/v1/account/security").then(function (r) {
+      codeNeeded = !!(r.ok && r.data.totp_enabled);
+      byId("email-code-label").hidden = !codeNeeded;
+    });
+  }
+  byId("email-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target, body = { new_email: f.new_email.value.trim(), password: f.password.value };
+    if (codeNeeded) { body.code = f.code.value.replace(/\s+/g, ""); }
+    SG.api("POST", "/api/v1/account/email", body).then(function (r) {
+      if (!r.ok) { return SG.flash("Not sent: " + SG.errorText(r)); }
+      f.reset();
+      SG.flash((r.data && r.data.message) || "Verification link sent.", "ok");
+    });
+  });
+  loadEmail();
   load();
 })();

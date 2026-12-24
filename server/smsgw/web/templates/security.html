@@ -9,6 +9,16 @@
 </section>
 {% else %}
 <section class="card">
+<div id="setup-gate" class="notice" hidden>
+  <h3>Set up a new authenticator</h3>
+  <p>Two-factor authentication was turned off by the recovery link. Set up a new authenticator now to protect this account again.</p>
+  <button id="gate-skip" type="button" class="secondary">Skip for now</button>
+  <div id="gate-confirm" hidden>
+    <p><strong>Are you sure?</strong> Until you set up a new authenticator, anyone with your password can sign in.</p>
+    <button id="gate-confirm-skip" type="button" class="danger">Yes, skip two-factor setup</button>
+    <button id="gate-back" type="button" class="secondary">No, set it up</button>
+  </div>
+</div>
 <h2>Two-factor authentication (authenticator app)</h2>
 <p>Status: <strong id="sec-state">...</strong> <span class="muted" id="sec-remaining"></span></p>
 <div id="enrol-start" hidden>
@@ -46,8 +56,20 @@
   </div>
 </form>
 </section>
+<section class="card" id="email-card">
+<h2>Email address</h2>
+<p>Current address: <strong id="email-current">...</strong> <span class="muted" id="email-state"></span></p>
+<form id="email-form" autocomplete="off">
+  <label>New email address <input name="new_email" type="email" autocomplete="email" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label id="email-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
+  <button type="submit">Send verification link</button>
+</form>
+<p class="muted" id="email-note">A link is sent to the new address; nothing changes until you open it, and the old address is told about the change.</p>
+</section>
 {% endif %}
 {% endblock %}
 {% block scripts %}{% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
 <script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
+<script src="{{ url_for('web.static', filename='setupgate.js') }}"></script>
 <script src="{{ url_for('web.static', filename='security.js') }}"></script>{% endif %}{% endblock %}

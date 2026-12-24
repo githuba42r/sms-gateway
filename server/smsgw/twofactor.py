@@ -1,14 +1,13 @@
 """TOTP two-factor for local accounts: enrolment, second-step verification, half-login challenge.
 
-TASK 21 EXTENSION POINTS (email recovery, not implemented here), search for "TASK 21":
-  * ``resolve_challenge`` is the only place that turns the half-login token into an account; the email
-    recovery request endpoint must call it (so "password step already passed" is enforced the same way).
-  * ``TwoFactorService.reset(account_id)`` is the single "remove all TOTP state" operation (secret, last
-    step, recovery hashes). Email recovery, the CLI and the admin page should all call it.
-  * ``issue_challenge(acct, purpose=...)``: the signed payload carries a ``purpose``; recovery links should
-    live in ``account_tokens`` (hashed, single-use), not in this signer.
-  * ``on_event`` hook: called with ("totp_enabled" | "totp_disabled" | "totp_recovery_used", account) so
-    Task 21 can send the security-notification emails without touching the callers.
+Email recovery (Task 21) hooks into this module at three points:
+  * ``resolve_challenge`` is the only place that turns the half-login token into an account; the email recovery
+    request endpoint calls it, so "the password step already passed" is enforced the same way as at login.
+  * ``reset(account_id, event=...)`` is the single "remove all TOTP state" operation (secret, last step,
+    recovery hashes). The user's own disable, email recovery ("totp_recovered"), the CLI and the admin action
+    all call it. Recovery links live in ``account_tokens`` (hashed, single-use), bound to ``password_tag``.
+  * ``on_event`` is wired in ``Services.build`` to ``notify.SecurityNotifier``: ("totp_enabled" |
+    "totp_disabled" | "totp_recovered" | "totp_recovery_used", account); ``totp_recovery_used`` is not mailed.
 """
 from __future__ import annotations
 
@@ -188,6 +187,8 @@ class TwoFactorService:
     def _pw_tag(acct: Account) -> str:
         """Short hash of the current password hash: a password reset (CLI/admin) kills outstanding challenges."""
         return hashlib.sha256((acct.password_hash or "").encode()).hexdigest()[:16]
+
+    password_tag = _pw_tag          # public name: recovery links bind to the password they were requested under
 
     def resolve_challenge(self, token: object, purpose: str = PURPOSE_LOGIN) -> tuple[Optional[Account], str]:
         """(account, "") or (None, "invalid_challenge" | "challenge_expired"). TASK 21: email recovery calls this."""

@@ -213,7 +213,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             return jsonify(error="invalid credentials"), 401
         if acct.totp_enabled and "id_token" not in b:
             # half-login: password was right, no session yet. TASK 21: email recovery hangs off this challenge.
-            return jsonify(totp_required=True, challenge=services.twofactor.issue_challenge(acct))
+            return jsonify(totp_required=True, challenge=services.twofactor.issue_challenge(acct),
+                           email_recovery=services.mail.configured())
         return jsonify(account=_public(acct), csrf_token=_login(acct))
 
     @bp.post("/api/v1/auth/login/totp")

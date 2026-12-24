@@ -4,19 +4,27 @@
   function byId(id) { return document.getElementById(id); }
   function done() { window.location.href = "/"; }
 
+  var offered = false;
   var flow = window.SGLoginFlow.create({
     api: SG.api, errorText: SG.errorText,
     ui: {
       done: done,
       flash: function (m) { SG.flash(m); },
-      showSecondStep: function () {
+      showSecondStep: function (emailOffered) {
         SG.flash("");
+        offered = !!emailOffered;
         byId("login-form").hidden = true;
+        byId("lost-box").hidden = true;
         byId("totp-form").hidden = false;
         byId("totp-form").code.focus();
       },
+      showEmailRecoverySent: function () {
+        byId("lost-email").hidden = true;
+        byId("lost-sent").hidden = false;
+      },
       showFirstStep: function (m) {
         byId("totp-form").hidden = true;
+        byId("lost-box").hidden = true;
         byId("totp-form").reset();
         byId("login-form").hidden = false;
         byId("login-form").password.value = "";
@@ -52,6 +60,18 @@
     byId("totp-form").reset();
     byId("login-form").hidden = false;
     byId("login-form").password.value = "";
+  });
+  byId("totp-lost").addEventListener("click", function () {
+    byId("totp-form").hidden = true;
+    byId("lost-box").hidden = false;
+    byId("lost-email").hidden = !offered;
+    byId("lost-noemail").hidden = offered;
+    byId("lost-sent").hidden = true;
+  });
+  byId("lost-send").addEventListener("click", function () { flow.requestEmailRecovery(); });
+  byId("lost-back").addEventListener("click", function () {
+    byId("lost-box").hidden = true;
+    byId("totp-form").hidden = false;
   });
   byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
 

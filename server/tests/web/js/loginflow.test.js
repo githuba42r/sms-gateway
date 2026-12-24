@@ -76,3 +76,48 @@ test("failed password and pending approval show messages; empty code is not sent
   await h.flow.submitCode("  ", false);
   assert.strictEqual(h.calls.length, 1);
 });
+
+// ---- lost authenticator: email recovery ----
+test("second step is told whether email recovery is offered", async () => {
+  const seen = [];
+  const h1 = create({ api: () => Promise.resolve(ok({ totp_required: true, challenge: "CH", email_recovery: false })),
+    ui: { showSecondStep: (offered) => seen.push(offered), flash() {}, done() {}, showFirstStep() {}, showRecoveryNotice() {}, showEmailRecoverySent() {} },
+    errorText: () => "e" });
+  await h1.submitPassword("a", "b");
+  const h2 = create({ api: () => Promise.resolve(ok({ totp_required: true, challenge: "CH", email_recovery: true })),
+    ui: { showSecondStep: (offered) => seen.push(offered), flash() {}, done() {}, showFirstStep() {}, showRecoveryNotice() {}, showEmailRecoverySent() {} },
+    errorText: () => "e" });
+  await h2.submitPassword("a", "b");
+  assert.deepStrictEqual(seen, [false, true]);
+});
+
+test("requesting the email link posts the challenge and shows the generic 'sent' state", async () => {
+  const ev = [], calls = [];
+  const api = (method, url, body) => { calls.push({ method, url, body });
+    return Promise.resolve(url === "/api/v1/auth/login" ? ok({ totp_required: true, challenge: "CH", email_recovery: true }) : { status: 202, ok: true, data: { ok: true } }); };
+  const flow = create({ api, errorText: () => "e", ui: { showSecondStep: () => ev.push("second"), flash: (m) => ev.push(["flash", m]),
+    done() {}, showFirstStep() {}, showRecoveryNotice() {}, showEmailRecoverySent: () => ev.push("sent") } });
+  await flow.requestEmailRecovery();                      // before the password step: nothing to send
+  assert.strictEqual(calls.length, 0);
+  await flow.submitPassword("a", "b");
+  await flow.requestEmailRecovery();
+  assert.deepStrictEqual(calls[1], { method: "POST", url: "/api/v1/auth/login/totp/email-recovery", body: { challenge: "CH" } });
+  assert.deepStrictEqual(ev, ["second", "sent"]);
+});
+
+test("email recovery: an expired challenge returns to the password step, rate limiting is explained", async () => {
+  const ev = [];
+  let reply = bad(401, { error: "challenge_expired" });
+  const api = (method, url) => Promise.resolve(url === "/api/v1/auth/login" ? ok({ totp_required: true, challenge: "CH", email_recovery: true }) : reply);
+  const flow = create({ api, errorText: (r) => (r.data && r.data.error) || "err", ui: { showSecondStep() {}, flash: (m) => ev.push(["flash", m]),
+    done() {}, showFirstStep: (m) => ev.push(["first", m]), showRecoveryNotice() {}, showEmailRecoverySent: () => ev.push("sent") } });
+  await flow.submitPassword("a", "b");
+  await flow.requestEmailRecovery();
+  assert.strictEqual(ev[0][0], "first");
+  await flow.submitPassword("a", "b");
+  reply = bad(429, { error: "rate_limited" });
+  await flow.requestEmailRecovery();
+  assert.strictEqual(ev[1][0], "flash");
+  assert.match(ev[1][1], /too many|later/i);
+  assert.ok(!ev.includes("sent"));
+});

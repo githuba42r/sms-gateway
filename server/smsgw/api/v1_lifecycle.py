@@ -3,13 +3,14 @@ recovery. Session endpoints need CSRF like every other session API; the token-au
 (`PUBLIC_ENDPOINTS`) are exempt because the one-time token in the body, not a cookie, is the credential."""
 from __future__ import annotations
 
+import hmac
 import logging
 from typing import Any
 
 from flask import Blueprint, g, jsonify, request
 
 from ..db.repos import Conflict, EmailTaken
-from ..invites import user_view
+from ..invites import meta_of, user_view
 from ..mail import DEFAULT_PORTS, SECURITIES, check_header, normalise_email
 from ..ratelimit import client_key, rate_limit
 from .admin import Services, abort_json, enforce_csrf, resolve_principal, start_session
@@ -19,7 +20,7 @@ audit = logging.getLogger("smsgw.audit")
 
 # Token-authenticated endpoints: the one-time token in the body is the credential, so they need no CSRF token
 # (a signed-in admin opening an invitation link in the same browser must still be able to use it).
-PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "verify_email"}
+PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "verify_email", "totp_email_recovery", "totp_recover"}
 INVALID_LINK = {"error": "invalid_or_expired", "detail": "this link is invalid, already used or has expired"}
 
 
@@ -139,6 +140,53 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         if res is None:
             return jsonify(INVALID_LINK), 400
         return jsonify(res)
+
+    # ---------------- TOTP email recovery ----------------
+    @bp.post("/api/v1/auth/login/totp/email-recovery")
+    def totp_email_recovery():
+        """Asks for a recovery link. Needs the half-login challenge, i.e. the password step already passed in
+        the same attempt. The answer is the same 202 whether or not the account has a verified email and
+        whether or not SMTP is set up; rate-limited per IP and (3/hour) per account."""
+        rate_limit(services, f"emailrec:ip:{client_key()}", 10, 3600)
+        acct, reason = services.twofactor.resolve_challenge(_body().get("challenge"))
+        if acct is None:
+            return jsonify(error=reason), 401
+        rate_limit(services, f"emailrec:acct:{acct.id}", 3, 3600)
+        if mail.configured() and acct.email and acct.email_verified:
+            services.lifecycle.send_recovery_link(acct, services.twofactor.password_tag(acct))
+        return jsonify(ok=True, message="If the account has a verified email address, a recovery link has been sent. "
+                                        "It is valid for 30 minutes."), 202
+
+    @bp.post("/api/v1/auth/totp/recover")
+    def totp_recover():
+        rate_limit(services, f"token:ip:{client_key()}", 30, 60)
+        tok = services.lifecycle.tokens.consume(_body().get("token"), ("totp_recover",))
+        if tok is None:
+            return jsonify(INVALID_LINK), 400
+        tf = services.twofactor
+        acct = services.repos.accounts.get(tok.account_id)
+        bound = meta_of(tok).get("h")
+        if (acct is None or acct.status != "active" or not acct.totp_enabled or not isinstance(bound, str)
+                or not hmac.compare_digest(bound, tf.password_tag(acct))):
+            return jsonify(INVALID_LINK), 400           # password changed / 2FA already off / account gone since
+        tf.reset(acct.id, event="totp_recovered")       # disables TOTP and invalidates every recovery code FIRST
+        tf.clear_failures(acct.id)
+        audit.warning("totp recovered by email link for account %s", acct.id)
+        return jsonify(account={"id": acct.id, "username": acct.username, "role": acct.role,
+                                "status": acct.status, "created_ts": acct.created_ts},
+                       csrf_token=start_session(acct), next="/account/security?setup=1")
+
+    # ---------------- admin action ----------------
+    @bp.post("/api/v1/admin/users/<account_id>/disable-totp")
+    def users_disable_totp(account_id):
+        admin = _admin()
+        acct = services.repos.accounts.get(account_id)
+        if acct is None:
+            return jsonify(error="not found"), 404
+        was = bool(acct.totp_enabled)
+        services.twofactor.reset(account_id)
+        audit.warning("totp disabled for account %s by admin %s (was_enabled=%s)", account_id, admin.id, was)
+        return jsonify(ok=True, was_enabled=was)
 
     # ---------------- invitations (admin) ----------------
     @bp.get("/api/v1/admin/users")

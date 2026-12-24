@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, g, jsonify, request
 
 from ..identity import verify_password
+from ..mail import normalise_email
 from ..ratelimit import rate_limit
 from ..twofactor import EnrolmentConflict
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
@@ -92,5 +93,40 @@ def make_security_blueprint(services: Services) -> Blueprint:
             return jsonify(recovery_codes=tf.regenerate_recovery_codes(_fresh()))
         except EnrolmentConflict:
             return jsonify(error="conflict", detail="recovery codes changed concurrently; nothing was replaced, retry"), 409
+
+    # ---- account email ----
+    @bp.get("/api/v1/account/email")
+    def email_get():
+        a = _fresh()
+        return jsonify(email=a.email, email_verified=a.email_verified, can_verify=services.mail.configured())
+
+    @bp.post("/api/v1/account/email")
+    def email_change():
+        """Change (or first add) the account email. Needs the password, plus a TOTP / recovery code when two-factor
+        is on. The new address gets a verification link and nothing changes until it is used; the same 202
+        answers whether or not the address belongs to somebody else."""
+        b = _body()
+        acct = _fresh()
+        denied = (jsonify(error="invalid_credentials"), 403)
+        if not tf.reserve(acct):
+            return denied
+        pw = b.get("password")
+        if not isinstance(pw, str) or not verify_password(pw, acct.password_hash):
+            return denied
+        if acct.totp_enabled and not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"),
+                                              reserved=True).ok:
+            return denied
+        tf.clear_failures(acct.id)
+        try:
+            normalise_email(b.get("new_email"))
+        except ValueError:
+            return jsonify(error="invalid", detail="a valid email address is required"), 422
+        if not services.mail.configured():
+            return jsonify(error="smtp_not_configured",
+                           detail="outgoing email is not set up, so a new address cannot be verified"), 409
+        rate_limit(services, f"emailchg:acct:{acct.id}", 5, 3600)
+        services.lifecycle.request_email_change(acct, b["new_email"])
+        return jsonify(ok=True, message="If the address can be used, a verification link was sent to it. "
+                                        "Your email stays unchanged until you open it."), 202
 
     return bp

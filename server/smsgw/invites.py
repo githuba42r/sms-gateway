@@ -181,6 +181,33 @@ class AccountLifecycle:
         return fresh
 
 
+    # ---- email change ----
+    def request_email_change(self, acct: Account, new_email: str) -> bool:
+        """Mails a verification link to the NEW address. True if a link was sent. An address that belongs to
+        someone else (or is the account's own) sends nothing and returns False: callers answer identically."""
+        normalise_email(new_email)                              # ValueError if invalid
+        new = new_email.strip()
+        other = self._repos.accounts.by_email(new)
+        if other is not None:
+            return False
+        raw = self.tokens.issue(acct.id, "email_change", EMAIL_CHANGE_TTL_S, meta={"email": new})
+        return self._mail.send(new, "[SMS Gateway] Confirm your new email address",
+                               f"Confirm this address for your SMS Gateway account {acct.username}:\n\n"
+                               f"{self.link('email_change', raw)}\n\nThe link works once and expires in 24 hours. "
+                               "If you did not ask for this, ignore this email: nothing changes until it is used.\n")
+
+    # ---- TOTP email recovery ----
+    def send_recovery_link(self, acct: Account, password_tag: str) -> bool:
+        raw = self.tokens.issue(acct.id, "totp_recover", RECOVER_TTL_S, meta={"h": password_tag})
+        return self._mail.send(acct.email, "[SMS Gateway] Account recovery link",
+                               f"Someone who knows the password for {acct.username} asked to recover the account "
+                               f"without an authenticator code. If that was you, open this link:\n\n"
+                               f"{self.link('totp_recover', raw)}\n\nIt works once and expires in 30 minutes. "
+                               "Using it turns off two-factor authentication and all recovery codes, then you set "
+                               "up a new authenticator. If it was not you, ignore this email (and consider changing "
+                               "your password).\n")
+
+
 def user_view(a: Account) -> dict:
     return {"id": a.id, "username": a.username, "email": a.email, "email_verified": a.email_verified,
             "role": a.role, "status": a.status, "created_ts": a.created_ts,

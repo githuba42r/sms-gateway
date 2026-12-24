@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Account recovery - SMS Gateway{% endblock %}
+{% block page %}totp-recover{% endblock %}
+{% block content %}
+<section class="card narrow" id="link-box" data-token="{{ token }}">
+<h1>Recover your account</h1>
+<div id="recover-box">
+  <p>Pressing the button turns off two-factor authentication and invalidates all your recovery codes, signs you in, and then asks you to set up a new authenticator.</p>
+  <button id="recover-go" type="button">Turn off two-factor and sign in</button>
+</div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='totp_recover.js') }}"></script>{% endblock %}
