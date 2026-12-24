@@ -73,7 +73,7 @@ class InboundUploader(
             val batch = outbox.pending(deviceId, limit)
             if (batch.isEmpty()) {
                 if (sent > 0) Log.i(TAG, "inbound uploaded count=$sent")
-                status.recordUpload(true, null)
+                status.recordUpload(true, null); status.clearDeferral()
                 return UploadOutcome.Done
             }
             val bad = batch.mapNotNull { r -> MessageLimits.problem(r.direction, r.address, r.body)?.let { r.key to it } }
@@ -104,8 +104,11 @@ class InboundUploader(
                     Log.i(TAG, "inbound refused by server code=$code")
                 }
                 MessagesOutcome.TooLarge -> if (batch.size > 1) limit = batch.size / 2 else outbox.park(listOf(batch[0].key), "too_large")
-                is MessagesOutcome.RateLimited -> return fail("rate_limited",
-                    UploadOutcome.RetryAfter((out.retryAfterS ?: DEFAULT_RETRY_AFTER_S).coerceIn(MIN_RETRY_AFTER_S, MAX_RETRY_AFTER_S)))
+                is MessagesOutcome.RateLimited -> {
+                    val s = (out.retryAfterS ?: DEFAULT_RETRY_AFTER_S).coerceIn(MIN_RETRY_AFTER_S, MAX_RETRY_AFTER_S)
+                    status.deferUploads(now() + s * 1000)
+                    return fail("rate_limited", UploadOutcome.RetryAfter(s))
+                }
                 is MessagesOutcome.Rejected -> return fail("http_${out.http}", UploadOutcome.Done)
                 is MessagesOutcome.RetryLater -> return fail(out.http?.let { "server_$it" } ?: "network", UploadOutcome.Retry)
             }

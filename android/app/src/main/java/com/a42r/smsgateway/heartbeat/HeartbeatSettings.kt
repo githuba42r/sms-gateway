@@ -71,9 +71,11 @@ class HeartbeatStore(private val kv: KeyValueStore, private val nowMs: () -> Lon
         return HeartbeatResult(t, k, kv.get("hb_http")?.toIntOrNull())
     }
 
-    /** Server clock minus phone clock at the last accepted heartbeat (server_time is whole seconds). */
-    fun saveClockSkew(ms: Long) = kv.put("hb_skew_ms", ms.toString())
+    /** Server clock minus phone clock at the last accepted heartbeat (server_time) or 401 (Date header); whole seconds. */
+    fun saveClockSkew(ms: Long) { kv.put("hb_skew_ms", ms.toString()); kv.put("hb_skew_time", nowMs().toString()) }
     fun clockSkewMs(): Long? = kv.get("hb_skew_ms")?.toLongOrNull()
+    /** The skew only if it was measured at or after [sinceMs] (one Ping and verify run judges its own answer). */
+    fun clockSkewSince(sinceMs: Long): Long? = clockSkewMs()?.takeIf { (kv.get("hb_skew_time")?.toLongOrNull() ?: Long.MIN_VALUE) >= sinceMs }
 
     fun lastAttemptMs(): Long? = kv.get("hb_time")?.toLongOrNull()
 

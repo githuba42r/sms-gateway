@@ -32,7 +32,8 @@ object PairingVerify {
             else -> VerifyCheck(VerifyCheck.Id.Registered, VerifyCheck.State.Unknown, if (answered) VerifyCheck.Hint.TryAgainLater else VerifyCheck.Hint.NotChecked)
         }
         val clock = when {
-            ok && skewMs != null -> if (abs(skewMs) <= MAX_SKEW_MS) VerifyCheck(VerifyCheck.Id.Clock, VerifyCheck.State.Pass, VerifyCheck.Hint.None)
+            // A 401 carries the server's Date header too (Task 51): then the clock can be judged although the request was refused.
+            (ok || k == HeartbeatResult.Kind.Unauthorized) && skewMs != null -> if (abs(skewMs) <= MAX_SKEW_MS) VerifyCheck(VerifyCheck.Id.Clock, VerifyCheck.State.Pass, VerifyCheck.Hint.None)
                 else VerifyCheck(VerifyCheck.Id.Clock, VerifyCheck.State.Fail, VerifyCheck.Hint.FixClock)
             else -> VerifyCheck(VerifyCheck.Id.Clock, VerifyCheck.State.Unknown, VerifyCheck.Hint.NotChecked)
         }

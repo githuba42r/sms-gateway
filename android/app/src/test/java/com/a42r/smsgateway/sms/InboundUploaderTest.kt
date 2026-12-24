@@ -7,6 +7,7 @@ import com.a42r.smsgateway.net.PairingInvalidException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -151,5 +152,24 @@ class InboundUploaderTest {
         paired = "new"
         up.run()
         assertTrue(api.messages.calls.isEmpty()); assertTrue(dao.outbox.isEmpty())
+    }
+
+    /** Task 51 M1: a 409 without the explicit duplicate code is not proof the server has the messages: they stay. */
+    @Test fun aPlain409KeepsTheBatch() = runTest {
+        outbox.record("dev", listOf(sms(1), sms(2)))
+        api.messages.outcomes += MessagesOutcome.Rejected(409)
+        assertEquals(UploadOutcome.Done, up.run())
+        assertEquals(listOf(sms(1).key, sms(2).key), keys()); assertEquals("pending", dao.ledger[sms(1).key]!!.status)
+        assertEquals("http_409", status.lastUpload()!!.error)
+    }
+
+    /** Task 51 M17: a 429 remembers until when uploads wait; a later successful run forgets it. */
+    @Test fun rateLimitedRemembersRetryUntilAndSuccessClearsIt() = runTest {
+        outbox.record("dev", listOf(sms(1)))
+        api.messages.outcomes += MessagesOutcome.RateLimited(120)
+        up.run()
+        assertTrue(status.uploadDeferred(clock.ms + 119_000)); assertFalse(status.uploadDeferred(clock.ms + 121_000))
+        up.run()
+        assertFalse(status.uploadDeferred(clock.ms))
     }
 }

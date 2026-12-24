@@ -110,8 +110,10 @@ object AppModule {
         SendLimiter.parsePrefixes(c.resources.openRawResource(R.raw.premium_prefixes).bufferedReader().use { it.readText() }),
         SendLimiter.parseCallingCodes(c.resources.openRawResource(R.raw.country_calling_codes).bufferedReader().use { it.readText() }),
     )
-    @Provides @Singleton fun gatewayApi(store: PairingStore, signer: DeviceSigner, state: GatewayState, repo: dagger.Lazy<PairingRepository>): GatewayApi =
-        OkHttpGatewayApi(store, signer, state, deviceGone = com.a42r.smsgateway.net.DeviceGoneHandler { repo.get().removedByServer(it) })
+    @Provides @Singleton fun gatewayApi(store: PairingStore, signer: DeviceSigner, state: GatewayState, repo: dagger.Lazy<PairingRepository>,
+                                        hb: dagger.Lazy<HeartbeatStore>): GatewayApi =
+        OkHttpGatewayApi(store, signer, state, deviceGone = com.a42r.smsgateway.net.DeviceGoneHandler { repo.get().removedByServer(it) },
+            onServerClock = { hb.get().saveClockSkew(it) })
     @Provides @Singleton fun smsGateway(@ApplicationContext c: Context): SmsManagerGateway = AndroidSmsManagerGateway(c)
     @Provides @Singleton fun reporter(api: GatewayApi, ledger: JobLedger, state: GatewayState) = JobReporter(api, ledger, state)
     @Provides @Singleton fun runner(api: GatewayApi, sms: SmsManagerGateway, ledger: JobLedger, reporter: JobReporter, state: GatewayState, limiter: SendLimiter) =
@@ -125,6 +127,7 @@ object AppModule {
             override fun schedulePeriodic() = WorkScheduler.scheduleContactsPeriodic(c)
             override fun cancelPeriodic() = WorkScheduler.cancelContactsPeriodic(c)
             override fun enqueueNow() = WorkScheduler.enqueueContactsNow(c)
+            override fun enqueueIfChanged() = WorkScheduler.enqueueContactsIfChanged(c)
             override fun cancelAll() = WorkScheduler.cancelContactsOneTime(c)
         },
         watcher = AndroidContactsWatcher(c) { self.get().onContactsChanged() }, store = cs)
@@ -151,11 +154,12 @@ object AppModule {
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     // ---- inbound SMS (Task 17) ----
-    @Provides @Singleton fun gatewayDb(@ApplicationContext c: Context): GatewayDb = Room.databaseBuilder(c, GatewayDb::class.java, GatewayDb.NAME).build()
+    @Provides @Singleton fun gatewayDb(@ApplicationContext c: Context): GatewayDb = Room.databaseBuilder(c, GatewayDb::class.java, GatewayDb.NAME).addCallback(GatewayDb.callback).build()
     @Provides @Singleton fun inboundStatus(@ApplicationContext c: Context) = InboundStatusStore(PrefsKv(c, "gw_state"))
-    @Provides @Singleton fun outbox(db: GatewayDb, st: InboundStatusStore) = InboundOutbox(db.outbox(), { block -> db.runInTransaction(block) }, st)
-    @Provides @Singleton fun inboundIntake(@ApplicationContext c: Context, store: PairingStore, outbox: InboundOutbox, state: GatewayState) =
-        InboundIntake({ PairedDeviceId.resolve(store, state) }, outbox, { WorkScheduler.enqueueInboundUpload(c) }, state)
+    @Provides @Singleton fun outbox(db: GatewayDb, st: InboundStatusStore) = InboundOutbox(db.outbox(), { block -> db.runInTransaction(block) }, st, checkpoint = { GatewayDb.checkpoint(db) })
+    private fun inboundTrigger(c: Context, st: InboundStatusStore) = com.a42r.smsgateway.sms.InboundUploadTrigger(st, { WorkScheduler.enqueueInboundUpload(c) })
+    @Provides @Singleton fun inboundIntake(@ApplicationContext c: Context, store: PairingStore, outbox: InboundOutbox, state: GatewayState, st: InboundStatusStore) =
+        InboundIntake({ PairedDeviceId.resolve(store, state) }, outbox, inboundTrigger(c, st)::request, state)
     @Provides @Singleton fun inboundUploader(api: GatewayApi, outbox: InboundOutbox, st: InboundStatusStore, store: PairingStore) =
         InboundUploader(api, outbox, st, { store.load()?.deviceId })
     @Provides @Singleton fun smsSource(@ApplicationContext c: Context): SmsSource = AndroidSmsSource(c)
@@ -163,7 +167,7 @@ object AppModule {
         HistorySync(api, source, outbox, st, { store.load()?.deviceId })
     @Provides @Singleton fun inboundCoordinator(@ApplicationContext c: Context, store: PairingStore, source: SmsSource, st: InboundStatusStore) =
         InboundCoordinator(object : InboundWork {
-            override fun enqueueUpload() = WorkScheduler.enqueueInboundUpload(c)
+            override fun enqueueUpload() = inboundTrigger(c, st).request()
             override fun enqueueHistory(request: HistoryRequest, replace: Boolean) = WorkScheduler.enqueueHistorySync(c, request, replace)
             override fun cancelHistory() = WorkScheduler.cancelHistorySync(c)
         }, { store.load() != null }, { source.canRead() }, st)

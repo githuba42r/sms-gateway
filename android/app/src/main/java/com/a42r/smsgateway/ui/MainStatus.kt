@@ -2,6 +2,10 @@ package com.a42r.smsgateway.ui
 
 import com.a42r.smsgateway.heartbeat.HeartbeatResult
 
+/**
+ * [Connected] is shown as "Last check-in OK" (Task 51): it means the last heartbeat was accepted within 2 x interval + 15 min. With a
+ * long interval (up to 24 h) that window is long, so the label states what is known instead of claiming a live connection.
+ */
 enum class Connection { Connected, NotConnected, NeedsAttention }
 
 /** The one compact banner shown on the main screen, in priority order (first wins). */

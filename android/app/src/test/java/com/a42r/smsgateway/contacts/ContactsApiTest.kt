@@ -63,7 +63,9 @@ class ContactsApiTest {
         assertEquals(ContactsPageOutcome.RateLimited(120), outcome(MockResponse().setResponseCode(429).setHeader("Retry-After", "120")))
         assertEquals(ContactsPageOutcome.RateLimited(null), outcome(MockResponse().setResponseCode(429)))
         assertEquals(ContactsPageOutcome.Superseded, outcome(MockResponse().setResponseCode(409).setBody("""{"error":"sync_superseded"}""")))
-        assertEquals(ContactsPageOutcome.Rejected(409), outcome(MockResponse().setResponseCode(409).setBody("""{"error":"other"}""")))
+        // Task 51 M2: any other 409 (the server's `conflict` for a concurrent upload) is transient: retried, never a permanent refusal.
+        assertEquals(ContactsPageOutcome.RetryLater(409), outcome(MockResponse().setResponseCode(409).setBody("""{"error":"conflict"}""")))
+        assertEquals(ContactsPageOutcome.RetryLater(409), outcome(MockResponse().setResponseCode(409)))
         assertEquals(ContactsPageOutcome.Rejected(422), outcome(MockResponse().setResponseCode(422).setBody("""{"error":"bad_contact","detail":"contacts[0]"}""")))
         assertEquals(ContactsPageOutcome.Rejected(413), outcome(MockResponse().setResponseCode(413)))
         assertEquals(ContactsPageOutcome.RetryLater(503), outcome(MockResponse().setResponseCode(503)))

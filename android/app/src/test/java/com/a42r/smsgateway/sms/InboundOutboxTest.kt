@@ -148,4 +148,42 @@ class InboundOutboxTest {
         status.clear()
         assertNull(status.lastInbound()); assertEquals(0, status.droppedTotal); assertNull(status.lastUpload())
     }
+
+    /** Task 51 M16: the plain state keeps an opaque row id for the main-screen line, never the content hash (the message key). */
+    @Test fun theMainScreenLineStoresNoMessageKey() {
+        val kv = MemoryKv(); val st = InboundStatusStore(kv, clock::now); val ob = testOutbox(FakeOutboxDao(), st, clock)
+        ob.record("dev", listOf(sms(1), sms(2)))
+        val values = kv.keys().mapNotNull { kv.get(it) }
+        assertTrue(values.none { v -> v.contains(sms(1).key) || v.contains(sms(2).key) })
+        ob.ack(listOf(sms(2).key))
+        assertEquals(InboundState.Uploaded, st.lastInbound()!!.state)
+    }
+
+    @Test fun aFinishedLineNeverChangesAgain() {
+        outbox.record("dev", listOf(sms(1)))
+        outbox.park(listOf(sms(1).key), "bad_address")
+        outbox.ack(listOf(sms(1).key))
+        assertEquals(InboundState.NotUploaded, status.lastInbound()!!.state)
+    }
+
+    /** Task 51 M17: while the server's Retry-After runs, a new SMS does not enqueue an upload of its own (the delayed retry is queued). */
+    @Test fun uploadsAreDeferredUntilTheServersRetryAfterHasPassed() {
+        val enq = mutableListOf<String>()
+        val trigger = InboundUploadTrigger(status, { enq += "up" }, clock::now)
+        trigger.request(); assertEquals(1, enq.size)
+        status.deferUploads(clock.ms + 60_000)
+        trigger.request(); assertEquals(1, enq.size)
+        clock.ms += 60_001
+        trigger.request(); assertEquals(2, enq.size)
+    }
+
+    /** Task 51 M4: after content is deleted the database is checkpointed (secure_delete zeroes the pages; the checkpoint writes them back). */
+    @Test fun contentDeletionIsFollowedByACheckpoint() {
+        var n = 0
+        val ob = InboundOutbox(dao, { it() }, status, clock::now, checkpoint = { n++ })
+        ob.record("dev", listOf(sms(1), sms(2), sms(3))); assertEquals(0, n)
+        ob.ack(listOf(sms(1).key)); assertEquals(1, n)
+        ob.park(listOf(sms(2).key), "x"); assertEquals(2, n)
+        ob.clear(); assertEquals(3, n)
+    }
 }

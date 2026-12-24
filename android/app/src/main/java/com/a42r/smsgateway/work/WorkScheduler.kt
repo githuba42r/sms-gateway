@@ -102,6 +102,14 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.NOW_POLICY, req)
     }
 
+    /** The ContentObserver's run (unique `contacts-sync-observer`, KEEP, not expedited): uploads only if the address book changed. */
+    fun enqueueContactsIfChanged(context: Context) {
+        val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>().setConstraints(connected)
+            .setInputData(androidx.work.workDataOf(ContactsSyncWorker.KEY_IF_CHANGED to true))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.OBSERVER_NAME, ExistingWorkPolicy.KEEP, req)
+    }
+
     /** After a 429: a delayed (not expedited) run once the server's Retry-After has passed. */
     fun enqueueContactsRetry(context: Context, afterS: Long) {
         val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected).build()
@@ -112,7 +120,7 @@ object WorkScheduler {
 
     fun cancelContactsOneTime(context: Context) {
         val wm = WorkManager.getInstance(context)
-        wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME)
+        wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME); wm.cancelUniqueWork(ContactsWorkSpec.OBSERVER_NAME)
     }
 
     // ---- inbound SMS (Task 17) ----
@@ -170,7 +178,7 @@ object WorkNames {
     val all: List<String> = listOf(
         WorkScheduler.SEND, WorkScheduler.REPORT, WorkScheduler.TOKEN_SYNC,
         WorkScheduler.HEARTBEAT, WorkScheduler.HEARTBEAT_NOW, WorkScheduler.HEARTBEAT_RETRY,
-        ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME,
+        ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME, ContactsWorkSpec.OBSERVER_NAME,
         UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY,
     )
 }

@@ -104,6 +104,19 @@ class SmsPduTest {
         val m = InboundAssembler.assemble(parts).single()
         assertEquals("one two", m.body); assertEquals(5L, m.timestampMs)
     }
+
+    /**
+     * Task 51 M7: the message time is the FIRST part's (sequence 1) timestamp, which is what Android's telephony stores as the
+     * provider's `date_sent`: a later history upload then derives the same key and the server keeps one copy, not two.
+     */
+    @Test fun multipartTimeIsTheFirstPartsTimestampLikeTheProvidersDateSent() {
+        val parts = listOf(
+            SmsPart("+61400000001", "two", 1_000L, ConcatInfo(7, 2, 2)),     // part 2 arrived first and has the earlier SC time
+            SmsPart("+61400000001", "one ", 3_000L, ConcatInfo(7, 2, 1)),
+        )
+        val m = InboundAssembler.assemble(parts).single()
+        assertEquals("one two", m.body); assertEquals(3_000L, m.timestampMs)
+    }
 }
 
 /** Independent test-side SMS-DELIVER encoder (GSM-7 packing with UDH fill bits, UCS-2), checked against the published PDU above. */

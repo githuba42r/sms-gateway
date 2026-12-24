@@ -69,4 +69,11 @@ class PairingVerifyTest {
         val c = PairingVerify.build(TokenSyncResult.PairingInvalid, hb(Kind.Unauthorized), null, removed = false).associateBy { it.id }
         assertEquals(VerifyCheck.Hint.CheckClockThenRepair, c[Id.Registered]!!.hint)
     }
+
+    /** Task 51 M15: a 401 carries the server's Date header: the clock check is decided from it instead of "not checked". */
+    @Test fun unauthorizedWithAKnownSkewChecksTheClock() {
+        assertEquals(State.Fail, states(TokenSyncResult.PairingInvalid, hb(Kind.Unauthorized), 400_000)[Id.Clock])
+        assertEquals(VerifyCheck.Hint.FixClock, PairingVerify.build(TokenSyncResult.PairingInvalid, hb(Kind.Unauthorized), -400_000).first { it.id == Id.Clock }.hint)
+        assertEquals(State.Pass, states(TokenSyncResult.PairingInvalid, hb(Kind.Unauthorized), 1_000)[Id.Clock])
+    }
 }

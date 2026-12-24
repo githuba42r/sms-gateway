@@ -45,6 +45,8 @@ interface OutboxDao {
     fun oldest(deviceId: String, limit: Int): List<OutboxEntity>
     @Query("SELECT `key` FROM inbound_outbox ORDER BY tsMs ASC, enqueuedMs ASC, `key` ASC LIMIT :n") fun oldestKeys(n: Int): List<String>
     @Query("DELETE FROM inbound_outbox WHERE `key` IN (:keys)") fun deleteOutbox(keys: List<String>)
+    /** SQLite row ids (opaque integers) of these rows: the main screen's "last received" line refers to a message by it, never by key. */
+    @Query("SELECT rowid FROM inbound_outbox WHERE `key` IN (:keys)") fun rowIds(keys: List<String>): List<Long>
     @Query("DELETE FROM inbound_outbox WHERE deviceId != :deviceId") fun deleteOtherDevices(deviceId: String): Int
     @Query("SELECT COUNT(*) FROM inbound_outbox") fun outboxCount(): Int
 
@@ -64,10 +66,29 @@ interface OutboxDao {
 /**
  * The app's only Room database (`gw_inbound.db`, app-private, excluded from every backup and device transfer by
  * res/xml/backup_rules.xml + data_extraction_rules.xml). Version 1: a later schema change must add a Migration (no destructive
- * fallback, so pending messages are never silently thrown away by an upgrade).
+ * fallback, so pending messages are never silently thrown away by an upgrade) and a MigrationTestHelper test from the exported
+ * app/schemas/<this class>/1.json (see androidTest GatewayDbMigrationTest). A missing migration would make Room throw when the
+ * SMS receiver opens the database, and that SMS would only reach the server through a history upload.
+ *
+ * Content scrubbing: [callback] turns on `secure_delete` for every connection (deleted rows are overwritten with zeros, also in
+ * the WAL), and [checkpoint] runs after acknowledgements so the zeroed pages replace the old ones in the main file and the WAL is
+ * truncated.
  */
-@Database(entities = [OutboxEntity::class, LedgerEntity::class], version = 1, exportSchema = false)
+@Database(entities = [OutboxEntity::class, LedgerEntity::class], version = 1, exportSchema = true)
 abstract class GatewayDb : RoomDatabase() {
     abstract fun outbox(): OutboxDao
-    companion object { const val NAME = "gw_inbound.db" }
+    companion object {
+        const val NAME = "gw_inbound.db"
+
+        val callback = object : Callback() {
+            override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+            }
+        }
+
+        /** Best effort: copies the zeroed pages into the main file and truncates the WAL. */
+        fun checkpoint(db: RoomDatabase) {
+            runCatching { db.query(androidx.sqlite.db.SimpleSQLiteQuery("PRAGMA wal_checkpoint(TRUNCATE)")).use { it.moveToFirst() } }
+        }
+    }
 }

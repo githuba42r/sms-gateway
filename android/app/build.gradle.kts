@@ -92,8 +92,13 @@ android {
         buildConfig = true
     }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // Room schema history (app/schemas, committed): MigrationTestHelper in androidTest reads it from the test APK's assets.
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
+
+// Every Room schema version is exported and committed: a version bump must ship a Migration tested against the old JSON.
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -127,6 +132,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.ui.tooling)
+    // Real-SQLite DAO tests and the Room migration scaffold (compiled by assembleDebugAndroidTest; run with connectedDebugAndroidTest).
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.room.testing)
 }
 
 // Release artifacts must not contain any debug-only probe code (src/debug). Scans every release APK and AAB (dex + manifest).

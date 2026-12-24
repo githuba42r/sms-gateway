@@ -40,6 +40,9 @@ class DeviceGoneTest {
         "pull" to { api.pullJob() },
         "report" to { api.report("job-1", "sent", null, null) },
         "fcm-token" to { api.updateFcmToken("tok") },
+        "contacts" to { api.uploadContacts("s".repeat(22), 0, true, emptyList()) },
+        "messages" to { api.uploadMessages(listOf(UploadItem("k".repeat(64), "in", "+61400000001", "b", null, 1L))) },
+        "cursor" to { api.syncCursor() },
     )
 
     private fun respond(status: Int, body: String) = MockResponse().setResponseCode(status).setBody(body)
@@ -105,9 +108,12 @@ class DeviceGoneTest {
         assertEquals(0, server.requestCount); assertTrue(gone.isEmpty())
     }
 
+    /** Task 51 M18: a generic 401 on ANY signed call (the outbox upload retries it with backoff) raises the main screen's banner. */
     @Test fun aGenericUnauthorizedStillMarksThePairingInvalid() {
-        assertFalse(wiped("heartbeat", respond(401, """{"error":"device authentication failed"}""")))
-        assertTrue(state.pairingInvalid)
+        for (name in calls.keys) {
+            assertFalse(name, wiped(name, respond(401, """{"error":"device authentication failed"}""")))
+            assertTrue(name, state.pairingInvalid)
+        }
     }
 
     @Test fun theHandlerNeverSeesTheSecretsAndTheExceptionCarriesNone() {

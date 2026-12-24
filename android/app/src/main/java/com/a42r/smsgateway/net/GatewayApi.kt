@@ -98,7 +98,7 @@ data class UploadItem(val deviceMsgId: String, val direction: String, val addres
 sealed interface MessagesOutcome {
     /** 2xx: the ids the server listed in `acked` (stored now or already stored). */
     data class Ok(val acked: List<String>) : MessagesOutcome
-    /** 409: the batch is already stored. */
+    /** 409 with the explicit code `duplicate`: the batch is already stored. A 409 without it is [Rejected] (the messages stay). */
     object Duplicate : MessagesOutcome
     /** 422: [index] is the offending message from `detail` "messages[i]" (null = the batch as a whole), [code] the error code. */
     data class Invalid(val index: Int?, val code: String?) : MessagesOutcome
@@ -149,6 +149,7 @@ class OkHttpGatewayApi(
     private val allowInsecure: Boolean = false,      // tests only (MockWebServer)
     private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val deviceGone: DeviceGoneHandler = DeviceGoneHandler {},
+    private val onServerClock: (skewMs: Long) -> Unit = {},
 ) : GatewayApi {
 
     override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
@@ -211,7 +212,8 @@ class OkHttpGatewayApi(
                 it.isSuccessful -> ContactsPageOutcome.Ok
                 it.code == 429 -> ContactsPageOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
                 it.code == 409 && errorCode(it) == "sync_superseded" -> ContactsPageOutcome.Superseded
-                it.code >= 500 -> ContactsPageOutcome.RetryLater(it.code)
+                // Any other 409 is the server's `conflict` (another upload of this device in flight): transient, retried.
+                it.code == 409 || it.code >= 500 -> ContactsPageOutcome.RetryLater(it.code)
                 else -> ContactsPageOutcome.Rejected(it.code)
             }
         }
@@ -226,7 +228,7 @@ class OkHttpGatewayApi(
             when {
                 it.code == 401 -> unauthorized(it, pairing.deviceId)
                 it.isSuccessful -> MessagesOutcome.Ok(ackedIds(it))
-                it.code == 409 -> MessagesOutcome.Duplicate
+                it.code == 409 && errorCode(it) == "duplicate" -> MessagesOutcome.Duplicate
                 it.code == 413 -> MessagesOutcome.TooLarge
                 it.code == 422 -> errorObject(it).let { o -> MessagesOutcome.Invalid(o?.second?.let(::messageIndex), o?.first) }
                 it.code == 429 -> MessagesOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
@@ -315,7 +317,11 @@ class OkHttpGatewayApi(
             when {
                 it.code == 401 -> unauthorized(it, pairing.deviceId)
                 it.isSuccessful -> {
-                    val o = try { Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject } catch (e: Exception) { null }
+                    // Capped like every other body: an oversized answer is ignored (still a success), never read into memory.
+                    val o = try {
+                        val text = it.peekBody(MAX_ERROR_BODY + 1).string()
+                        if (text.length > MAX_ERROR_BODY) null else Json.parseToJsonElement(text).jsonObject
+                    } catch (e: Exception) { null }
                     AccountDisplay.clean(((o?.get("account") as? JsonObject)?.get("display") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content)
                         ?.let { d -> runCatching { store.updateAccountDisplay(pairing.deviceId, d) } }
                     HeartbeatOutcome.Ok(o?.get("server_time")?.jsonPrimitive?.longOrNull, o?.get("interval_s")?.jsonPrimitive?.intOrNull)
@@ -333,6 +339,8 @@ class OkHttpGatewayApi(
      * removed": wipe. Everything else (generic 401, clock skew, bad signature, odd bodies) just marks the pairing invalid.
      */
     private suspend fun unauthorized(resp: okhttp3.Response, deviceId: String): Nothing {
+        // A 401 may be clock skew: the Date header tells (docs/api.md, "Clock skew"); Ping and verify shows it.
+        resp.headers.getDate("Date")?.let { d -> runCatching { onServerClock(d.time - now() * 1000) } }
         if (isDeviceGone(resp)) { deviceGone.onDeviceGone(deviceId); throw DeviceRemovedException() }
         markInvalid(); throw PairingInvalidException()
     }

@@ -35,9 +35,10 @@ class VerifyViewModel @Inject constructor(
         viewModelScope.launch {
             val started = System.currentTimeMillis()
             val token = try { tokenSync.sync() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { TokenSyncResult.RetryLater }
-            try { heartbeat.run(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* recorded as no result below */ }
+            // The same token answer is reused: no second sync.
+            try { heartbeat.run(0, synced = token) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* recorded as no result below */ }
             val hb = store.lastResult()?.takeIf { it.timeMs >= started }
-            _ui.value = VerifyUi(false, PairingVerify.build(token, hb, store.clockSkewMs().takeIf { hb != null }, removed = gw.removedFromServer), System.currentTimeMillis())
+            _ui.value = VerifyUi(false, PairingVerify.build(token, hb, store.clockSkewSince(started).takeIf { hb != null }, removed = gw.removedFromServer), System.currentTimeMillis())
             onDone()
         }
     }

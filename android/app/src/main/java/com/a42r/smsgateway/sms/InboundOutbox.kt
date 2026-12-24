@@ -38,29 +38,33 @@ class InboundOutbox(
     private val now: () -> Long = { System.currentTimeMillis() },
     private val cap: Int = CAP,
     private val ledgerCap: Int = LEDGER_CAP,
+    /** After content was deleted (ack / park / clear): lets SQLite write the zeroed pages back (see GatewayDb). */
+    private val checkpoint: () -> Unit = {},
 ) {
     /** Number of messages newly stored. Throws if the write failed (nothing was stored then). */
     fun record(deviceId: String, msgs: List<InboundSms>, live: Boolean = true): Int {
-        var added = 0; var dropped = emptyList<String>(); var newest: String? = null
+        var added = 0; var dropped = emptyList<String>(); var droppedRows = emptyList<Long>(); var newest: Long? = null
         tx {
             val t = now()
             for (m in msgs) {
                 val k = m.key
                 if (dao.ledger(k) != null) continue
-                if (dao.insertOutbox(OutboxEntity(k, deviceId, m.direction, m.address, m.body, m.subId, m.tsMs, t)) == -1L) continue
+                val row = dao.insertOutbox(OutboxEntity(k, deviceId, m.direction, m.address, m.body, m.subId, m.tsMs, t))
+                if (row == -1L) continue
                 dao.upsertLedger(LedgerEntity(k, m.tsMs, m.direction, PENDING, t))
-                added++; newest = k
+                added++; newest = row
             }
             val over = dao.outboxCount() - cap
             if (over > 0) {
                 val victims = dao.oldestKeys(over)
+                droppedRows = victims.chunked(CHUNK).flatMap { dao.rowIds(it) }
                 dao.deleteOutbox(victims); dao.setStatus(victims, DROPPED, t); dropped = victims
             }
             val extra = dao.ledgerCount() - ledgerCap
             if (extra > 0) dao.pruneLedger(extra)
         }
         if (live) newest?.let { status.noteReceived(it) }
-        if (dropped.isNotEmpty()) { status.addDropped(dropped.size); status.noteState(dropped, InboundState.NotUploaded) }
+        if (dropped.isNotEmpty()) { status.addDropped(dropped.size); status.noteState(droppedRows, InboundState.NotUploaded) }
         return added
     }
 
@@ -72,23 +76,27 @@ class InboundOutbox(
 
     fun ack(keys: Collection<String>) {
         if (keys.isEmpty()) return
-        tx { keys.chunked(CHUNK).forEach { c -> dao.deleteOutbox(c); dao.setStatus(c, ACKED, now()) } }
-        status.noteState(keys, InboundState.Uploaded)
+        val rows = ArrayList<Long>()
+        tx { keys.chunked(CHUNK).forEach { c -> rows += dao.rowIds(c); dao.deleteOutbox(c); dao.setStatus(c, ACKED, now()) } }
+        status.noteState(rows, InboundState.Uploaded)
+        checkpoint()
     }
 
     /** The server refused these for good (or they can never be valid): content deleted, counted and shown. A history upload can retry them. */
     fun park(keys: Collection<String>, reason: String) {
         if (keys.isEmpty()) return
-        tx { keys.chunked(CHUNK).forEach { c -> dao.deleteOutbox(c); dao.setStatus(c, PARKED, now()) } }
+        val rows = ArrayList<Long>()
+        tx { keys.chunked(CHUNK).forEach { c -> rows += dao.rowIds(c); dao.deleteOutbox(c); dao.setStatus(c, PARKED, now()) } }
         status.addParked(keys.size, reason)
-        status.noteState(keys, InboundState.NotUploaded)
+        status.noteState(rows, InboundState.NotUploaded)
+        checkpoint()
     }
 
     fun ackedAmong(keys: Collection<String>): Set<String> = keys.chunked(CHUNK).flatMap { dao.ackedAmong(it) }.toSet()
 
     fun count(): Int = dao.outboxCount()
 
-    fun clear() { tx { dao.clearOutbox(); dao.clearLedger() } }
+    fun clear() { tx { dao.clearOutbox(); dao.clearLedger() }; checkpoint() }
 
     companion object {
         const val CAP = 5_000

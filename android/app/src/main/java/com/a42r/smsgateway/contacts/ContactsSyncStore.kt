@@ -29,6 +29,14 @@ class ContactsSyncStore(private val kv: KeyValueStore) {
         get() = when (kv.get("ct_perm")) { "1" -> true; "0" -> false; else -> null }
         set(v) { if (v == null) kv.remove("ct_perm") else kv.put("ct_perm", if (v) "1" else "0") }
 
+    /**
+     * SHA-256 (hex) of the canonical JSON of the last snapshot the server accepted (all pages, in order). Not reversible into names
+     * or numbers in practice; lets an observer run skip an unchanged address book. `ct_*`: forgotten with the rest on every wipe.
+     */
+    var snapshotHash: String?
+        get() = kv.get("ct_hash")
+        set(v) { if (v == null) kv.remove("ct_hash") else kv.put("ct_hash", v) }
+
     fun clear() { kv.keys().filter { it.startsWith("ct_") }.forEach { kv.remove(it) } }
 
     private fun write(key: String, r: ContactsSyncResult) {

@@ -10,6 +10,8 @@ interface ContactsWork {
     fun cancelPeriodic()
     /** Expedited one-time `contacts-sync`, KEEP: a request while one is queued or running does not start a second. */
     fun enqueueNow()
+    /** The observer's own unique work (KEEP): uploads only if the snapshot differs from the last one the server accepted. */
+    fun enqueueIfChanged()
     /** Queued and running one-time work (not the periodic). */
     fun cancelAll()
 }
@@ -22,6 +24,8 @@ object ContactsWorkSpec {
     const val NOW_NAME = "contacts-sync"
     const val PERIODIC_NAME = "contacts-sync-periodic"
     const val RETRY_NAME = "contacts-sync-retry"
+    /** Separate from [NOW_NAME], so a queued observer run can never swallow a button press or doorbell (which always upload). */
+    const val OBSERVER_NAME = "contacts-sync-observer"
     const val PERIOD_HOURS = 24L
     const val FLEX_HOURS = 2L
     val PERIODIC_POLICY = ExistingPeriodicWorkPolicy.KEEP
@@ -84,13 +88,16 @@ class ContactsCoordinator(
     /** The `contacts` doorbell (web "Sync contacts" button). */
     fun onDoorbell() { if (active()) work.enqueueNow() }
 
-    /** Debounced ContactsContract change: at most one upload per 15 minutes. */
+    /**
+     * Debounced ContactsContract change: at most one run per 15 minutes, and it uploads only if the address book really changed
+     * (sync adapters touch it all day without changing anything). The daily periodic run still uploads unconditionally.
+     */
     fun onContactsChanged() {
         if (!active()) return
         val last = store.lastObserverTriggerMs; val t = now()
         if (last != null && t - last < ContactsWorkSpec.OBSERVER_MIN_GAP_MS) return
         store.lastObserverTriggerMs = t
-        work.enqueueNow()
+        work.enqueueIfChanged()
     }
 
     /** The "Sync contacts now" button. False = nothing queued because the permission or the pairing is missing. */

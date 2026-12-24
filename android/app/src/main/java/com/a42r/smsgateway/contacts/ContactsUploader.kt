@@ -44,9 +44,30 @@ class ContactsUploader(
 ) {
     private val mutex = Mutex()
 
-    suspend fun run(attempt: Int): ContactsRunOutcome = mutex.withLock {
+    /** [onlyIfChanged] (the observer's runs): nothing is sent when the snapshot equals the last one the server accepted. */
+    suspend fun run(attempt: Int, onlyIfChanged: Boolean = false): ContactsRunOutcome = mutex.withLock {
         if (!reader.canRead()) { onPermissionLost(); return ContactsRunOutcome.Done }
-        withContext(io) { snapshot(attempt) }
+        withContext(io) {
+            if (onlyIfChanged && unchanged()) { Log.i(TAG, "contacts unchanged; upload skipped"); ContactsRunOutcome.Done }
+            else snapshot(attempt)
+        }
+    }
+
+    /** One read-only pass: the hash of what an upload would send now, compared with the last accepted snapshot. */
+    private fun unchanged(): Boolean {
+        val last = store.snapshotHash ?: return false
+        return try {
+            val h = SnapshotHash()
+            reader.open().use { s -> var n = 0; while (n < MAX_CONTACTS && s.hasNext()) { h.add(s.next()); n++ } }
+            h.hex() == last
+        } catch (e: Exception) { false }          // unreadable now: let the normal run decide (and record) what happens
+    }
+
+    /** Canonical: the exact JSON objects that are uploaded, in order, newline separated. */
+    private class SnapshotHash {
+        private val md = java.security.MessageDigest.getInstance("SHA-256")
+        fun add(c: Contact) { md.update(ContactsJson.contact(c).toString().toByteArray(Charsets.UTF_8)); md.update(10) }
+        fun hex(): String = md.digest().joinToString("") { "%02x".format(it) }
     }
 
     private class Failed(val outcome: ContactsRunOutcome) : Exception(null, null, false, false)
@@ -55,11 +76,14 @@ class ContactsUploader(
         var restarts = 0
         while (true) {
             try {
-                val r = upload()
+                val hash = SnapshotHash()
+                val r = upload(hash)
                 store.record(ContactsSyncResult(now(), r.first, true, r.second, null))
+                store.snapshotHash = hash.hex()
                 Log.i(TAG, "contacts synced count=${r.first} truncated=${r.second}")
                 return ContactsRunOutcome.Done
             } catch (e: Superseded) {
+                // (the hash of a superseded attempt is dropped with it)
                 if (restarts++ == 0) { Log.i(TAG, "snapshot superseded, restarting once"); continue }
                 return record("superseded")
             } catch (e: CancellationException) { throw e
@@ -83,7 +107,7 @@ class ContactsUploader(
     }
 
     /** Returns (contacts uploaded, truncated). Throws for every non-success outcome. */
-    private suspend fun upload(): Pair<Int, Boolean> {
+    private suspend fun upload(hash: SnapshotHash): Pair<Int, Boolean> {
         val syncId = newSyncId()
         val stream = reader.open()
         try {
@@ -103,6 +127,7 @@ class ContactsUploader(
                 val final = !more || taken + page.size >= MAX_CONTACTS
                 if (final && more) truncated = true
                 send(syncId, seq, final, page.toList())
+                page.forEach(hash::add)
                 taken += page.size
                 if (final) return taken to truncated
                 seq++

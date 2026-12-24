@@ -13,16 +13,18 @@ class FakeOutboxDao : OutboxDao {
     val outbox = LinkedHashMap<String, OutboxEntity>()
     val ledger = LinkedHashMap<String, LedgerEntity>()
     var failWrites = false
+    private val rows = HashMap<String, Long>(); private var nextRow = 1L
     private fun order(rows: Collection<OutboxEntity>) = rows.sortedWith(compareBy({ it.tsMs }, { it.enqueuedMs }, { it.key }))
 
     override fun insertOutbox(row: OutboxEntity): Long {
         if (failWrites) throw IllegalStateException("disk full")
         if (row.key in outbox) return -1
-        outbox[row.key] = row; return 1
+        outbox[row.key] = row; return (nextRow++).also { rows[row.key] = it }
     }
     override fun oldest(deviceId: String, limit: Int) = order(outbox.values.filter { it.deviceId == deviceId }).take(limit)
     override fun oldestKeys(n: Int) = order(outbox.values).take(n).map { it.key }
     override fun deleteOutbox(keys: List<String>) { keys.forEach { outbox.remove(it) } }
+    override fun rowIds(keys: List<String>) = keys.filter { it in outbox }.mapNotNull { rows[it] }
     override fun deleteOtherDevices(deviceId: String): Int { val k = outbox.values.filter { it.deviceId != deviceId }.map { it.key }; k.forEach { outbox.remove(it) }; return k.size }
     override fun outboxCount() = outbox.size
     override fun upsertLedger(row: LedgerEntity) { if (failWrites) throw IllegalStateException("disk full"); ledger[row.key] = row }

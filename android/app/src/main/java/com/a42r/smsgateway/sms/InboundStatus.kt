@@ -24,18 +24,23 @@ data class HistoryResult(val timeMs: Long, val uploaded: Int, val skipped: Int, 
 /**
  * Non-content state of the inbound path, in the plain `gw_state` prefs (keys `in_*`, so GatewayState.clear() forgets them too):
  * the main screen's last-received line, upload status, parked/dropped counters, and the history-upload progress and result.
- * The idempotency key of the newest message is kept only to match its acknowledgement; it is a SHA-256, never the content.
+ * The newest message is referred to by its opaque outbox row id only (never its key, which is a hash of the content); its line moves
+ * from Pending to a final state once and never back.
  */
 class InboundStatusStore(private val kv: KeyValueStore, private val now: () -> Long = { System.currentTimeMillis() }) {
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
 
     // ---- last received (main screen) ----
-    fun noteReceived(key: String) = synchronized(lock) {
-        kv.put(LAST_KEY, key); kv.put(LAST_MS, now().toString()); kv.put(LAST_STATE, InboundState.Pending.name)
+    fun noteReceived(row: Long) = synchronized(lock) {
+        kv.remove(LEGACY_LAST_KEY)
+        kv.put(LAST_ROW, row.toString()); kv.put(LAST_MS, now().toString()); kv.put(LAST_STATE, InboundState.Pending.name)
     }
-    fun noteState(keys: Collection<String>, state: InboundState) = synchronized(lock) {
-        if (kv.get(LAST_KEY) in keys) kv.put(LAST_STATE, state.name)
+    /** Only from Pending: a row id SQLite reuses later can never rewrite a finished line. */
+    fun noteState(rows: Collection<Long>, state: InboundState) = synchronized(lock) {
+        if (kv.get(LAST_STATE) != InboundState.Pending.name) return
+        val last = kv.get(LAST_ROW)?.toLongOrNull() ?: return
+        if (last in rows) kv.put(LAST_STATE, state.name)
     }
     fun lastInbound(): LastInbound? = synchronized(lock) {
         val ms = kv.get(LAST_MS)?.toLongOrNull() ?: return null
@@ -58,6 +63,11 @@ class InboundStatusStore(private val kv: KeyValueStore, private val now: () -> L
     val droppedTotal: Int get() = kv.get(DROPPED)?.toIntOrNull() ?: 0
     val droppedUnseen: Int get() = kv.get(DROPPED_UNSEEN)?.toIntOrNull() ?: 0
     fun dismissDropped() { kv.remove(DROPPED_UNSEEN) }
+
+    /** The server answered 429: no new upload run before [untilMs] (the delayed retry is already queued). */
+    fun deferUploads(untilMs: Long) { kv.put(RETRY_UNTIL, untilMs.toString()) }
+    fun clearDeferral() { if (kv.get(RETRY_UNTIL) != null) kv.remove(RETRY_UNTIL) }
+    fun uploadDeferred(nowMs: Long = now()): Boolean = (kv.get(RETRY_UNTIL)?.toLongOrNull() ?: Long.MIN_VALUE) > nowMs
 
     // ---- history upload ----
     val generation: Long get() = kv.get(GEN)?.toLongOrNull() ?: 0
@@ -100,7 +110,7 @@ class InboundStatusStore(private val kv: KeyValueStore, private val now: () -> L
 
     private companion object {
         const val PREFIX = "in_"
-        const val LAST_KEY = "in_last_key"; const val LAST_MS = "in_last_ms"; const val LAST_STATE = "in_last_state"
+        const val LEGACY_LAST_KEY = "in_last_key"; const val LAST_ROW = "in_last_row"; const val RETRY_UNTIL = "in_retry_until"; const val LAST_MS = "in_last_ms"; const val LAST_STATE = "in_last_state"
         const val UP_MS = "in_up_ms"; const val UP_OK = "in_up_ok"; const val UP_ERR = "in_up_err"
         const val PARKED = "in_parked"; const val DROPPED = "in_dropped"; const val DROPPED_UNSEEN = "in_dropped_unseen"
         const val GEN = "in_hist_gen"; const val PROGRESS = "in_hist_progress"; const val RESULT = "in_hist_result"

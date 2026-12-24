@@ -16,6 +16,7 @@ class ContactsCoordinatorTest {
         override fun schedulePeriodic() { log += "periodic" }
         override fun cancelPeriodic() { log += "cancelPeriodic" }
         override fun enqueueNow() { log += "now" }
+        override fun enqueueIfChanged() { log += "ifChanged" }
         override fun cancelAll() { log += "cancelAll" }
     }
     private val watcher = object : ContactsWatching { override fun start() { log += "watch" }; override fun stop() { log += "unwatch" } }
@@ -56,9 +57,11 @@ class ContactsCoordinatorTest {
     }
 
     @Test fun observerTriggersAreSpacedAtLeast15Minutes() {
-        c.onContactsChanged(); assertEquals(listOf("now"), log)
-        clock += 14 * 60_000L; c.onContactsChanged(); assertEquals(listOf("now"), log)
-        clock += 61_000L; c.onContactsChanged(); assertEquals(listOf("now", "now"), log)
+        // Task 51 M8: observer uploads are "only if the address book really changed" (sync adapters touch it without changes).
+        c.onContactsChanged(); assertEquals(listOf("ifChanged"), log)
+        clock += 14 * 60_000L; c.onContactsChanged(); assertEquals(listOf("ifChanged"), log)
+        clock += 61_000L; c.onContactsChanged(); assertEquals(listOf("ifChanged", "ifChanged"), log)
+        assertTrue(ContactsWorkSpec.OBSERVER_NAME in com.a42r.smsgateway.work.WorkNames.all)
     }
 
     @Test fun observerIgnoredWithoutPermission() { permission = false; c.onContactsChanged(); assertEquals(emptyList<String>(), log) }

@@ -192,4 +192,40 @@ class ContactsUploaderTest {
         val a = async { u.run(0) }; val b = async { u.run(0) }
         a.await(); b.await(); assertEquals(2, api.sent.size)
     }
+
+    // ---- Task 51 M8: an unchanged address book is not re-uploaded by the observer ----
+
+    @Test fun observerRunSkipsAnUnchangedSnapshotButUploadsAChangedOne() = runTest {
+        reader.contacts = people(3)
+        assertEquals(ContactsRunOutcome.Done, up().run(0)); assertEquals(1, api.sent.size)
+        assertEquals(ContactsRunOutcome.Done, up().run(0, onlyIfChanged = true)); assertEquals("unchanged: nothing sent", 1, api.sent.size)
+        reader.contacts = people(3).mapIndexed { i, c -> if (i == 1) c.copy(name = "Renamed") else c }
+        up().run(0, onlyIfChanged = true); assertEquals(2, api.sent.size)
+        up().run(0, onlyIfChanged = true); assertEquals(2, api.sent.size)
+    }
+
+    @Test fun theDailyRunAndTheButtonAlwaysUpload() = runTest {
+        reader.contacts = people(3)
+        up().run(0); up().run(0); assertEquals(2, api.sent.size)
+    }
+
+    @Test fun aFailedUploadIsNotRememberedAsTheServersSnapshot() = runTest {
+        reader.contacts = people(3)
+        api.script += ContactsPageOutcome.Rejected(422)
+        up().run(0); assertEquals(1, api.sent.size)
+        up().run(0, onlyIfChanged = true); assertEquals("not skipped: the server never got it", 2, api.sent.size)
+    }
+
+    @Test fun theSnapshotHashIsForgottenWithTheSyncState() = runTest {
+        reader.contacts = people(3); up().run(0)
+        assertTrue(store.snapshotHash != null); store.clear(); assertNull(store.snapshotHash)
+    }
+
+    /** Task 51 M2: a 409 conflict (a concurrent upload) is retried in place, not recorded as a permanent refusal. */
+    @Test fun aConflictIsRetriedInPlace() = runTest {
+        reader.contacts = people(3)
+        api.script += ContactsPageOutcome.RetryLater(409)
+        assertEquals(ContactsRunOutcome.Done, up().run(0))
+        assertEquals(2, api.sent.size); assertTrue(store.lastResult()!!.ok)
+    }
 }

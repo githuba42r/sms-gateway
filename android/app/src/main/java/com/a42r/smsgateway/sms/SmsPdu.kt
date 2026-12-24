@@ -146,7 +146,7 @@ object SmsPdu {
  * in order; this also copes with out-of-order parts, a repeated part, and parts of two messages in one broadcast. Parts with a
  * concat header are grouped by (sender, reference, total) and ordered by sequence; parts without one (single-part messages, or
  * the platform-decoded 3gpp2 path that carries no header) are joined per sender in delivery order. The message time is the
- * earliest part's timestamp.
+ * first part's timestamp (as the SMS provider's `date_sent`).
  */
 object InboundAssembler {
     fun assemble(parts: List<SmsPart>): List<AssembledSms> {
@@ -154,7 +154,9 @@ object InboundAssembler {
         for (p in parts) groups.getOrPut(Triple(p.address, p.concat?.ref, p.concat?.total)) { mutableListOf() } += p
         return groups.values.map { g ->
             val ordered = if (g.all { it.concat != null }) g.distinctBy { it.concat!!.seq }.sortedBy { it.concat!!.seq } else g
-            AssembledSms(ordered.first().address, ordered.joinToString("") { it.body }, ordered.mapNotNull { it.timestampMs }.minOrNull())
+            // The first part's time (sequence 1 / first delivered) is what telephony stores as the provider's `date_sent`, so a later
+            // history upload derives the same key; the earliest part time is only the fallback when the first has none.
+            AssembledSms(ordered.first().address, ordered.joinToString("") { it.body }, ordered.first().timestampMs ?: ordered.mapNotNull { it.timestampMs }.minOrNull())
         }
     }
 }

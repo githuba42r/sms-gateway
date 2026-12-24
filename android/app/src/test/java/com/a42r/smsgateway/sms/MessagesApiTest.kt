@@ -90,6 +90,11 @@ class MessagesApiTest {
         fun r(code: Int, body: String = "{}", retry: String? = null) = MockResponse().setResponseCode(code).setBody(body).apply { retry?.let { setHeader("Retry-After", it) } }
         server.enqueue(r(409, """{"error":"duplicate"}"""))
         assertEquals(MessagesOutcome.Duplicate, api.uploadMessages(items))
+        // Task 51 M1: the server never answers 409 here; a 409 without that explicit code (a proxy, a future error) keeps the batch.
+        server.enqueue(r(409, """{"error":"conflict"}"""))
+        assertEquals(MessagesOutcome.Rejected(409), api.uploadMessages(items))
+        server.enqueue(r(409, "<html>conflict</html>"))
+        assertEquals(MessagesOutcome.Rejected(409), api.uploadMessages(items))
         server.enqueue(r(422, """{"error":"bad_body","detail":"messages[1]"}"""))
         assertEquals(MessagesOutcome.Invalid(1, "bad_body"), api.uploadMessages(items))
         server.enqueue(r(422, """{"error":"too_many_messages","detail":"max 100"}"""))

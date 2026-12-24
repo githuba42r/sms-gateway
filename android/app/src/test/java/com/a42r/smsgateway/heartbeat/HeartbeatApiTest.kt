@@ -118,4 +118,22 @@ class HeartbeatApiTest {
         server.enqueue(MockResponse().setBody("not json"))
         assertEquals(HeartbeatOutcome.Ok(null, null), api.heartbeat(payload))
     }
+
+    /** Task 51 M15: the clock offset is taken from a 401's Date header (any signed call), so Ping and verify can judge the clock. */
+    @Test fun aGenericUnauthorizedReportsTheServerClockFromItsDateHeader() = runTest {
+        val skews = mutableListOf<Long>()
+        val a = OkHttpGatewayApi(store, signer, state, now = { now }, allowInsecure = true, onServerClock = { skews += it })
+        val date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(
+            java.time.ZonedDateTime.ofInstant(java.time.Instant.ofEpochSecond(now + 600), java.time.ZoneOffset.UTC))     // the server is 10 minutes ahead
+        server.enqueue(MockResponse().setResponseCode(401).setHeader("Date", date).setBody("""{"error":"device authentication failed"}"""))
+        runCatching { a.heartbeat(payload) }
+        assertEquals(listOf(600_000L), skews)
+    }
+
+    /** Task 51 M11: a 2xx heartbeat body is read with a cap: a huge body is ignored (still a success), never read into memory. */
+    @Test fun aHugeSuccessBodyIsIgnoredButStillASuccess() = runTest {
+        server.enqueue(MockResponse().setBody("""{"server_time":1800000000,"account":{"display":"a***@x"},"pad":"""" + "x".repeat(200_000) + "\"}"))
+        assertEquals(HeartbeatOutcome.Ok(null, null), api.heartbeat(payload))
+        assertNull(store.current!!.accountDisplay)
+    }
 }
