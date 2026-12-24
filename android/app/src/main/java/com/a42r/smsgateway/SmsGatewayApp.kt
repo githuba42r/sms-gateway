@@ -20,11 +20,24 @@ class SmsGatewayApp : Application() {
     @Inject lateinit var heartbeatStore: Lazy<com.a42r.smsgateway.heartbeat.HeartbeatStore>
     @Inject lateinit var inbound: Lazy<com.a42r.smsgateway.sms.InboundCoordinator>
 
+    @Inject lateinit var gwState: Lazy<com.a42r.smsgateway.data.GatewayState>
+
+    /**
+     * Nothing slow on the main thread: opening the Keystore-backed store, bringing up the named FirebaseApp and the WorkManager
+     * look-ups run on one background thread. A cold start for SMS_RECEIVED never waits for it (the receiver works on its own thread
+     * and reads the store itself); a cold start for an FCM message waits for it in [GatewayMessagingService] (bounded), because the
+     * doorbell needs the named app the same way the old synchronous start provided it.
+     */
     override fun onCreate() {
         super.onCreate()
+        Thread({ try { start() } finally { startup.countDown() } }, "gw-start").start()
+    }
+
+    private fun start() {
         // The named FirebaseApp lives only in memory: recreate it from the stored options in
         // every process so FirebaseMessagingService can receive after a cold start.
         try {
+            runCatching { com.a42r.smsgateway.data.PairedDeviceId.mirror(store.get(), gwState.get()) }
             val pairing = store.get().load() ?: return
             pairing.fcm?.let { runBlocking { bootstrap.get().ensure(it) } }
             // Firebase never calls onNewToken for a named app: compare the live token with the registered one on every start.
@@ -41,5 +54,11 @@ class SmsGatewayApp : Application() {
         }
     }
 
-    private companion object { const val START_THROTTLE_MS = 5 * 60_000L }
+    companion object {
+        private const val START_THROTTLE_MS = 5 * 60_000L
+        private val startup = java.util.concurrent.CountDownLatch(1)
+
+        /** Blocks (off the main thread only) until the background start-up finished, at most [timeoutMs]. False on timeout. */
+        fun awaitStartup(timeoutMs: Long): Boolean = startup.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
 }

@@ -61,6 +61,12 @@ import com.a42r.smsgateway.sms.InboundStatusStore
 import com.a42r.smsgateway.sms.InboundUploader
 import com.a42r.smsgateway.sms.InboundWork
 import com.a42r.smsgateway.sms.SmsSource
+import com.a42r.smsgateway.data.PairedDeviceId
+import com.a42r.smsgateway.pairing.PairingDataWiper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -71,13 +77,26 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+    /** Process-wide scope for work that must outlive its caller (the background half of a server-side removal, app start-up). */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** The inbound part of every wipe: outbox + ledger (Room, so off the main thread) and the history/status keys. */
+    private fun forgetInbound(outbox: dagger.Lazy<InboundOutbox>, st: InboundStatusStore): suspend () -> Unit = {
+        kotlinx.coroutines.withContext(Dispatchers.IO) { outbox.get().clear() }; st.clear()
+    }
+
     // Lazy and self-healing: creating the encrypted store cannot throw. Each store has its OWN master key, so a pairing reset never
     // touches the limits and vice versa. A reset (definitive corruption only) is noted in the plain state for the UI; a pairing
-    // reset also drops pending reports and queued work (they belong to a pairing that no longer exists).
-    @Provides @Singleton fun store(@ApplicationContext c: Context, state: GatewayState, ledger: JobLedger): PairingStore =
-        EncryptedPairingStore(encryptedKv(c, "gw_pairing") {
-            runCatching { state.noteStorageReset("pairing") }; runCatching { ledger.clear() }; runCatching { WorkScheduler.cancelAll(c) }
+    // reset also forgets everything else of the pairing that no longer exists (the same PairingDataWiper as every other wipe path)
+    // and cancels queued work. It is called inside the store's lock, possibly on the main thread: the Room part runs in the background.
+    @Provides @Singleton fun store(@ApplicationContext c: Context, state: GatewayState, ledger: JobLedger, cs: ContactsSyncStore,
+                                   outbox: dagger.Lazy<InboundOutbox>, inboundStatus: InboundStatusStore): PairingStore {
+        val wiper = PairingDataWiper(ledger, { cs.clear() }, forgetInbound(outbox, inboundStatus), state)
+        return EncryptedPairingStore(encryptedKv(c, "gw_pairing") {
+            runCatching { state.noteStorageReset("pairing") }; runCatching { state.pairedDeviceId = null }
+            appScope.launch { runCatching { wiper.forget() }; runCatching { WorkScheduler.cancelAll(c) } }
         })
+    }
     @Provides @Singleton fun signer(): DeviceSigner = AndroidKeystoreSigner()
     @Provides @Singleton fun gateway(@ApplicationContext c: Context): FirebaseGateway = AndroidFirebaseGateway(c)
     @Provides @Singleton fun bootstrap(g: FirebaseGateway) = FirebaseBootstrap(g)
@@ -117,6 +136,7 @@ object AppModule {
             send = { WorkScheduler.enqueueSend(c) },
             sync = { inbound.get().onDoorbellSync() },
             heartbeatNow = { WorkScheduler.enqueueHeartbeatNow(c) },
+            // Local wipe only (milliseconds): the FCM token deletion and the work cancel run in the background (appScope).
             unpairNow = { id -> kotlinx.coroutines.runBlocking { repo.get().removedByServer(id) } },
             contactsNow = { contacts.get().onDoorbell() },
         ))
@@ -135,7 +155,7 @@ object AppModule {
     @Provides @Singleton fun inboundStatus(@ApplicationContext c: Context) = InboundStatusStore(PrefsKv(c, "gw_state"))
     @Provides @Singleton fun outbox(db: GatewayDb, st: InboundStatusStore) = InboundOutbox(db.outbox(), { block -> db.runInTransaction(block) }, st)
     @Provides @Singleton fun inboundIntake(@ApplicationContext c: Context, store: PairingStore, outbox: InboundOutbox, state: GatewayState) =
-        InboundIntake({ store.load()?.deviceId }, outbox, { WorkScheduler.enqueueInboundUpload(c) }, state)
+        InboundIntake({ PairedDeviceId.resolve(store, state) }, outbox, { WorkScheduler.enqueueInboundUpload(c) }, state)
     @Provides @Singleton fun inboundUploader(api: GatewayApi, outbox: InboundOutbox, st: InboundStatusStore, store: PairingStore) =
         InboundUploader(api, outbox, st, { store.load()?.deviceId })
     @Provides @Singleton fun smsSource(@ApplicationContext c: Context): SmsSource = AndroidSmsSource(c)
@@ -157,7 +177,7 @@ object AppModule {
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
             ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
             hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state, forgetContacts = { cs.clear() },
-            forgetInbound = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { outbox.get().clear() }; inboundStatus.clear() })
+            forgetInbound = forgetInbound(outbox, inboundStatus), appScope = appScope)
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

@@ -118,4 +118,10 @@ class FcmTokenSyncTest {
         api.tokenResult = TokenUpdateOutcome.Ok
         assertEquals(TokenSyncResult.Synced, sync.sync()); assertEquals(2, api.tokenCalls.size)
     }
+
+    /** Task 51 M9: the server removed the phone during the PUT: the wipe already ran, the result says so and nothing is flagged. */
+    @Test fun deviceRemovedDuringThePutIsRemovedNotPairingInvalid() = runTest {
+        api.tokenThrow = com.a42r.smsgateway.net.DeviceRemovedException()
+        assertEquals(TokenSyncResult.Removed, sync.sync()); assertFalse(state.pairingInvalid)
+    }
 }

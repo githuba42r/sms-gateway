@@ -79,8 +79,19 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
     fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0
     fun counters(): Map<String, Int> = kv.keys().filter { it.startsWith("ctr.") }.associate { it.removePrefix("ctr.") to counter(it.removePrefix("ctr.")) }
 
-    /** Forget everything (unpair / re-pair). */
-    fun clear() = synchronized(lock) { kv.keys().forEach { kv.remove(it) } }
+    /** Non-secret copy of the paired device id for [PairedDeviceId] (SMS intake while secure storage is unreadable). */
+    var pairedDeviceId: String?
+        get() = kv.get("paired_device_id")
+        set(v) { if (v == null) kv.remove("paired_device_id") else kv.put("paired_device_id", v) }
+
+    /**
+     * Forget the pairing's state (unpair / removed by the server). Kept: whether each permission dialog was already shown (Android's
+     * "never asked" vs "permanently denied" depends on it, and the phone's permissions do not change with a pairing) and the
+     * secure-storage reset notices (about this phone's storage, not the pairing; a successful pairing clears the pairing one).
+     */
+    fun clear() = synchronized(lock) { kv.keys().filterNot(::survivesClear).forEach { kv.remove(it) } }
+
+    private fun survivesClear(key: String) = key == "sms_perm_asked" || key.startsWith("perm_asked.") || key.startsWith("storage_reset.")
 
     private companion object { const val SEEN = "seen_push_ids"; const val MAX_SEEN = 200 }
 }

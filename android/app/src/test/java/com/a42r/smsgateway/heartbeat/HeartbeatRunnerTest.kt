@@ -109,4 +109,17 @@ class HeartbeatRunnerTest {
             HeartbeatCollector(src, FakeSims()) { interval }, store) { 1L }
         assertEquals(RunOutcome.Done, r.run(0)); assertEquals(1, api.heartbeats.size)
     }
+
+    /** Task 51 M9: after a removal (wipe already done) the freshly cleared state must stay clean: nothing recorded, no heartbeat. */
+    @Test fun removedDuringTokenSyncRecordsNothing() = runTest {
+        tokenResult = TokenSyncResult.Removed
+        assertEquals(RunOutcome.Done, runner.run(0))
+        assertTrue("heartbeat" !in api.callLog); assertNull(store.lastResult())
+    }
+
+    /** Task 51 M15: Ping and verify already synced the token: the run reuses that answer instead of a second sync. */
+    @Test fun aGivenTokenResultSkipsTheSecondSync() = runTest {
+        assertEquals(RunOutcome.Done, runner.run(0, synced = TokenSyncResult.Synced))
+        assertEquals(listOf("flush", "heartbeat"), api.callLog)
+    }
 }

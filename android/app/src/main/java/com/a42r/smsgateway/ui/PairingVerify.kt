@@ -40,7 +40,7 @@ object PairingVerify {
             TokenSyncResult.Synced, TokenSyncResult.Unchanged -> VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Pass, VerifyCheck.Hint.None)
             TokenSyncResult.RetryLater -> VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Fail, VerifyCheck.Hint.PushRetry)
             TokenSyncResult.Rejected, TokenSyncResult.Insecure -> VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Fail, VerifyCheck.Hint.PushRejected)
-            TokenSyncResult.PairingInvalid, TokenSyncResult.NotPaired -> VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Unknown, VerifyCheck.Hint.NotChecked)
+            TokenSyncResult.PairingInvalid, TokenSyncResult.NotPaired, TokenSyncResult.Removed -> VerifyCheck(VerifyCheck.Id.Push, VerifyCheck.State.Unknown, VerifyCheck.Hint.NotChecked)
         }
         return listOf(reachable, registered, clock, push)
     }

@@ -30,10 +30,11 @@ class HeartbeatRunner(
     private val store: HeartbeatStore,
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
-    suspend fun run(attempt: Int): RunOutcome {
-        val token = try { tokenSync() } catch (e: CancellationException) { throw e } catch (e: Exception) { TokenSyncResult.RetryLater }
+    /** [synced]: the token sync already ran just before (Ping and verify): its answer is reused, not repeated. */
+    suspend fun run(attempt: Int, synced: TokenSyncResult? = null): RunOutcome {
+        val token = synced ?: try { tokenSync() } catch (e: CancellationException) { throw e } catch (e: Exception) { TokenSyncResult.RetryLater }
         when (token) {
-            TokenSyncResult.NotPaired -> return RunOutcome.Done
+            TokenSyncResult.NotPaired, TokenSyncResult.Removed -> return RunOutcome.Done
             TokenSyncResult.PairingInvalid -> { record(HeartbeatResult.Kind.Unauthorized, 401); return RunOutcome.Done }
             else -> {}      // a token problem must not stop the heartbeat: it is what makes the phone show as online
         }

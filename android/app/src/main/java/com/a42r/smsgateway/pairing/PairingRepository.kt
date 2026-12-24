@@ -7,6 +7,11 @@ import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
 import com.a42r.smsgateway.data.JobLedger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -34,6 +39,7 @@ class PairingRepository(
     private val forgetContacts: () -> Unit = {},
     /** The inbound outbox (message content), its ledger and the history progress belong to the old pairing: cleared on every wipe. */
     private val forgetInbound: suspend () -> Unit = {},
+    private val appScope: kotlinx.coroutines.CoroutineScope? = null,
 ) : com.a42r.smsgateway.net.DeviceGoneHandler {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
@@ -79,6 +85,7 @@ class PairingRepository(
             val r = api.register(payload.serverUrl, req)
             val pairing = Pairing(r.deviceId, r.deviceAuth, r.pushKeyB64, payload.serverUrl, payload.serverPublicKeyPem, fcm, fcmToken, r.accountDisplay)
             saveOrExplain(pairing)
+            runCatching { state?.pairedDeviceId = pairing.deviceId }      // non-secret copy for SMS intake while the Keystore is busy
             store.lastError = null
             return Result.success(pairing.copy(repaired = r.repaired))
         } catch (e: CancellationException) {
@@ -101,37 +108,71 @@ class PairingRepository(
         }
     }
 
-    /** Local wipe; the server-side unpair happens from the web UI. */
+    /** Local wipe; the server-side unpair happens from the web UI. Finishes even if the caller (a ViewModel scope) is cancelled. */
     suspend fun unpair() = mutex.withLock { wipe() }
 
     /**
      * The server removed this phone (unpair push, or 401 device_unknown/device_revoked): wipe like Unpair does (pairing, ledger, work,
      * FCM token state; the limits store is untouched) and leave the "removed from the server" message for the unpaired screen.
      * Only if [deviceId] is still the paired device, so a late answer can never wipe a newer pairing; a second call finds nothing to do.
+     *
+     * This often runs INSIDE a WorkManager worker (a 401 seen by an upload) whose job the work cancel stops: the whole wipe is
+     * NonCancellable and the work cancel comes last. With an [appScope] (the app's) only the local part runs here (milliseconds:
+     * the doorbell's FCM thread is never held by network I/O); the FCM token deletion and the work cancel follow in the background.
      */
     suspend fun removedByServer(deviceId: String): Boolean = mutex.withLock {
-        if (store.load()?.deviceId != deviceId) return false
-        wipe()
-        state?.let { it.clear(); it.removedFromServer = true }
-        true
+        withContext(NonCancellable) {
+            if (runCatching { store.load()?.deviceId }.getOrNull() != deviceId) return@withContext false
+            val old = wipeLocal()
+            runCatching { state?.let { it.clear(); it.removedFromServer = true } }
+            val scope = appScope
+            if (scope == null) wipeRemote(old) else background = scope.launch {
+                mutex.withLock {
+                    // A pairing made meanwhile already released the old app and cancelled the old work in its own wipe.
+                    withContext(NonCancellable) { if (runCatching { store.load() }.getOrNull() == null) wipeRemote(old) }
+                }
+            }
+            true
+        }
     }
 
     override suspend fun onDeviceGone(deviceId: String) { removedByServer(deviceId) }
 
+    @Volatile private var background: Job? = null
+
+    /** Tests: waits for the background part of the last [removedByServer]. */
+    internal suspend fun awaitBackgroundWipe() { background?.join() }
+
     /** Every wipe path (unpair, re-pair, a failed pairing) forgets the old pairing's work and pending reports too. */
-    private suspend fun wipe() {
-        runCatching { cancelWork() }
-        runCatching { forgetContacts() }
-        try { forgetInbound() } catch (e: CancellationException) { throw e } catch (e: Exception) { /* rows of another pairing are never uploaded anyway */ }
-        runCatching { ledger?.clear() }
-        // After a process restart the named app may not be live yet; bring it up so its token can be deleted.
-        store.load()?.fcm?.let { runCatching { firebase.ensure(it) } }
-        runCatching { firebase.release() }
-        signer.delete()
-        store.clear()
+    private suspend fun wipe() = withContext(NonCancellable) { wipeRemote(wipeLocal()) }
+
+    /**
+     * The phone is unpaired after the FIRST step (one write); every later step is best effort and none can stop the others.
+     * Returns the old pairing's Firebase options (read before the store is cleared) for [wipeRemote].
+     */
+    private suspend fun wipeLocal(): FcmOptions? {
+        val fcm = runCatching { store.load()?.fcm }.getOrNull()
+        runCatching { state?.pairedDeviceId = null }
+        runCatching { store.clear() }
+        runCatching { signer.delete() }
+        data.forget()
+        return fcm
     }
 
+    /** FCM token + named app (network, bounded), then the queued work LAST: it may cancel the worker this runs in. */
+    private suspend fun wipeRemote(fcm: FcmOptions?) {
+        withTimeoutOrNull(FCM_RELEASE_TIMEOUT_MS) {
+            // After a process restart the named app may not be live yet; bring it up so its token can be deleted.
+            fcm?.let { try { firebase.ensure(it) } catch (e: Exception) { /* nothing to release then */ } }
+            try { firebase.release() } catch (e: Exception) { /* offline or SDK error: the app is gone with the process anyway */ }
+        }
+        runCatching { cancelWork() }
+    }
+
+    private val data = PairingDataWiper(ledger, forgetContacts, forgetInbound, state)
+
     private companion object {
+        const val FCM_RELEASE_TIMEOUT_MS = 10_000L
         val NO_WIPE = setOf(PairingError.StorageUnavailable, PairingError.InvalidPayload, PairingError.Expired, PairingError.NoFcmOptions, PairingError.NoPlayServices, PairingError.InvalidServerUrl)
     }
 }

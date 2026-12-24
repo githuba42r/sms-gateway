@@ -141,8 +141,11 @@ class PairViewModel @Inject constructor(
 
     fun unpair() {
         viewModelScope.launch {
-            repo.unpair()           // also cancels queued work and clears the job ledger (every wipe path does)
-            gw.clear()
+            // NonCancellable: leaving the screen mid-wipe must not leave a half-unpaired phone.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                repo.unpair()           // also cancels queued work and clears the job ledger (every wipe path does)
+                gw.clear()
+            }
             _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() }
         }
     }

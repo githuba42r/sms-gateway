@@ -11,8 +11,11 @@ import com.a42r.smsgateway.net.PairingInvalidException
 import com.a42r.smsgateway.net.TokenUpdateOutcome
 import kotlinx.coroutines.CancellationException
 
-/** [Insecure] (stored server URL is not https) and [Rejected] (4xx) are final: retrying cannot help. */
-enum class TokenSyncResult { Synced, Unchanged, RetryLater, PairingInvalid, NotPaired, Rejected, Insecure }
+/**
+ * [Insecure] (stored server URL is not https) and [Rejected] (4xx) are final: retrying cannot help. [Removed]: the server said
+ * device_unknown/device_revoked and the shared handler already wiped the phone (nothing may be recorded into the cleared state).
+ */
+enum class TokenSyncResult { Synced, Unchanged, RetryLater, PairingInvalid, NotPaired, Rejected, Insecure, Removed }
 
 /**
  * Keeps the server's idea of this phone's FCM token current. Firebase never calls `onNewToken` for a NAMED FirebaseApp, so
@@ -45,7 +48,7 @@ class FcmTokenSync(
         if (state.rejectedTokenHash == hash) return TokenSyncResult.Rejected      // the server already refused this exact token
         val out = try { api.updateFcmToken(token) }
         catch (e: CancellationException) { throw e }
-        catch (e: com.a42r.smsgateway.net.DeviceRemovedException) { return TokenSyncResult.PairingInvalid }       // wiped already: set no flag
+        catch (e: com.a42r.smsgateway.net.DeviceRemovedException) { return TokenSyncResult.Removed }       // wiped already: set no flag
         catch (e: PairingInvalidException) { state.pairingInvalid = true; return TokenSyncResult.PairingInvalid }
         catch (e: NotPairedException) { return TokenSyncResult.NotPaired }
         catch (e: InsecureServerException) { Log.w(TAG, "stored server URL is not https; token not sent"); return TokenSyncResult.Insecure }

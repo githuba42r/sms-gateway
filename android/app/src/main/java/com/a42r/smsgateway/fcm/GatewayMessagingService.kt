@@ -19,6 +19,8 @@ class GatewayMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         // Never log the payload, only the key names.
         Log.d(TAG, "FCM data message keys=${message.data.keys} prio=${message.priority}/${message.originalPriority}")
+        // A cold start for this message: the named app and the pairing are restored on the start-up thread; wait for it (bounded).
+        if (!com.a42r.smsgateway.SmsGatewayApp.awaitStartup(STARTUP_WAIT_MS)) Log.w(TAG, "start-up still running; handling the message anyway")
         try { processor.process(message.data, message.from) } catch (e: Exception) { Log.w(TAG, "doorbell handling failed: ${e.javaClass.simpleName}") }
     }
 
@@ -28,5 +30,5 @@ class GatewayMessagingService : FirebaseMessagingService() {
         try { WorkScheduler.enqueueTokenSync(applicationContext) } catch (e: Exception) { Log.w(TAG, "token sync not scheduled: ${e.javaClass.simpleName}") }
     }
 
-    private companion object { const val TAG = "GwFcm" }
+    private companion object { const val TAG = "GwFcm"; const val STARTUP_WAIT_MS = 8_000L }
 }

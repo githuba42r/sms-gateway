@@ -63,4 +63,17 @@ class InboundIntakeTest {
     @Test fun nothingDecodableStoresNothing() {
         assertEquals(0, intake.accept(emptyList(), 1, received)); assertTrue(log.isEmpty())
     }
+
+    /** Task 51 I1: a burst of SMS right after unlock while the Keystore is busy: the pairing store cannot be read, the message is kept. */
+    @Test fun anUnreadablePairingStoreStillKeepsTheMessage() {
+        val st = GatewayState(MemoryKv()).apply { pairedDeviceId = "dev" }
+        val down = object : com.a42r.smsgateway.data.PairingStore by com.a42r.smsgateway.pairing.FakeStore() {
+            override val available = false
+            override fun load(): com.a42r.smsgateway.data.Pairing? = null
+        }
+        val i = InboundIntake({ com.a42r.smsgateway.data.PairedDeviceId.resolve(down, st) }, outbox, { log += "schedule" }, st)
+        assertEquals(1, i.accept(listOf(SmsPart("+61400000001", "hello", received, null)), 1, received))
+        assertEquals("dev", dao.outbox.values.single().deviceId)
+        assertEquals(0, st.counter("inbound_unpaired"))
+    }
 }

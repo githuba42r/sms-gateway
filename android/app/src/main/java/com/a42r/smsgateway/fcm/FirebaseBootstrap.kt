@@ -40,7 +40,7 @@ interface FirebaseGateway {
  * All operations are serialised: they read the live options and then suspend, so two callers could otherwise both
  * re-initialise ("FirebaseApp name gw already exists").
  */
-class FirebaseBootstrap(private val gateway: FirebaseGateway) {
+class FirebaseBootstrap(private val gateway: FirebaseGateway, private val tokenDeleteTimeoutMs: Long = 5_000) {
     private val mutex = Mutex()
 
     suspend fun ensure(options: FcmOptions) = mutex.withLock {
@@ -57,7 +57,10 @@ class FirebaseBootstrap(private val gateway: FirebaseGateway) {
 
     private suspend fun releaseLocked() {
         if (gateway.currentOptions() == null) return
-        try { gateway.deleteToken() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        // Network I/O: bounded, so an unpair never hangs on a dead connection; the app is deleted either way.
+        try { kotlinx.coroutines.withTimeoutOrNull(tokenDeleteTimeoutMs) { gateway.deleteToken() } }
+        catch (e: kotlinx.coroutines.TimeoutCancellationException) { /* bounded */ }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { /* offline: the app deletion still invalidates locally */ }
         gateway.deleteApp()
     }

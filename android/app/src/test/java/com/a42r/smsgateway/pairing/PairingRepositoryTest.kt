@@ -4,6 +4,8 @@ import com.a42r.smsgateway.data.Pairing
 import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -297,5 +299,96 @@ class PairingRemovedTest {
     @Test fun aNewPairingClearsNothingByItselfButManualUnpairClearsTheMessage() = runTest {
         repo.removedByServer("dev"); assertTrue(state.removedFromServer)
         state.clear(); assertFalse(state.removedFromServer)
+    }
+}
+
+/** Task 51 C1: a wipe that runs INSIDE a WorkManager worker cancels that worker (cancelWork); the wipe must still finish. */
+class WipeSurvivesCancellationTest {
+    private val fcm = FcmOptions("proj-a", "1:1:android:a", "key-a", "1")
+    private val signer = FakeSigner()
+    private val gateway = FakeGateway().apply { options = fcm }
+    private val store = FakeStore().apply { current = Pairing("dev", "auth", "pk", "https://sms.example.com", "pem", fcm, "tok") }
+    private val ledger = com.a42r.smsgateway.data.JobLedger(com.a42r.smsgateway.memKv())
+    private val state = com.a42r.smsgateway.data.GatewayState(com.a42r.smsgateway.memKv()) { 5L }
+    private var inboundCleared = false
+    private var contactsCleared = false
+
+    private fun repo(cancelWork: () -> Unit) = PairingRepository(FakeApi(), signer, FirebaseBootstrap(gateway), store, FakeSims(), "n", "m",
+        nowSeconds = { 1000 }, ledger = ledger, cancelWork = cancelWork, state = state, forgetContacts = { contactsCleared = true },
+        // A real suspension point, like the Room clear on Dispatchers.IO.
+        forgetInbound = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { inboundCleared = true } })
+
+    @Test fun deviceGoneWipeFinishesEvenWhenCancelWorkCancelsTheCallingWorker() = kotlinx.coroutines.runBlocking {
+        ledger.fail("j1", "x")
+        lateinit var worker: kotlinx.coroutines.Job
+        val r = repo(cancelWork = { worker.cancel() })
+        worker = launch(kotlinx.coroutines.Dispatchers.Default) { r.removedByServer("dev") }
+        worker.join()
+        assertNull("pairing cleared", store.current)
+        assertTrue("removed-from-server message set", state.removedFromServer)
+        assertTrue(signer.log.contains("delete")); assertEquals(0, ledger.size())
+        assertTrue(inboundCleared); assertTrue(contactsCleared)
+        assertTrue("FCM app released", gateway.log.contains("deleteApp"))
+    }
+
+    @Test fun userUnpairFinishesEvenIfTheCallerIsCancelledMidWipe() = kotlinx.coroutines.runBlocking {
+        lateinit var caller: kotlinx.coroutines.Job
+        val r = repo(cancelWork = {})
+        caller = launch(kotlinx.coroutines.Dispatchers.Default) { r.unpair() }
+        // cancel as soon as the wipe is past its first suspension point
+        while (!inboundCleared && caller.isActive) kotlinx.coroutines.yield()
+        caller.cancel(); caller.join()
+        assertNull(store.current); assertTrue(signer.log.contains("delete"))
+    }
+
+    @Test fun storeIsClearedBeforeAnythingElseAndWorkIsCancelledLast() = kotlinx.coroutines.runBlocking {
+        val order = mutableListOf<String>()
+        val s = object : com.a42r.smsgateway.data.PairingStore by store {
+            override fun clear() { order += "store"; store.clear() }
+        }
+        val sig = object : com.a42r.smsgateway.device.DeviceSigner by signer { override fun delete() { order += "signer"; signer.delete() } }
+        val r = PairingRepository(FakeApi(), sig, FirebaseBootstrap(gateway), s, FakeSims(), "n", "m", nowSeconds = { 1000 },
+            ledger = ledger, cancelWork = { order += "work" }, state = state, forgetContacts = { order += "contacts" }, forgetInbound = { order += "inbound" })
+        r.removedByServer("dev")
+        assertEquals("store", order.first()); assertEquals("signer", order[1]); assertEquals("work", order.last())
+    }
+
+    @Test fun aThrowingKeystoreDeleteDoesNotStopTheWipe() = kotlinx.coroutines.runBlocking {
+        val sig = object : com.a42r.smsgateway.device.DeviceSigner by signer { override fun delete() { throw java.security.KeyStoreException("busy") } }
+        var cancelled = false
+        val r = PairingRepository(FakeApi(), sig, FirebaseBootstrap(gateway), store, FakeSims(), "n", "m", nowSeconds = { 1000 },
+            ledger = ledger, cancelWork = { cancelled = true }, state = state)
+        assertTrue(r.removedByServer("dev"))
+        assertNull(store.current); assertTrue(state.removedFromServer); assertTrue(cancelled)
+    }
+
+    @Test fun aHangingTokenDeletionIsBoundedAndTheAppIsStillDeleted() = kotlinx.coroutines.runBlocking {
+        val hanging = object : com.a42r.smsgateway.fcm.FirebaseGateway by gateway {
+            override suspend fun deleteToken() { kotlinx.coroutines.delay(60_000) }
+        }
+        val r = PairingRepository(FakeApi(), signer, FirebaseBootstrap(hanging, tokenDeleteTimeoutMs = 50), store, FakeSims(), "n", "m",
+            nowSeconds = { 1000 }, state = state)
+        val t0 = System.nanoTime()
+        assertTrue(kotlinx.coroutines.withTimeout(5_000) { r.removedByServer("dev") })
+        assertTrue("bounded", (System.nanoTime() - t0) / 1_000_000 < 5_000)
+        assertTrue(gateway.log.contains("deleteApp")); assertNull(store.current)
+    }
+
+    /** I2: with an app scope the doorbell path only does the local wipe; the token deletion and work cancel follow in the background. */
+    @Test fun withAnAppScopeTheSlowPartRunsInTheBackgroundAndNeverTouchesANewPairing() = kotlinx.coroutines.runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = object : com.a42r.smsgateway.fcm.FirebaseGateway by gateway {
+            override suspend fun deleteToken() { gate.await(); gateway.deleteToken() }
+        }
+        var cancels = 0
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+        val r = PairingRepository(FakeApi(), signer, FirebaseBootstrap(slow), store, FakeSims(), "n", "m", nowSeconds = { 1000 },
+            cancelWork = { cancels++ }, state = state, appScope = scope)
+        assertTrue(kotlinx.coroutines.withTimeout(5_000) { r.removedByServer("dev") })          // returns while deleteToken is still blocked
+        assertNull(store.current); assertTrue(state.removedFromServer); assertEquals(0, cancels)
+        gate.complete(Unit)
+        r.awaitBackgroundWipe()
+        assertTrue(gateway.log.contains("deleteApp")); assertEquals(1, cancels)
+        scope.cancel()
     }
 }
