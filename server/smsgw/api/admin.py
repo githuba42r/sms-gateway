@@ -14,14 +14,15 @@ from flask import Blueprint, abort, g, jsonify, make_response, request, session
 
 from ..config import Settings
 from ..db.repos import Account, Conflict, Repos
-from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, LastAdmin,
+from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, InvalidState, LastAdmin,
                         LocalIdentity, SetupRequired)
+from ..invites import AccountLifecycle
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
 from ..pairing import PairingService
 from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limit
 from ..tokens import TokenService
-from ..mail import MailService, Mailer
+from ..mail import MailService, Mailer, normalise_email
 from ..notify import SecurityNotifier
 from ..twofactor import TwoFactorService
 from .. import totp as _totp
@@ -45,35 +46,50 @@ class Services:
     limiter: RateLimiter = None  # type: ignore[assignment]
     twofactor: TwoFactorService = None  # type: ignore[assignment]
     mail: MailService = None  # type: ignore[assignment]
+    lifecycle: AccountLifecycle = None  # type: ignore[assignment]
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
               now: Callable[[], float] = time.time, firebase_project_id: Optional[str] = None,
               firebase_verifier: Optional[Callable] = None, server_key=None, mailer: Optional[Mailer] = None, limiter: Optional[RateLimiter] = None,
               pbkdf2_iterations: int = PBKDF2_ITERATIONS) -> "Services":
+        crypto = EnvelopeCrypto(master_key)
+        mail = MailService(repos.settings, repos.outbox, crypto, settings, now, mailer=mailer)
+        notifier = SecurityNotifier(mail, settings)
         fb = None
         firebase_project_id = firebase_project_id or settings.firebase_project_id
         if firebase_project_id:
             kw = {"verifier": firebase_verifier} if firebase_verifier else {}
             fb = FirebaseIdentity(firebase_project_id, repos.accounts,
                                   signup_enabled=settings.signup_enabled,
-                                  requires_approval=settings.signup_requires_approval, **kw)
-        crypto = EnvelopeCrypto(master_key)
-        mail = MailService(repos.settings, repos.outbox, crypto, settings, now, mailer=mailer)
-        notifier = SecurityNotifier(mail, settings)
+                                  requires_approval=settings.signup_requires_approval,
+                                  account_tokens=repos.account_tokens, on_event=notifier, now=now, **kw)
+        accounts = AccountService(repos.accounts, repos.settings, now,
+                                  requires_approval=settings.signup_requires_approval,
+                                  iterations=pbkdf2_iterations)
+        lifecycle = AccountLifecycle(repos, accounts, mail, settings.public_url, now, on_event=notifier,
+                                     iterations=pbkdf2_iterations,
+                                     requires_approval=settings.signup_requires_approval)
         pairing = (PairingService(repos, crypto, master_key, settings.public_url,
                                   server_key.public_pem(), now) if server_key else None)
         return cls(repos, settings, master_key,
-                   AccountService(repos.accounts, repos.settings, now,
-                                  requires_approval=settings.signup_requires_approval,
-                                  iterations=pbkdf2_iterations),
+                   accounts,
                    LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,
                    crypto, DeviceAuth(repos.devices), pairing,
                    limiter or InProcessRateLimiter(clock=now),
                    TwoFactorService(repos.accounts, crypto, master_key, now,
                                     recovery_iterations=min(_totp.RECOVERY_ITERATIONS, pbkdf2_iterations),
                                     on_event=notifier),
-                   mail)
+                   mail, lifecycle)
+
+
+def start_session(acct: Account) -> str:
+    """Replaces the cookie session with a fresh one for ``acct``; returns its CSRF token."""
+    session.clear()
+    session["account_id"] = acct.id
+    session["csrf"] = secrets.token_urlsafe(32)
+    session.permanent = True
+    return session["csrf"]
 
 
 def derive_session_key(master_key: bytes) -> bytes:
@@ -153,12 +169,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         resolve_principal(services)
         enforce_csrf()
 
-    def _login(acct: Account):
-        session.clear()
-        session["account_id"] = acct.id
-        session["csrf"] = secrets.token_urlsafe(32)
-        session.permanent = True
-        return session["csrf"]
+    _login = start_session
 
     def _require_admin() -> Account:
         if g.auth_via != "session":
@@ -194,6 +205,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             acct, reason = services.firebase.check(b)
             if reason == "pending_approval":
                 return jsonify(error="pending_approval"), 403
+            if reason == "signup_disabled":
+                return jsonify(error="signup_disabled"), 403
         else:
             acct = services.local.authenticate(b)
         if acct is None:
@@ -237,14 +250,19 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             return jsonify(error="signup disabled"), 403
         b = _body()
         try:
-            acct = services.accounts.signup(b.get("username"), b.get("password"))
+            normalise_email(b.get("email"))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+        try:
+            status = services.lifecycle.signup(b.get("username"), b.get("password"), b.get("email"))
         except SetupRequired:
             return jsonify(error="setup_required"), 409
         except ValueError as e:
             return jsonify(error=str(e)), 400
         except Conflict:
             return jsonify(error="username taken"), 409
-        return jsonify(_public(acct)), 201
+        # the answer is identical whether the email was new or already in use (no account enumeration)
+        return jsonify(status=status, message="Account request received."), 201
 
     # ---- admin ----
     @bp.get("/api/v1/admin/accounts")
@@ -260,7 +278,11 @@ def make_admin_blueprint(services: Services) -> Blueprint:
     @bp.post("/api/v1/admin/accounts/<account_id>/approve")
     def approve(account_id):
         _require_admin()
-        if not services.accounts.approve(account_id):
+        try:
+            found = services.accounts.approve(account_id)
+        except InvalidState:
+            return jsonify(error="invalid_state", detail="invited accounts are activated by their invitation link"), 409
+        if not found:
             return jsonify(error="not found"), 404
         return jsonify(ok=True)
 
@@ -271,6 +293,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
             found = services.accounts.reject(account_id)
         except LastAdmin:
             return jsonify(error="cannot reject the last active admin"), 409
+        except InvalidState:
+            return jsonify(error="invalid_state", detail="revoke the invitation instead"), 409
         if not found:
             return jsonify(error="not found"), 404
         return jsonify(ok=True)

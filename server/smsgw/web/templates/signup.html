@@ -4,9 +4,12 @@
 {% block content %}
 <section class="card narrow">
 <h1>Create an account</h1>
+{% if verifies_email %}<p class="notice">We will email you a verification link. Your account stays inactive until you open it (the link works once and expires in 24 hours).</p>
+{% else %}<p class="notice">This server cannot send email, so you will not be asked to verify your address.</p>{% endif %}
 {% if requires_approval %}<p class="notice">An administrator must approve new accounts before you can sign in.</p>{% endif %}
 <form id="signup-form">
   <label>Username <input name="username" autocomplete="username" required></label>
+  <label>Email <input name="email" type="email" autocomplete="email" required></label>
   <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
   <button type="submit">Sign up</button>
 </form>

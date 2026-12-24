@@ -113,3 +113,28 @@ test("non-JSON token response yields the real HTTP status, not 0", async () => {
   assert.deepStrictEqual(r2, { status: 200, ok: false, data: null });
   assert.strictEqual(h2.calls.length, 1);
 });
+
+// ---- which pages count as public (no session, no CSRF) ----
+const SGApi = require(path.join(__dirname, "../../../smsgw/web/static/api.js"));
+
+test("public-page rule: exactly the sign-in, setup, signup and emailed-link pages", () => {
+  assert.deepStrictEqual([...SGApi.PUBLIC_PAGES].sort(),
+    ["invite", "login", "setup", "signup", "totp-recover", "verify-email"]);
+  for (const p of SGApi.PUBLIC_PAGES) { assert.ok(SGApi.isPublic(p), p); }
+});
+
+test("public-page rule: every session page still sends CSRF", () => {
+  const session = ["home", "conversation", "devices", "pair", "webhooks", "tokens", "security", "admin-accounts",
+    "admin-fcm", "admin-firebase-guide", "admin-email", "admin-users", "", undefined, null, "Invite", "invite/x"];
+  for (const p of session) { assert.strictEqual(SGApi.isPublic(p), false, String(p)); }
+});
+
+test("a session page (not public) fetches a CSRF token before a write; a link page does not", async () => {
+  const sess = harness(false, (url) => url === "/api/v1/auth/csrf" ? resp(200, { csrf_token: "T" }) : resp(200, {}));
+  await sess.layer.api("POST", "/api/v1/account/email", {});
+  assert.strictEqual(sess.calls[1].opts.headers["X-CSRF-Token"], "T");
+  const link = harness(SGApi.isPublic("invite"), () => resp(200, {}));
+  await link.layer.api("POST", "/api/v1/auth/invite/accept", { token: "t" });
+  assert.strictEqual(link.calls.length, 1);
+  assert.ok(!("X-CSRF-Token" in link.calls[0].opts.headers));
+});

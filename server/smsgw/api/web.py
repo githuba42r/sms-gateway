@@ -5,6 +5,7 @@ All behaviour lives in static JS that calls the JSON API; nothing here duplicate
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -16,6 +17,7 @@ WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "frame-ancestors 'none'")
 FIREBASE_WEB_CONFIG_KEY = "firebase_web_config"
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 _FIREBASE_SDK = ("firebase-app-compat.js", "firebase-auth-compat.js")
 
 
@@ -92,7 +94,25 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
             abort(404)
         if _session_account() is not None:
             return redirect("/")
-        return _public_page("signup.html", requires_approval=services.settings.signup_requires_approval)
+        return _public_page("signup.html", requires_approval=services.settings.signup_requires_approval,
+                            verifies_email=services.mail.configured())
+
+    # Link pages (invitation, email verification). A GET has NO side effects and never looks the token up, so a
+    # mail scanner that prefetches the link cannot consume it: the token only travels in a data attribute and is
+    # POSTed to the API when the person presses the button. (Referrer-Policy: no-referrer applies to every page.)
+    def _link_page(template: str, token: str, **ctx):
+        if not _TOKEN_RE.match(token):
+            abort(404)
+        return _public_page(template, token=token, **ctx)
+
+    @bp.get("/invite/<token>")
+    def invite_page(token):
+        cfg = _firebase_config()
+        return _link_page("invite.html", token, firebase_config=json.dumps(cfg, separators=(",", ":")) if cfg else None)
+
+    @bp.get("/verify-email/<token>")
+    def verify_email_page(token):
+        return _link_page("verify_email.html", token)
 
     @bp.get("/")
     def home():
@@ -133,6 +153,10 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
     @bp.get("/admin/accounts")
     def admin_accounts():
         return _page("admin_accounts.html", admin=True)
+
+    @bp.get("/admin/users")
+    def admin_users():
+        return _page("admin_users.html", admin=True)
 
     @bp.get("/admin/email")
     def admin_email():

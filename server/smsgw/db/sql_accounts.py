@@ -6,7 +6,7 @@ from typing import Optional, Sequence
 from sqlalchemy import delete, false, func, insert, or_, select, update
 
 from . import schema as s
-from .repos import Account, Conflict, Device, Sim
+from .repos import Account, Conflict, Device, EmailTaken, Sim
 from .sql_common import Base, new_id, now_s, to_values
 
 
@@ -25,7 +25,15 @@ class SqlAccountRepo(Base):
             clash = clash | (t.c.external_id == external_id)
         if norm is not None:
             clash = clash | (t.c.email_norm == norm)
-        self._insert(insert(t).values(**to_values(a, t)), select(t.c.id).where(clash))
+        try:
+            self._insert(insert(t).values(**to_values(a, t)), select(t.c.id).where(clash))
+        except Conflict:
+            # tell an email clash apart (callers answer it generically) unless the username/uid clashed too
+            if norm is not None and self._one(Account, select(t).where(t.c.email_norm == norm)) is not None \
+                    and self._one(Account, select(t).where(t.c.username == username)) is None \
+                    and (external_id is None or self.by_external_id(external_id) is None):
+                raise EmailTaken("email") from None
+            raise
         return a
 
     def get(self, account_id):
@@ -43,9 +51,12 @@ class SqlAccountRepo(Base):
     def set_email(self, account_id, email, *, verified):
         t = s.accounts
         norm = email.strip().lower()
-        self._insert(update(t).where(t.c.id == account_id).values(
-            email=email.strip(), email_norm=norm, email_verified=bool(verified)),
-            select(t.c.id).where(t.c.email_norm == norm, t.c.id != account_id))
+        try:
+            self._insert(update(t).where(t.c.id == account_id).values(
+                email=email.strip(), email_norm=norm, email_verified=bool(verified)),
+                select(t.c.id).where(t.c.email_norm == norm, t.c.id != account_id))
+        except Conflict:
+            raise EmailTaken("email") from None
 
     def set_status_if(self, account_id, expected, new) -> bool:
         t = s.accounts

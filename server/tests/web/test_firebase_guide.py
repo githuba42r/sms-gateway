@@ -39,7 +39,7 @@ def test_banner_shown_while_push_unconfigured_and_hidden_after(tmp_path, clock):
         assert 'id="push-banner"' in c.get(path).get_data(as_text=True), path
     # not for non-admins
     uc = app.test_client()
-    uc.post("/api/v1/auth/signup", json={"username": "normal", "password": "correct horse battery"})
+    uc.post("/api/v1/auth/signup", json={"username": "normal", "email": "normal@example.com", "password": "correct horse battery"})
     uc.post("/api/v1/auth/login", json={"username": "normal", "password": "correct horse battery"})
     assert 'id="push-banner"' not in uc.get("/").get_data(as_text=True)
     assert c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA}).status_code == 200
@@ -61,7 +61,7 @@ def test_remove_firebase_config_returns_to_not_configured(tmp_path, clock):
     assert c.delete("/api/v1/admin/fcm").status_code == 403                                  # csrf
     assert app.test_client().delete("/api/v1/admin/fcm").status_code in (401, 403)
     uc = app.test_client()
-    uc.post("/api/v1/auth/signup", json={"username": "normal", "password": "correct horse battery"})
+    uc.post("/api/v1/auth/signup", json={"username": "normal", "email": "normal@example.com", "password": "correct horse battery"})
     h = {"X-CSRF-Token": uc.post("/api/v1/auth/login", json={
         "username": "normal", "password": "correct horse battery"}).json["csrf_token"]}
     assert uc.delete("/api/v1/admin/fcm", headers=h).status_code == 403

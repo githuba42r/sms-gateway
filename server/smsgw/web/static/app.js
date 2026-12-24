@@ -21,11 +21,10 @@
 
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } return node; }
 
-  var PUBLIC = { login: 1, setup: 1, signup: 1 };
   var layer = window.SGApiLayer.create({
     fetch: function (u, o) { return window.fetch(u, o); },
     redirect: function (u) { window.location.href = u; },
-    isPublicPage: function () { return !!PUBLIC[document.body.dataset.page]; }
+    isPublicPage: function () { return window.SGApiLayer.isPublic(document.body.dataset.page); }
   });
   function api(method, path, body) {
     return layer.api(method, path, body).then(function (res) {

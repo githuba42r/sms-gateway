@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Confirm email - SMS Gateway{% endblock %}
+{% block page %}verify-email{% endblock %}
+{% block content %}
+<section class="card narrow" id="link-box" data-token="{{ token }}">
+<h1>Confirm your email address</h1>
+<div id="verify-box">
+  <p>Press the button to confirm this email address.</p>
+  <button id="verify-go" type="button">Confirm email address</button>
+</div>
+<div id="verify-done" hidden>
+  <p class="notice" id="verify-msg"></p>
+  <p><a href="/login">Go to sign in</a></p>
+</div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='verify_email.js') }}"></script>{% endblock %}

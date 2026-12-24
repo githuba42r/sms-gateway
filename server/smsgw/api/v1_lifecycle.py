@@ -8,14 +8,19 @@ from typing import Any
 
 from flask import Blueprint, g, jsonify, request
 
+from ..db.repos import Conflict, EmailTaken
+from ..invites import user_view
 from ..mail import DEFAULT_PORTS, SECURITIES, check_header, normalise_email
-from ..ratelimit import rate_limit
-from .admin import Services, abort_json, enforce_csrf, resolve_principal
+from ..ratelimit import client_key, rate_limit
+from .admin import Services, abort_json, enforce_csrf, resolve_principal, start_session
 
 log = logging.getLogger(__name__)
 audit = logging.getLogger("smsgw.audit")
 
-PUBLIC_ENDPOINTS: set[str] = set()
+# Token-authenticated endpoints: the one-time token in the body is the credential, so they need no CSRF token
+# (a signed-in admin opening an invitation link in the same browser must still be able to use it).
+PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "verify_email"}
+INVALID_LINK = {"error": "invalid_or_expired", "detail": "this link is invalid, already used or has expired"}
 
 
 def _clean(value: Any, name: str, *, maxlen: int, required: bool = False) -> str:
@@ -110,6 +115,80 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         except Exception as e:  # noqa: BLE001  (type only: server replies can echo addresses/credentials)
             log.warning("mail: test email failed: %s", type(e).__name__)
             return jsonify(error="smtp_failed", detail=type(e).__name__), 502
+        return jsonify(ok=True)
+
+    # ---------------- public, token-authenticated ----------------
+    @bp.post("/api/v1/auth/invite/accept")
+    def invite_accept():
+        rate_limit(services, f"token:ip:{client_key()}", 30, 60)
+        b = _body()
+        try:
+            acct = services.lifecycle.accept_invite(b.get("token"), b.get("password"))
+        except ValueError as e:                               # password policy: the token is still valid
+            return jsonify(error="invalid_password", detail=str(e)), 400
+        if acct is None:
+            return jsonify(INVALID_LINK), 400
+        return jsonify(account={"id": acct.id, "username": acct.username, "role": acct.role,
+                                "status": acct.status, "created_ts": acct.created_ts},
+                       csrf_token=start_session(acct))
+
+    @bp.post("/api/v1/auth/verify-email")
+    def verify_email():
+        rate_limit(services, f"token:ip:{client_key()}", 30, 60)
+        res = services.lifecycle.verify_email(_body().get("token"))
+        if res is None:
+            return jsonify(INVALID_LINK), 400
+        return jsonify(res)
+
+    # ---------------- invitations (admin) ----------------
+    @bp.get("/api/v1/admin/users")
+    def users_list():
+        _admin()
+        return jsonify(users=[user_view(a) for a in services.repos.accounts.list_all()],
+                       smtp_configured=mail.configured())
+
+    def _invite_result(acct, link):
+        out = {"id": acct.id, "emailed": link is None}
+        if link is not None:
+            out["invite_link"] = link        # only when no email could be sent; never stored in plaintext
+        return out
+
+    @bp.post("/api/v1/admin/users")
+    def users_create():
+        admin = _admin()
+        rate_limit(services, f"invite:acct:{admin.id}", 30, 3600)
+        b = _body()
+        try:
+            acct, link = services.lifecycle.invite(b.get("username"), b.get("email"), b.get("role") or "user")
+        except ValueError as e:
+            return jsonify(error="invalid", detail=str(e)), 422
+        except EmailTaken:
+            return jsonify(error="email_taken"), 409
+        except Conflict:
+            return jsonify(error="username taken"), 409
+        audit.info("account %s invited by admin %s", acct.id, admin.id)
+        return jsonify(_invite_result(acct, link)), 201
+
+    @bp.post("/api/v1/admin/users/<account_id>/resend-invite")
+    def users_resend(account_id):
+        admin = _admin()
+        rate_limit(services, f"invite:acct:{admin.id}", 30, 3600)
+        res = services.lifecycle.resend(account_id)
+        if res is None:
+            acct = services.repos.accounts.get(account_id)
+            return (jsonify(error="not found"), 404) if acct is None else (jsonify(error="not_invited"), 409)
+        audit.info("invitation for account %s resent by admin %s", account_id, admin.id)
+        return jsonify(_invite_result(*res))
+
+    @bp.delete("/api/v1/admin/users/<account_id>/invite")
+    def users_revoke(account_id):
+        admin = _admin()
+        res = services.lifecycle.revoke(account_id)
+        if res is None:
+            return jsonify(error="not found"), 404
+        if res is False:
+            return jsonify(error="not_invited", detail="only invitations that were not accepted can be revoked"), 409
+        audit.info("invitation for account %s revoked by admin %s", account_id, admin.id)
         return jsonify(ok=True)
 
     return bp

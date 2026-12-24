@@ -29,7 +29,7 @@ def test_first_signup_via_setup_is_admin(client, services):
 
 
 def test_signup_before_setup_rejected_then_setup_still_works(client, services):
-    r = client.post("/api/v1/auth/signup", json={"username": "early", "password": PW})
+    r = client.post("/api/v1/auth/signup", json={"username": "early", "email": "early@example.com", "password": PW})
     assert r.status_code == 409 and r.get_json()["error"] == "setup_required"
     assert services.repos.accounts.count() == 0
     assert setup_admin(client).status_code == 201
@@ -55,23 +55,23 @@ def test_json_errors_and_signup_flag_off_makes_active(make_services, settings):
     setup_admin(c)
     assert c.get("/api/v1/auth/login").status_code == 405
     assert c.get("/api/v1/auth/login").is_json
-    r = c.post("/api/v1/auth/signup", json={"username": "u", "password": PW})
+    r = c.post("/api/v1/auth/signup", json={"username": "u", "email": "u@example.com", "password": PW})
     assert r.get_json()["status"] == "active"
     assert c.post("/api/v1/auth/login", json={"username": " u ", "password": PW}).status_code == 200
 
 
 def test_signup_disabled_returns_403(make_services, no_signup_settings):
     c = build_app(make_services(no_signup_settings)).test_client()
-    r = c.post("/api/v1/auth/signup", json={"username": "x", "password": PW})
+    r = c.post("/api/v1/auth/signup", json={"username": "x", "email": "x@example.com", "password": PW})
     assert r.status_code == 403
 
 
 def test_signup_creates_pending_and_login_refused(client):
     setup_admin(client)
-    r = client.post("/api/v1/auth/signup", json={"username": "bob", "password": PW})
+    r = client.post("/api/v1/auth/signup", json={"username": "bob", "email": "bob@example.com", "password": PW})
     assert r.status_code == 201 and r.get_json()["status"] == "pending"
-    assert client.post("/api/v1/auth/signup", json={"username": "bob", "password": PW}).status_code == 409
-    assert client.post("/api/v1/auth/signup", json={"username": "z", "password": "short"}).status_code == 400
+    assert client.post("/api/v1/auth/signup", json={"username": "bob", "email": "bob@example.com", "password": PW}).status_code == 409
+    assert client.post("/api/v1/auth/signup", json={"username": "z", "email": "z@example.com", "password": "short"}).status_code == 400
     assert client.post("/api/v1/auth/login", json={"username": "bob", "password": PW}).status_code == 401
 
 
@@ -79,7 +79,8 @@ def test_admin_approve_flow_and_non_admin_403(app, services):
     admin = app.test_client()
     setup_admin(admin)
     anon = app.test_client()
-    bob = anon.post("/api/v1/auth/signup", json={"username": "bob", "password": PW}).get_json()
+    anon.post("/api/v1/auth/signup", json={"username": "bob", "email": "bob@example.com", "password": PW})
+    bob = {"id": services.repos.accounts.by_username("bob").id}
     assert anon.get("/api/v1/admin/accounts?status=pending").status_code == 401
 
     h = {"X-CSRF-Token": login(admin, "root")}
@@ -99,7 +100,8 @@ def test_admin_approve_flow_and_non_admin_403(app, services):
 def test_reject(app, services):
     admin = app.test_client()
     setup_admin(admin)
-    bob = app.test_client().post("/api/v1/auth/signup", json={"username": "bob", "password": PW}).get_json()
+    app.test_client().post("/api/v1/auth/signup", json={"username": "bob", "email": "bob@example.com", "password": PW})
+    bob = {"id": services.repos.accounts.by_username("bob").id}
     h = {"X-CSRF-Token": login(admin, "root")}
     assert admin.post(f"/api/v1/admin/accounts/{bob['id']}/reject", headers=h).status_code == 200
     assert services.repos.accounts.get(bob["id"]).status == "rejected"
@@ -110,7 +112,8 @@ def test_reject(app, services):
 def test_csrf_required_on_cookie_session(app, services):
     admin = app.test_client()
     setup_admin(admin)
-    bob = app.test_client().post("/api/v1/auth/signup", json={"username": "bob", "password": PW}).get_json()
+    app.test_client().post("/api/v1/auth/signup", json={"username": "bob", "email": "bob@example.com", "password": PW})
+    bob = {"id": services.repos.accounts.by_username("bob").id}
     token = login(admin, "root")
     url = f"/api/v1/admin/accounts/{bob['id']}/approve"
     assert admin.post(url).status_code == 403

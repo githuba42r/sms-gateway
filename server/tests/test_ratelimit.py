@@ -70,8 +70,8 @@ def test_signup_per_ip(env):
     app, c, clock = env
     admin_session(app.test_client())
     for i in range(5):
-        assert c.post("/api/v1/auth/signup", json={"username": f"user{i}", "password": "long enough pw"}).status_code == 201
-    _limited(c.post("/api/v1/auth/signup", json={"username": "user9", "password": "long enough pw"}))
+        assert c.post("/api/v1/auth/signup", json={"username": f"user{i}", "email": f"user{i}@example.com", "password": "long enough pw"}).status_code == 201
+    _limited(c.post("/api/v1/auth/signup", json={"username": "user9", "email": "user9@example.com", "password": "long enough pw"}))
 
 
 def test_register_per_ip_and_per_token(env):

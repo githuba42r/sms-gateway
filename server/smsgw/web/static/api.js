@@ -1,10 +1,15 @@
 // Fetch / CSRF / redirect layer. Touches no globals at load: everything comes in through `env`, so it
 // runs under node with stubs (tests/web/js/api.test.js).
 //   env.fetch(url, opts) -> Promise<Response>;  env.redirect(url);  env.isPublicPage() -> bool
-// Public pages (login, setup, signup) have no session: their writes carry no CSRF token and a 401 is
-// an ordinary result. On every other page a 401 means the session ended, so we go to /login.
+// Public pages (login, setup, signup, and the emailed-link pages invite / verify-email / totp-recover) have
+// no session: their writes carry no CSRF token and a 401 is an ordinary result. On every other page a 401
+// means the session ended, so we go to /login, and every write carries X-CSRF-Token. The public list is
+// deliberately explicit (PUBLIC_PAGES) and is asserted by tests/web/js/api.test.js.
 (function (root) {
   "use strict";
+  var PUBLIC_PAGES = ["login", "setup", "signup", "invite", "verify-email", "totp-recover"];
+  function isPublic(page) { return PUBLIC_PAGES.indexOf(page) !== -1; }
+
   function create(env) {
     var csrfToken = null;
 
@@ -58,6 +63,7 @@
     return { api: api };
   }
 
-  if (typeof module !== "undefined" && module.exports) { module.exports = { create: create }; }
-  else { root.SGApiLayer = { create: create }; }
+  var api = { create: create, PUBLIC_PAGES: PUBLIC_PAGES, isPublic: isPublic };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  else { root.SGApiLayer = api; }
 })(this);

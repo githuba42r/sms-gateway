@@ -9,7 +9,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
        "frame-ancestors 'none'")
 AUTH_PAGES = ["/", "/conversation/" + quote("+61412345678"), "/devices", "/devices/pair",
               "/webhooks", "/tokens", "/account/security"]
-ADMIN_PAGES = ["/admin/accounts", "/admin/fcm", "/admin/firebase-guide", "/admin/email"]
+ADMIN_PAGES = ["/admin/accounts", "/admin/fcm", "/admin/firebase-guide", "/admin/email", "/admin/users"]
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.I)
 INLINE_STYLE = re.compile(r"<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:", re.I)
 # external *resources* (scripts, styles, images, frames, form targets); plain <a> links out are allowed

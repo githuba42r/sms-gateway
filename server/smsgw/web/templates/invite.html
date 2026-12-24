@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Accept invitation - SMS Gateway{% endblock %}
+{% block page %}invite{% endblock %}
+{% block bodydata %}{% if firebase_config %} data-firebase-config="{{ firebase_config }}"{% endif %}{% endblock %}
+{% block content %}
+<section class="card narrow" id="link-box" data-token="{{ token }}">
+<h1>Accept your invitation</h1>
+<div id="invite-form-box">
+<p>Choose a password for your account. At least 8 characters.</p>
+<form id="invite-form" autocomplete="off">
+  <label>New password <input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
+  <label>Repeat password <input name="again" type="password" autocomplete="new-password" required minlength="8"></label>
+  <button type="submit">Set password and continue</button>
+</form>
+{% if firebase_config %}
+<p class="sep">or</p>
+<button id="google-signin" type="button" class="secondary">Continue with Google</button>
+<p class="muted">Use the Google account that has the same email address the invitation was sent to.</p>
+{% endif %}
+</div>
+<div id="invite-done" hidden>
+  <p class="notice">Your account is ready and you are signed in.</p>
+  <p><a class="button" href="/account/security">Set up two-factor authentication (recommended)</a> <a href="/">Continue to the app</a></p>
+</div>
+</section>
+{% endblock %}
+{% block scripts %}
+{% if firebase_config %}
+<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-app-compat.js') }}"></script>
+<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth-compat.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('web.static', filename='invite.js') }}"></script>
+{% endblock %}

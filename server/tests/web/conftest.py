@@ -24,7 +24,7 @@ def user_client(env):
     """A second, non-admin account logged in on its own client: (client, csrf)."""
     app, _, _ = env
     c = app.test_client()
-    assert c.post("/api/v1/auth/signup", json={"username": "normal", "password": PW}).status_code == 201
+    assert c.post("/api/v1/auth/signup", json={"username": "normal", "email": "normal@example.com", "password": PW}).status_code == 201
     r = c.post("/api/v1/auth/login", json={"username": "normal", "password": PW})
     assert r.status_code == 200, r.json
     return c, {"X-CSRF-Token": r.json["csrf_token"]}

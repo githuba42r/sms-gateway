@@ -9,6 +9,10 @@ class Conflict(Exception):
     """Unique-constraint violation (duplicate username, idempotency key, ...)."""
 
 
+class EmailTaken(Conflict):
+    """The (case-insensitive) email address already belongs to another account."""
+
+
 @dataclass(frozen=True)
 class Account:
     id: str

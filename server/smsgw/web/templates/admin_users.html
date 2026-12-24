@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Users - SMS Gateway{% endblock %}
+{% block page %}admin-users{% endblock %}
+{% block content %}
+<h1>Users and invitations</h1>
+<section class="card">
+<h2>Invite someone</h2>
+<p class="muted" id="smtp-note"></p>
+<form id="invite-form" autocomplete="off">
+  <label>Username <input name="username" autocomplete="off" required></label>
+  <label>Email <input name="email" type="email" autocomplete="off" required></label>
+  <label>Role <select name="role"><option value="user">User</option><option value="admin">Administrator</option></select></label>
+  <button type="submit">Create invitation</button>
+</form>
+<div id="secret-box" class="notice" hidden>
+  <p>Outgoing email is not set up, so nothing was emailed. Copy this invitation link and send it to the person yourself. It is shown only this once.</p>
+  <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
+  <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
+</div>
+<p class="muted">There is no separate "forgot password" flow: resending an invitation, or <code>python -m smsgw admin reset-password</code> on the server, resets a password.</p>
+</section>
+<section class="card"><h2>Accounts</h2>
+<div class="scroll"><table id="users"><thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_users.js') }}"></script>{% endblock %}

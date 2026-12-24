@@ -60,7 +60,7 @@ def test_fcm_csrf_auth_and_admin_only(tmp_path, clock):
     assert app.test_client().get("/api/v1/admin/fcm").status_code == 401
     assert app.test_client().put("/api/v1/admin/fcm", json={}).status_code in (401, 403)
     uc = app.test_client()
-    assert uc.post("/api/v1/auth/signup", json={"username": "normal", "password": "correct horse battery"}
+    assert uc.post("/api/v1/auth/signup", json={"username": "normal", "email": "normal@example.com", "password": "correct horse battery"}
                    ).status_code == 201
     ucsrf = {"X-CSRF-Token": uc.post("/api/v1/auth/login", json={
         "username": "normal", "password": "correct horse battery"}).json["csrf_token"]}

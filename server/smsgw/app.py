@@ -79,7 +79,8 @@ def read_version() -> str:
 def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
                start_scheduler: bool = False, fcm_token_source_factory=google_token_source,
                webhook_transport=None, webhook_resolver=None,
-               pbkdf2_iterations: int = PBKDF2_ITERATIONS, mailer=None) -> Flask:
+               pbkdf2_iterations: int = PBKDF2_ITERATIONS, mailer=None,
+               firebase_verifier=None) -> Flask:
     master_key = load_master_key(settings.master_key_file)
     server_key = ServerKey.load_or_create(settings.server_key_file)
     run_migrations(settings.database_url)
@@ -88,7 +89,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
 
     services = Services.build(repos, settings, master_key=master_key, now=clock,
                               server_key=server_key, firebase_project_id=settings.firebase_project_id,
-                              pbkdf2_iterations=pbkdf2_iterations, mailer=mailer)
+                              pbkdf2_iterations=pbkdf2_iterations, mailer=mailer,
+                              firebase_verifier=firebase_verifier)
     fcm = FcmProvider(repos.settings, services.crypto, settings,
                       fcm_transport or default_transport, fcm_token_source_factory)
     hook_kw = {}

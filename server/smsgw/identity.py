@@ -9,6 +9,7 @@ import time
 from typing import Callable, Optional, Protocol
 
 from .db.repos import Account, AccountRepo, Conflict, SettingsRepo
+from .mail import normalise_email
 
 PBKDF2_ITERATIONS = 600_000
 MAX_FAILURES = 5
@@ -21,6 +22,10 @@ BOOTSTRAP_KEY = "bootstrap_done"
 
 class SetupRequired(Exception):
     """No admin exists yet; /setup must run before signup."""
+
+
+class InvalidState(Exception):
+    """The account's status does not allow this action (e.g. approving an invitation)."""
 
 
 class LastAdmin(Exception):
@@ -95,9 +100,12 @@ def _default_request():
 class FirebaseIdentity:
     def __init__(self, project_id: str, accounts: AccountRepo, *, signup_enabled: bool,
                  requires_approval: bool = True,
-                 verifier: Callable = _default_verifier, request=None):
+                 verifier: Callable = _default_verifier, request=None,
+                 account_tokens=None, on_event: Optional[Callable] = None,
+                 now: Callable[[], float] = time.time):
         self._project_id = project_id
         self._accounts = accounts
+        self._tokens, self._on_event, self._now = account_tokens, on_event, now
         self._signup_enabled = signup_enabled
         self._requires_approval = requires_approval
         self._verifier = verifier
@@ -122,8 +130,10 @@ class FirebaseIdentity:
             return None, "invalid"
         acct = self._accounts.by_external_id(uid)
         if acct is None:
+            acct = self._link_invited(claims, uid)
+        if acct is None:
             if not self._signup_enabled:
-                return None, "invalid"
+                return None, "signup_disabled"
             status = "pending" if self._requires_approval else "active"
             try:
                 acct = self._accounts.create(f"{FIREBASE_PREFIX}{uid}", status=status,
@@ -138,6 +148,31 @@ class FirebaseIdentity:
 
     def authenticate(self, credentials: dict) -> Optional[Account]:
         return self.check(credentials)[0]
+
+    def _link_invited(self, claims: dict, uid: str) -> Optional[Account]:
+        """An invited account whose email equals the token's VERIFIED Google email is activated and linked to
+        this Google uid. Never links on an unverified email, and never links an account that is not invited."""
+        if claims.get("email_verified") is not True:
+            return None
+        try:
+            norm = normalise_email(claims.get("email"))
+        except ValueError:
+            return None
+        cand = self._accounts.by_email(norm)
+        if cand is None or cand.status != "invited":
+            return None
+        try:
+            won = self._accounts.activate_invited(cand.id, password_hash=None, external_id=uid)
+        except Conflict:
+            return None
+        if not won:
+            return self._accounts.by_external_id(uid)       # lost a race to another sign-in
+        if self._tokens is not None:                        # the emailed invitation link is now void
+            self._tokens.revoke(cand.id, "invite", int(self._now()))
+        fresh = self._accounts.get(cand.id)
+        if self._on_event is not None and fresh is not None:
+            self._on_event("invitation_accepted", fresh)
+        return fresh
 
 
 class AccountService:
@@ -170,14 +205,21 @@ class AccountService:
     def has_admin(self) -> bool:
         return any(a.role == "admin" for a in self._accounts.list_all())
 
-    def signup(self, username: str, password: str) -> Account:
-        """Raises SetupRequired (no admin yet), ValueError (invalid) or Conflict (duplicate)."""
+    def signup(self, username: str, password: str, email: Optional[str] = None, *,
+               verify_email: bool = False) -> Account:
+        """Raises SetupRequired (no admin yet), ValueError (invalid), Conflict (duplicate username) or
+        EmailTaken. ``verify_email``: the account waits in status ``unverified`` for its emailed link
+        (the web API requires an email; direct callers such as tests may omit it)."""
         username = self._validate(username, password)
+        if email is not None:
+            normalise_email(email)
+        em = email.strip() if email is not None else None
         if not self.has_admin():
             raise SetupRequired()
-        return self._accounts.create(username, status="pending" if self._requires_approval else "active",
+        status = "unverified" if verify_email else ("pending" if self._requires_approval else "active")
+        return self._accounts.create(username, status=status,
                                      password_hash=hash_password(password, self._iterations),
-                                     now=int(self._now()))
+                                     now=int(self._now()), email=em)
 
     def create_first_admin(self, username: str, password: str) -> Optional[Account]:
         """Atomic: exactly one caller wins the `bootstrap_done` claim. None if setup is done."""
@@ -195,10 +237,17 @@ class AccountService:
             raise
 
     def approve(self, account_id: str) -> bool:
+        """Pending (or, as an admin override, unverified) -> active. Never an invited account: it has no
+        password; ``InvalidState`` for those and for anything already decided."""
+        acct = self._accounts.get(account_id)
+        if acct is not None and acct.status == "invited":
+            raise InvalidState()
         return self._set_status(account_id, "active")
 
     def reject(self, account_id: str) -> bool:
         acct = self._accounts.get(account_id)
+        if acct is not None and acct.status == "invited":
+            raise InvalidState()
         if acct is not None and acct.role == "admin" and acct.status == "active":
             others = [a for a in self._accounts.list_all()
                       if a.role == "admin" and a.status == "active" and a.id != acct.id]

@@ -63,7 +63,12 @@ class TwoFactorService:
     # ---- applicability ----
     @staticmethod
     def is_local(acct: Account) -> bool:
-        return acct.external_id is None and not acct.username.lower().startswith("firebase:")
+        """Local 2FA applies to accounts that sign in with a password. A Google-linked invited account keeps its
+        password if it set one (it can still sign in locally, so TOTP protects that path); linked and
+        password-less (Google-only) or Firebase-created accounts are not local: Google handles their 2FA."""
+        if acct.username.lower().startswith("firebase:"):
+            return False
+        return acct.external_id is None or acct.password_hash is not None
 
     # ---- encryption ----
     @staticmethod

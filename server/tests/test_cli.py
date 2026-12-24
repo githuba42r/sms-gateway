@@ -17,7 +17,7 @@ def world(tmp_path):
     app, *_ = make_app(tmp_path, Clock(), settings={"signup_requires_approval": False})
     c = app.test_client()
     c.post("/setup", json={"username": "boss", "password": PW})
-    c.post("/api/v1/auth/signup", json={"username": "sam", "password": PW})
+    c.post("/api/v1/auth/signup", json={"username": "sam", "email": "sam@example.com", "password": PW})
     s = make_settings(tmp_path)
     env = {"PUBLIC_URL": s.public_url, "MASTER_KEY_FILE": str(s.master_key_file),
            "SERVER_KEY_FILE": str(s.server_key_file), "DATABASE_URL": s.database_url}
