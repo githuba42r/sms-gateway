@@ -352,7 +352,7 @@ file field names are stable and the forms validate what you give them.
 1. **Step 1: client options (public) from `google-services.json`.** Firebase console, gear icon, Project settings, *General*
    tab, *Your apps* card, select the Android app, press the *google-services.json* button. No Android app listed? Press *Add
    app*, Android, package name `com.a42r.smsgateway`, and skip the remaining wizard screens. On `/admin/fcm` choose the file
-   under *Load from google-services.json* (it is read in your browser; only the four values are used), review the fields and
+   (it is read in your browser; only the four values are used; the upload button, an arrow into a tray, re-reads a pasted file), review the fields and
    press *Save client options*. Done when the page says "Client options saved, project <id>". The values are handed to each
    phone at pairing, so the phone app talks to your project, not anyone else's. Once all four are saved the loader and the
    inputs disappear and the values are shown read-only (they are public identifiers, shown in full) with a
@@ -367,12 +367,12 @@ file field names are stable and the forms validate what you give them.
    must lift it) or your Google account lacks permission (it needs Owner or Service Account Key Admin).
    Paste or upload the downloaded JSON under *Service-account key* and press *Validate and store*: the server validates it by
    minting a token with Google, stores it encrypted and never shows it again. Done when "Validated, Google accepted the key" shows
-   and the box becomes a read-only summary with *Re-initialise* and *Reset service-account key* (no paste box or upload stays).
+   and the box becomes a read-only summary with *Re-initialise* (a labelled button) and the red trash-can button *Reset service-account key* (no paste box or upload stays).
    Pasting the wrong file (google-services.json, an
    OAuth client secret) gets a targeted message and nothing is stored.
 
 **Both files are read-only once saved, so they cannot be changed or erased by accident.** To change a value you Reset it and
-add the file again. *Reset service-account key* and *Reset client options* are separate buttons; each opens an in-page
+add the file again. *Reset service-account key* and *Reset client options* are separate red trash-can icon buttons (hover or focus for the name); each opens an in-page
 confirmation that states what will be deleted and the consequence (sending returns 503 and phones cannot be woken until you
 set it up again), requires ticking *I understand*, then the red *Yes, reset ...* button; *Cancel* and Escape abort. The server
 enforces this too: `PUT /api/v1/admin/fcm` answers `409 already_configured` when a stored service account or all four saved
@@ -427,7 +427,7 @@ for active users the host-side CLI `admin reset-password` is the only reset path
 2. In the web app open **Devices, Pair** (`/devices/pair`). A QR code and an 8-character one-time code appear, valid 15 minutes.
 3. In the app scan the QR (or type the code). The phone registers, receives its credentials and shows up under Devices.
    Grant SMS permissions when asked.
-4. Optionally set a default device and SIM; use *Probe* to test the push path.
+4. Optionally set a default device and SIM; use the pulse-line *Probe* icon button to test the push path.
 
 Unpairing from the web app revokes the device and fails its queued jobs.
 
