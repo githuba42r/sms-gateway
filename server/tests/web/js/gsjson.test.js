@@ -20,9 +20,9 @@ test("real sample: four values extracted", () => {
   const r = G.parse(SAMPLE);
   assert.strictEqual(r.ok, true);
   assert.deepStrictEqual(r.options, {
-    projectId: "example-project-id", applicationId: "1:000000000000:android:0000000000000000fixture",
-    apiKey: "AIzaSyFIXTURE-not-a-real-key-0000000000", gcmSenderId: "000000000000" });
-  assert.match(G.successText(r.options), /Filled projectId example-project-id from google-services\.json — review and press Save/);
+    projectId: "example-project-0000", applicationId: "1:000000000000:android:0000000000000000fixture",
+    apiKey: "FIXTURE-DUMMY-API-KEY", gcmSenderId: "000000000000" });
+  assert.match(G.successText(r.options), /Filled projectId example-project-0000 from google-services\.json — review and press Save/);
 });
 
 test("picks the client matching the package among several", () => {
@@ -102,4 +102,40 @@ test("oversized input is rejected before parsing", () => {
 test("errors never echo file content", () => {
   const r = G.parse(JSON.stringify({ type: "service_account", private_key: "SECRETKEYBYTES", project_id: "p", client_email: "e" }));
   assert.ok(!JSON.stringify(r).includes("SECRETKEYBYTES"));
+});
+
+// ---- Task 26 ----
+test("a leading BOM is stripped before parsing", () => {
+  const r = G.parse("﻿" + SAMPLE);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.options.projectId, "example-project-0000");
+});
+
+test("size is checked in bytes, consistently, for text and for files", () => {
+  const twoByte = "é".repeat(G.MAX_BYTES / 2 + 1);          // fewer characters than MAX_BYTES but more bytes
+  assert.ok(twoByte.length < G.MAX_BYTES);
+  assert.strictEqual(G.byteLength(twoByte), G.MAX_BYTES + 2);
+  assert.strictEqual(G.parse(twoByte).code, "too_large");
+  assert.strictEqual(G.checkSize(G.MAX_BYTES), true);
+  assert.strictEqual(G.checkSize(G.MAX_BYTES + 1), false);
+});
+
+test("the too-large message is an exported constant used by parse", () => {
+  assert.match(G.TOO_LARGE_MESSAGE, /larger than 256 KB/);
+  assert.strictEqual(G.parse("x".repeat(G.MAX_BYTES + 1)).message, G.TOO_LARGE_MESSAGE);
+});
+
+test("chooseSource: paste wins; an empty box re-applies the chosen file; nothing at all is the only error", () => {
+  assert.deepStrictEqual(G.chooseSource("  {a}  ", "FILE"), { text: "  {a}  ", from: "paste" });
+  assert.deepStrictEqual(G.chooseSource("", "FILE"), { text: "FILE", from: "file" });
+  assert.deepStrictEqual(G.chooseSource("   \n", "FILE"), { text: "FILE", from: "file" });
+  assert.deepStrictEqual(G.chooseSource("", null), { text: "", from: "none" });
+  assert.deepStrictEqual(G.chooseSource(null, ""), { text: "", from: "none" });
+});
+
+test("pressing Load after a successful file load never errors (button re-reads the file)", () => {
+  const picked = G.chooseSource("", SAMPLE);          // box was cleared by the change handler
+  const r = G.parse(picked.text);
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(picked.from, "file");
 });

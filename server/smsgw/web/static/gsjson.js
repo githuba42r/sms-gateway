@@ -11,7 +11,22 @@
   function isObj(x) { return x !== null && typeof x === "object" && !Array.isArray(x); }
   function str(x) { return typeof x === "string" ? x.trim() : ""; }
 
+  var TOO_LARGE_MESSAGE = "That file is larger than 256 KB, so it is not a google-services.json.";
+
+  // Size is always measured in bytes (UTF-8), for pasted text and for chosen files alike.
+  function byteLength(text) {
+    if (typeof TextEncoder !== "undefined") { return new TextEncoder().encode(text).length; }
+    return unescape(encodeURIComponent(text)).length;
+  }
   function checkSize(n) { return n <= MAX_BYTES; }
+
+  // Which text the Load button should parse: the paste box when it holds something, else the file the person chose
+  // earlier (choosing a file already loads it and empties the box, so the button must never fail after that).
+  function chooseSource(pasted, fileText) {
+    if (typeof pasted === "string" && pasted.trim()) { return { text: pasted, from: "paste" }; }
+    if (typeof fileText === "string" && fileText.trim()) { return { text: fileText, from: "file" }; }
+    return { text: "", from: "none" };
+  }
 
   function pickClient(clients) {
     var i, pkg;
@@ -28,8 +43,10 @@
   }
 
   function parse(text) {
+    if (typeof text === "string" && text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
     if (typeof text !== "string" || !text.trim()) { return fail("empty", "Choose a google-services.json file or paste its contents first."); }
-    if (!checkSize(text.length)) { return fail("too_large", "That file is larger than 256 KB, so it is not a google-services.json."); }
+    if (text.charCodeAt(0) === 0xFEFF) { text = text.slice(1); }
+    if (!checkSize(byteLength(text))) { return fail("too_large", TOO_LARGE_MESSAGE); }
     var o;
     try { o = JSON.parse(text); } catch (e) { return fail("invalid_json", "That is not valid JSON. Paste the complete, unmodified google-services.json."); }
     if (isObj(o) && (o.type === "service_account" || o.private_key)) {
@@ -66,7 +83,8 @@
     return "Filled projectId " + options.projectId + " from google-services.json — review and press Save." + (warning ? " " + warning : "");
   }
 
-  var api = { parse: parse, successText: successText, checkSize: checkSize, PACKAGE: PACKAGE, MAX_BYTES: MAX_BYTES };
+  var api = { parse: parse, successText: successText, checkSize: checkSize, byteLength: byteLength, chooseSource: chooseSource,
+              PACKAGE: PACKAGE, MAX_BYTES: MAX_BYTES, TOO_LARGE_MESSAGE: TOO_LARGE_MESSAGE };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGGoogleServices = api; }
 })(this);

@@ -445,14 +445,14 @@ Body `{"to"}`. Sends synchronously. Rate limit 5 per 10 minutes. `200 {"ok":true
 
 ### `GET /api/v1/admin/fcm`
 
-Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","stored_ts":<unix seconds the stored key was saved>|null,"client_options":{projectId,applicationId,apiKey,gcmSenderId}|null}`.
-`source` is `db` for a key stored through the UI/API and `file` when it comes from the `FCM_SERVICE_ACCOUNT` file (no `stored_ts`). The key, client email and key id are never returned.
+Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","service_account_project_id" (the service account's `project_id`, same value; the UI warns when it differs from `client_options.projectId`),"stored_ts":<unix seconds the stored key was saved>|null,"client_options":{projectId,applicationId,apiKey,gcmSenderId}|null,"last_check":{"ok","ts","error"?}|null}`.
+`last_check` is the result of the latest validation (a successful `PUT` of a key or `reinit` gives `{"ok":true,"ts"}`, a failed `reinit` gives `{"ok":false,"ts","error"}`; `null` when unknown, after a reset or a server restart). `source` is `db` for a key stored through the UI/API and `file` when it comes from the `FCM_SERVICE_ACCOUNT` file (no `stored_ts`). The key, client email and key id are never returned.
 
 ### `PUT /api/v1/admin/fcm`
 
 Body `{"service_account": <JSON object or JSON string>, "client_options": {projectId, applicationId, apiKey, gcmSenderId}}`
-(either or both). The service account is validated by minting a token, then stored encrypted. `200` status;
-`422 invalid_service_account | wrong_file_google_services | wrong_file_oauth_client | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound:
+(either or both). Rate limit 10 per minute per administrator (`429`). The service account is validated by minting a token, then stored encrypted. `200` status;
+`422 invalid_service_account | wrong_file_google_services | wrong_file_oauth_client | invalid_client_options | nothing_to_update`. Validation contacts Google with a 15 s bound (each HTTP call to Google also has a 10 s timeout):
 `504 network_timeout` (nothing stored) or `502 network_error` when Google cannot be reached; `detail` is a readable message with no secrets.
 
 Wrong-file detection (checked before anything else, nothing stored, no file content echoed): a JSON with `project_info` and

@@ -33,9 +33,7 @@ def test_reinit_success_mints_token_again_and_audits(tmp_path, clock):
     ns = app.extensions["smsgw"]
     c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
     mints = []
-    ns.fcm._factory = lambda info: (lambda: mints.append(1) or "tok")
-    ns.fcm.invalidate()
-    clock.advance(30) if hasattr(clock, "advance") else None
+    ns.fcm.set_token_source_factory(lambda info: (lambda: mints.append(1) or "tok"))
     r = c.post("/api/v1/admin/fcm/reinit", headers=csrf)
     assert r.status_code == 200, r.json
     assert r.json["ok"] is True and r.json["project_id"] == "proj-1" and isinstance(r.json["checked_ts"], int)
@@ -66,8 +64,7 @@ def test_reinit_token_failure_is_readable_and_secret_free(tmp_path, clock):
         def src():
             raise RuntimeError("boom " + PRIV)
         return src
-    ns.fcm._factory = bad
-    ns.fcm.invalidate()
+    ns.fcm.set_token_source_factory(bad)
     r = c.post("/api/v1/admin/fcm/reinit", headers=csrf)
     assert r.status_code == 422 and r.json["ok"] is False and r.json["error"]
     assert PRIV not in r.get_data(as_text=True)
@@ -79,8 +76,7 @@ def test_reinit_times_out_with_504(tmp_path, clock, monkeypatch):
     app, c, csrf = _no_file_env(tmp_path, clock)
     ns = app.extensions["smsgw"]
     c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
-    ns.fcm._factory = lambda info: (lambda: time.sleep(2) or "tok")
-    ns.fcm.invalidate()
+    ns.fcm.set_token_source_factory(lambda info: (lambda: time.sleep(2) or "tok"))
     t = time.time()
     r = c.post("/api/v1/admin/fcm/reinit", headers=csrf)
     assert time.time() - t < 1.5
@@ -136,7 +132,7 @@ def test_reset_default_clears_options_and_audits_without_values(tmp_path, clock)
     ent = [e for e in _audit(c) if e["action"] == "settings.fcm.delete"]
     assert len(ent) == 1
     text = json.dumps(ent)
-    assert PRIV not in text and "proj-1" not in text and "AIza" not in text
+    assert PRIV not in text and "proj-1" not in text and "FIXTURE-PUBLIC-KEY" not in text
 
 
 def test_reset_on_file_source_keeps_file_config(env):
@@ -150,3 +146,105 @@ def test_bad_key_message_is_specific(tmp_path, clock):
     ns = app.extensions["smsgw"]
     r = c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": {**GOOD_SA, "project_id": ""}})
     assert r.status_code == 422 and "project_id" in r.json["detail"]
+
+
+# ---------------- Task 26: last_check, project ids, rate limit, timeouts, wording ----------------
+def _failing(info):
+    def src():
+        raise RuntimeError("boom " + PRIV)
+    return src
+
+
+def test_failed_reinit_is_remembered_in_get_and_success_clears_it(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    ns = app.extensions["smsgw"]
+    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
+    assert c.get("/api/v1/admin/fcm").json["last_check"] == {"ok": True, "ts": int(clock())}
+    ns.fcm.set_token_source_factory(_failing)
+    r = c.post("/api/v1/admin/fcm/reinit", headers=csrf)
+    assert r.status_code == 422
+    j = c.get("/api/v1/admin/fcm").json
+    lc = j["last_check"]
+    assert lc["ok"] is False and lc["error"] and isinstance(lc["ts"], int)
+    assert PRIV not in json.dumps(j)
+    ns.fcm.set_token_source_factory(lambda info: (lambda: "tok"))
+    assert c.post("/api/v1/admin/fcm/reinit", headers=csrf).status_code == 200
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["last_check"]["ok"] is True and "error" not in j["last_check"]
+
+
+def test_last_check_is_cleared_by_a_new_put_and_by_reset(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    ns = app.extensions["smsgw"]
+    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
+    ns.fcm.set_token_source_factory(_failing)
+    c.post("/api/v1/admin/fcm/reinit", headers=csrf)
+    assert c.get("/api/v1/admin/fcm").json["last_check"]["ok"] is False
+    ns.fcm.set_token_source_factory(lambda info: (lambda: "tok"))
+    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
+    assert c.get("/api/v1/admin/fcm").json["last_check"]["ok"] is True
+    c.delete("/api/v1/admin/fcm", headers=csrf)
+    assert c.get("/api/v1/admin/fcm").json["last_check"] is None
+
+
+def test_last_check_absent_when_unconfigured(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["last_check"] is None and j["service_account_project_id"] is None
+
+
+def test_get_exposes_service_account_project_id_and_nothing_else_secret(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    c.put("/api/v1/admin/fcm", headers=csrf, json={"service_account": GOOD_SA})
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["service_account_project_id"] == "proj-1"
+    assert set(j) == {"configured", "source", "stored_ts", "project_id", "service_account_project_id",
+                      "client_options", "last_check"}
+    assert "svc@" not in json.dumps(j) and PRIV not in json.dumps(j)
+
+
+def test_put_is_rate_limited(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    codes = [c.put("/api/v1/admin/fcm", headers=csrf, json={"client_options": OPTS}).status_code for _ in range(12)]
+    assert codes[:10] == [200] * 10 and 429 in codes
+
+
+def test_google_token_http_timeout_is_short_and_explicit():
+    from smsgw import fcm
+    assert fcm.TOKEN_HTTP_TIMEOUT_S == 10
+    seen = {}
+
+    class Resp:
+        status_code, headers, content = 200, {}, b"{}"
+
+    class Sess:
+        def close(self):
+            pass
+
+        def request(self, method, url, **kw):
+            seen.update(kw)
+            return Resp()
+    req = fcm.bounded_request(Sess())
+    req("https://oauth2.googleapis.com/token", method="POST", body=b"x", headers={})
+    assert seen["timeout"] == 10
+    req("https://oauth2.googleapis.com/token", method="POST", body=b"x", headers={}, timeout=120)
+    assert seen["timeout"] == 10
+
+
+def test_provider_last_error_wording_is_accurate(tmp_path, clock):
+    app, c, csrf = _no_file_env(tmp_path, clock)
+    ns = app.extensions["smsgw"]
+    repo = ns.repos.settings
+    repo.set("fcm_service_account", "!!!not-base64!!!")
+    ns.fcm.invalidate()
+    assert ns.fcm.get() is None
+    assert "decrypt" in ns.fcm.last_error and "OAuth" not in ns.fcm.last_error
+    # decryptable but missing fields
+    import base64
+    blob = ns.services.crypto.encrypt(json.dumps({"type": "service_account", "project_id": "p"}).encode(), b"fcm_service_account")
+    repo.set("fcm_service_account", base64.b64encode(blob).decode())
+    ns.fcm.invalidate()
+    assert ns.fcm.get() is None
+    assert "missing" in ns.fcm.last_error and "private_key" in ns.fcm.last_error and "OAuth" not in ns.fcm.last_error
+    j = c.get("/api/v1/admin/fcm").json
+    assert j["configured"] is False

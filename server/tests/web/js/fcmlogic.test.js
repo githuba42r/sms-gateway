@@ -61,3 +61,33 @@ test("withTimeout resolves to the result or to a timeout marker", async () => {
   const t = await L.withTimeout(new Promise(() => {}), 5, timers2);
   assert.deepStrictEqual(t, { timedOut: true });
 });
+
+// ---- Task 26 ----
+test("Step 1 fields are only filled on first load, after a save, after a clearing reset and after Load", () => {
+  ["load", "optionsSaved", "resetCleared"].forEach((r) => assert.strictEqual(L.shouldFillOptions(r), true, r));
+  ["keyValidated", "reinit", "resetKept", "statusRefresh", undefined].forEach((r) => assert.strictEqual(L.shouldFillOptions(r), false, String(r)));
+});
+
+test("reset view: card shown when a key or client options are stored; disabled only for a file with nothing else", () => {
+  const opts = { projectId: "p-12345", applicationId: "a", apiKey: "k", gcmSenderId: "1" };
+  let v = L.viewModel({ configured: false, source: null, client_options: opts });
+  assert.strictEqual(v.showReset, true); assert.strictEqual(v.resetDisabled, false);
+  v = L.viewModel({ configured: true, source: "db", project_id: "p", client_options: null });
+  assert.strictEqual(v.showReset, true); assert.strictEqual(v.resetDisabled, false);
+  v = L.viewModel({ configured: true, source: "file", project_id: "p", client_options: opts });
+  assert.strictEqual(v.showReset, true); assert.strictEqual(v.resetDisabled, false);
+  v = L.viewModel({ configured: true, source: "file", project_id: "p", client_options: null });
+  assert.strictEqual(v.resetDisabled, true);
+  v = L.viewModel({ configured: false, source: null, client_options: null });
+  assert.strictEqual(v.showReset, false);
+});
+
+test("reset choice maps to the request: keep (default) or also clear client options", () => {
+  assert.strictEqual(L.RESET_DEFAULT, "keep");
+  assert.strictEqual(L.resetPath("keep"), "/api/v1/admin/fcm?keep_client_options=1");
+  assert.strictEqual(L.resetPath("clear"), "/api/v1/admin/fcm");
+  assert.strictEqual(L.resetPath("anything else"), "/api/v1/admin/fcm?keep_client_options=1");   // safe default
+  assert.match(L.resetDoneText("keep", false), /client options kept/);
+  assert.match(L.resetDoneText("clear", false), /client options cleared/);
+  assert.match(L.resetDoneText("keep", true), /FCM_SERVICE_ACCOUNT file/);
+});

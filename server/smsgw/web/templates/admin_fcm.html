@@ -25,7 +25,7 @@
   <li>Click the <strong>gear icon</strong> (top left, next to <em>Project Overview</em>) &rarr; <strong>Project settings</strong> &rarr; the <strong>General</strong> tab.</li>
   <li>Scroll down to the <strong>Your apps</strong> card and select the Android app. <strong>No Android app listed?</strong> Press <em>Add app</em> &rarr; Android, enter the package name <code>com.a42r.smsgateway</code>, then skip the remaining wizard screens (Next, Next, Continue to console).</li>
   <li>In that app's card press the <strong><code>google-services.json</code></strong> button to download the file.</li>
-  <li>Back here, choose that file below (or paste its contents) and press <em>Load from google-services.json</em>. Your browser reads it and fills the four fields; nothing else leaves your browser.</li>
+  <li>Back here, choose the file below &mdash; it loads at once &mdash; or paste its contents and press <em>Load</em>. Your browser reads it and fills the four fields; nothing else leaves your browser. (Pressing <em>Load</em> with the paste box empty simply re-reads the file you chose.)</li>
   <li>Check the values and press <em>Save client options</em>.</li>
 </ol>
 <div id="gs-load">
@@ -44,6 +44,7 @@
   <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
 </form>
 <p class="done-when" id="step1-done" role="status" aria-live="polite">You're done when: &ldquo;Client options saved &mdash; project &lt;projectId&gt;&rdquo; shows here.</p>
+<p class="inline-status error" id="project-warning" role="status" aria-live="polite" hidden></p>
 </section>
 
 <section class="card step" id="step-2">
@@ -61,7 +62,7 @@
 <h3>Route B &mdash; Google Cloud console (use if the button is missing, greyed out, or says &ldquo;key creation is disabled&rdquo;)</h3>
 <ol>
   <li>Open <a id="lnk-cloud" href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">Google Cloud console &rarr; IAM &amp; Admin &rarr; Service Accounts</a> and check the project selector at the top shows your project.</li>
-  <li>Click the account whose email starts <code>firebase-adminsdk-</code> (the other one, if you see two, is not the right one).</li>
+  <li>Click the account whose email starts <code>firebase-adminsdk-</code> (any account whose email does not start <code>firebase-adminsdk-</code> is not the right one).</li>
   <li>Open the <strong>Keys</strong> tab &rarr; <strong>Add key</strong> &rarr; <strong>Create new key</strong> &rarr; choose <strong>JSON</strong> &rarr; <strong>Create</strong>. A <code>.json</code> file downloads.</li>
 </ol>
 <div class="note-box">
@@ -79,9 +80,8 @@
     <label>Service account <textarea id="sa-summary" rows="3" readonly spellcheck="false"></textarea></label>
     <div class="row">
       <button type="button" id="sa-reinit">Re-initialise</button>
-      <button type="button" id="sa-reset" class="danger">Reset</button>
     </div>
-    <p class="muted" id="sa-reset-note" hidden></p>
+    <p class="muted">To remove the stored key, or start over, use <a href="#reset-card">Reset Firebase configuration</a> at the bottom of this page.</p>
   </div>
   <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
   <button type="button" id="sa-use-gs" hidden>Use it for Client options</button>
@@ -103,10 +103,23 @@
 </details>
 </section>
 
-<section class="card">
-<h2>Remove Firebase configuration</h2>
-<p>Deletes the stored service account and client options. The server keeps running, but sending messages returns <code>503 push_unavailable</code> and phones cannot be woken until Firebase is configured again.</p>
-<button id="fcm-remove" type="button" class="danger">Remove Firebase configuration</button>
+<section class="card" id="reset-card" hidden>
+<h2>Reset Firebase configuration</h2>
+<p>Deletes the stored service account and, if you choose, the client options too. The server keeps running, but sending messages returns <code>503 push_unavailable</code> and phones cannot be woken until Firebase is configured again.</p>
+<p class="muted" id="reset-note" hidden></p>
+<button type="button" id="reset-open" class="danger">Reset&hellip;</button>
+<div id="reset-panel" hidden>
+  <fieldset>
+    <legend>What should Reset remove?</legend>
+    <label class="inline"><input type="radio" name="reset-choice" value="keep" checked> Keep client options (remove only the stored service-account key)</label>
+    <label class="inline"><input type="radio" name="reset-choice" value="clear"> Also clear client options (projectId, applicationId, apiKey, gcmSenderId)</label>
+  </fieldset>
+  <div class="row">
+    <button type="button" id="reset-confirm" class="danger">Reset</button>
+    <button type="button" id="reset-cancel">Cancel</button>
+  </div>
+</div>
+<p class="inline-status" id="reset-status" role="status" aria-live="polite"><span class="spinner" id="reset-spin" hidden></span><span id="reset-status-text"></span></p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>

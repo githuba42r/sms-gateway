@@ -5,7 +5,7 @@ from e2e_helpers import SA
 
 PRIV = "-----PRIVATE-KEY-MARKER-----"
 GOOD_SA = {**SA, "private_key": PRIV, "client_email": "svc@proj-1.iam.gserviceaccount.com"}
-OPTS = {"projectId": "proj-1", "applicationId": "1:123:android:abc", "apiKey": "AIza-public",
+OPTS = {"projectId": "proj-1", "applicationId": "1:123:android:abc", "apiKey": "FIXTURE-PUBLIC-KEY",
         "gcmSenderId": "123"}
 
 

@@ -97,7 +97,9 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         return {"configured": client is not None, "source": source if client is not None else None,
                 "stored_ts": stored_ts if client is not None else None,
                 "project_id": client.project_id if client is not None else None,
-                "client_options": opts}
+                "service_account_project_id": client.project_id if client is not None else None,
+                "client_options": opts,
+                "last_check": dict(fcm.last_check) if (client is not None and fcm.last_check) else None}
 
     def _sa_error(e: ServiceAccountError, ok_key: bool = True):
         """422 for a bad key, 504 for a timeout, 502 for an unreachable Google. Messages hold no secrets."""
@@ -115,6 +117,7 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
     @bp.put("/api/v1/admin/fcm")
     def put_fcm():
         _admin()
+        rate_limit(services, f"fcmput:acct:{g.account.id}", 10, 60)
         b = _body()
         sa, opts = b.get("service_account"), b.get("client_options")
         if sa is None and opts is None:
@@ -158,6 +161,7 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
             repos.settings.set(SETTING_KEY, base64.b64encode(blob).decode())
             repos.settings.set(STORED_TS_KEY, str(int(services.now())))
             fcm.invalidate()
+            fcm.record_check(True, int(services.now()))      # the key was just validated with Google
         if clean is not None:
             repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
         services.audit.record(g.account.id, "settings.fcm.update", "settings", "fcm",
@@ -172,8 +176,10 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         try:
             client = fcm.check(VALIDATE_TIMEOUT_S)
         except ServiceAccountError as e:
+            fcm.record_check(False, int(services.now()), str(e))
             services.audit.record(g.account.id, "settings.fcm.reinit", "settings", "fcm", "result=failed")
             return _sa_error(e)
+        fcm.record_check(True, int(services.now()))
         services.audit.record(g.account.id, "settings.fcm.reinit", "settings", "fcm", "result=ok")
         return jsonify(ok=True, project_id=client.project_id, checked_ts=int(services.now()))
 
@@ -187,6 +193,7 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         if not keep:
             repos.settings.delete(CLIENT_OPTIONS_KEY)
         fcm.invalidate()
+        fcm.last_check = None
         services.audit.record(g.account.id, "settings.fcm.delete", "settings", "fcm",
                               "fields=service_account" + ("" if keep else ",client_options"))
         return jsonify(_status())     # source "file" if FCM_SERVICE_ACCOUNT still points at a file

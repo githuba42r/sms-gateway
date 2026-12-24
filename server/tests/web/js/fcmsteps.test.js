@@ -10,11 +10,11 @@ const GENERIC = {
 };
 
 test("valid project id builds the three deep links", () => {
-  const l = S.deepLinks("example-project-id");
+  const l = S.deepLinks("example-project-0000");
   assert.strictEqual(l.specific, true);
-  assert.strictEqual(l.firebase, "https://console.firebase.google.com/project/example-project-id/settings/serviceaccounts/adminsdk");
-  assert.strictEqual(l.cloud, "https://console.cloud.google.com/iam-admin/serviceaccounts?project=example-project-id");
-  assert.strictEqual(l.fcmApi, "https://console.cloud.google.com/apis/library/fcm.googleapis.com?project=example-project-id");
+  assert.strictEqual(l.firebase, "https://console.firebase.google.com/project/example-project-0000/settings/serviceaccounts/adminsdk");
+  assert.strictEqual(l.cloud, "https://console.cloud.google.com/iam-admin/serviceaccounts?project=example-project-0000");
+  assert.strictEqual(l.fcmApi, "https://console.cloud.google.com/apis/library/fcm.googleapis.com?project=example-project-0000");
 });
 
 test("invalid or hostile project ids fall back to the generic links", () => {
@@ -84,4 +84,46 @@ test("read-only configured (after reload) and file-sourced", () => {
 test("hostile project id in status is not turned into a specific link", () => {
   const v = S.stepsView({ configured: false, client_options: Object.assign({}, OPTS, { projectId: "x;y/z w" }) }, {});
   assert.strictEqual(v.links.specific, false);
+});
+
+// ---- Task 26 ----
+const SAOK = { configured: true, source: "db", project_id: "p-12345", client_options: OPTS };
+
+test("a failed last check turns the Step 2 line red and not-done", () => {
+  const v = S.stepsView({ ...SAOK, last_check: { ok: false, ts: 1700000000, error: "Google rejected the key" } }, { fmt: (t) => "T" + t });
+  assert.strictEqual(v.step2.done, false);
+  assert.strictEqual(v.step2.failed, true);
+  assert.match(v.step2.text, /^✗ /);
+  assert.match(v.step2.text, /Google rejected the key/);
+  assert.match(v.step2.text, /T1700000000/);
+  assert.match(v.step2.text, /Re-initialise/);
+  assert.strictEqual(v.allDone, false);
+  assert.doesNotMatch(v.step2.text, /Key stored and validated/);
+  assert.doesNotMatch(v.overall, /^Configured: yes\. Press Re-initialise to confirm.*complete/);
+});
+
+test("an ok or missing last check keeps the green line", () => {
+  assert.match(S.stepsView({ ...SAOK, last_check: { ok: true, ts: 1 } }, {}).step2.text, /Key stored and validated/);
+  assert.match(S.stepsView({ ...SAOK, last_check: null }, {}).step2.text, /Key stored and validated/);
+  assert.strictEqual(S.stepsView({ ...SAOK, last_check: null }, {}).step2.failed, false);
+});
+
+test("project mismatch between client options and service account gives an inline, non-blocking warning", () => {
+  const v = S.stepsView({ ...SAOK, project_id: "other-proj-9", service_account_project_id: "other-proj-9" }, {});
+  assert.match(v.warning, /p-12345/); assert.match(v.warning, /other-proj-9/);
+  assert.strictEqual(v.allDone, true);
+  assert.strictEqual(S.stepsView(SAOK, {}).warning, "");
+  assert.strictEqual(S.stepsView({ configured: false, client_options: OPTS }, {}).warning, "");
+});
+
+test("deep links fall back to whichever project id is valid", () => {
+  const bad = { ...OPTS, projectId: "A;b" };
+  let v = S.stepsView({ ...SAOK, client_options: bad }, {});
+  assert.strictEqual(v.projectId, "p-12345"); assert.strictEqual(v.links.specific, true);   // service account project
+  v = S.stepsView({ configured: true, source: "db", project_id: "BAD ID", client_options: OPTS }, {});
+  assert.strictEqual(v.projectId, "p-12345"); assert.strictEqual(v.links.specific, true);   // client options project
+  v = S.stepsView({ configured: true, source: "db", project_id: "BAD ID", client_options: bad }, {});
+  assert.strictEqual(v.links.specific, false);
+  v = S.stepsView({ ...SAOK, project_id: "other-proj-9" }, {});
+  assert.strictEqual(v.projectId, "p-12345");        // both valid and different: the client options project (what phones use)
 });

@@ -7,13 +7,17 @@
 
   function viewModel(s, fmt) {
     var f = fmt || function (ts) { return new Date(ts * 1000).toLocaleString(); };
+    var hasOptions = !!(s.client_options && s.client_options.projectId);
     var v = { configured: !!s.configured, source: s.source || null, projectId: s.project_id || null,
-              showUpload: !s.configured, showReinit: !!s.configured, showReset: !!s.configured,
-              resetDisabled: false, resetNote: "", summary: "" };
+              showUpload: !s.configured, showReinit: !!s.configured,
+              showReset: !!s.configured || hasOptions, resetDisabled: false, resetNote: "", summary: "" };
     if (!s.configured) { return v; }
     if (s.source === "file") {
-      v.resetDisabled = true;
-      v.resetNote = "Configured from the FCM_SERVICE_ACCOUNT file on the server; it cannot be removed here. Unset it and restart the server to remove it.";
+      // A file-sourced key is read-only here; only client options (if any) can be reset from the UI.
+      v.resetDisabled = !hasOptions;
+      v.resetNote = hasOptions
+        ? "The service account comes from the FCM_SERVICE_ACCOUNT file on the server; Reset clears the client options only. To change the key, edit the file or unset the variable and restart the server."
+        : "Configured from the FCM_SERVICE_ACCOUNT file on the server; it cannot be removed here. To change it, edit the file (or unset FCM_SERVICE_ACCOUNT) and restart the server.";
       v.summary = "Service account loaded from the server's FCM_SERVICE_ACCOUNT file — project " + v.projectId;
     } else {
       v.summary = "Service account stored (encrypted) — project " + v.projectId +
@@ -56,7 +60,20 @@
     });
   }
 
-  var api = { viewModel: viewModel, initial: initial, step: step, statusText: statusText,
+  // The Step 1 fields are only (re)filled from the server on first load, after a successful options save and after a
+  // Reset that cleared them; every other refresh must leave what the person typed untouched.
+  function shouldFillOptions(reason) { return reason === "load" || reason === "optionsSaved" || reason === "resetCleared"; }
+
+  var RESET_DEFAULT = "keep";
+  function resetPath(choice) { return "/api/v1/admin/fcm" + (choice === "clear" ? "" : "?keep_client_options=1"); }
+  function resetDoneText(choice, stillConfigured) {
+    if (stillConfigured) { return "Stored key removed, but push is still configured from the FCM_SERVICE_ACCOUNT file."; }
+    return "Reset done: stored key removed, " + (choice === "clear" ? "client options cleared" : "client options kept") +
+      ". Paste or upload a new key to configure Firebase again.";
+  }
+
+  var api = { shouldFillOptions: shouldFillOptions, RESET_DEFAULT: RESET_DEFAULT, resetPath: resetPath,
+              resetDoneText: resetDoneText, viewModel: viewModel, initial: initial, step: step, statusText: statusText,
               successMessage: successMessage, withTimeout: withTimeout, TIMEOUT_TEXT: TIMEOUT_TEXT };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGFcmLogic = api; }

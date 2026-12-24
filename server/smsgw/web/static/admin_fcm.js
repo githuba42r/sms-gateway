@@ -21,7 +21,8 @@
       refresh: paint
     };
   }
-  var saStatus = Status("sa", ["sa-submit", "sa-reinit", "sa-reset"]);
+  var saStatus = Status("sa", ["sa-submit", "sa-reinit"]);
+  var resetStatus = Status("reset", ["reset-open", "reset-confirm", "reset-cancel"]);
   var optsStatus = Status("opts", ["opts-submit"]);
 
   // Sends the request under a client-side timeout and reports through the status region and the top flash.
@@ -52,11 +53,13 @@
   var WHEN = {};   // the static "You're done when ..." sentences from the page, shown until a step is done
   ["step1-done", "step2-done"].forEach(function (id) { WHEN[id] = $(id).textContent; });
   function renderSteps(s) {
-    var v = ST.stepsView(s, { validatedNow: validatedNow });
+    var v = ST.stepsView(s, { validatedNow: validatedNow, fmt: function (ts) { return SG.fmtTime(ts); } });
     [["step1-done", v.step1], ["step2-done", v.step2]].forEach(function (p) {
-      $(p[0]).textContent = p[1].done ? p[1].text : WHEN[p[0]];
-      $(p[0]).className = "done-when" + (p[1].done ? " ok" : "");
+      $(p[0]).textContent = p[1].done || p[1].failed ? p[1].text : WHEN[p[0]];
+      $(p[0]).className = "done-when" + (p[1].done ? " ok" : p[1].failed ? " error" : "");
     });
+    $("project-warning").textContent = v.warning;
+    $("project-warning").hidden = !v.warning;
     $("overall-status").textContent = v.overall;
     $("overall-status").className = "status-line" + (v.allDone ? " ok" : "");
     $("lnk-firebase").href = v.links.firebase;
@@ -65,7 +68,8 @@
     $("step2-links-note").hidden = v.links.specific;
   }
 
-  function render(s) {
+  // reason: why the page is refreshing; only "load", "optionsSaved" and "resetCleared" may overwrite the Step 1 fields.
+  function render(s, reason) {
     var v = L.viewModel(s, function (ts) { return SG.fmtTime(ts); });
     $("fcm-configured").textContent = s.configured ? "yes" : "no";
     $("fcm-project").textContent = s.project_id || "-";
@@ -74,19 +78,26 @@
     $("sa-done").hidden = !v.configured;
     $("sa-summary").value = v.summary;
     $("sa-reinit").hidden = !v.showReinit;
-    $("sa-reset").hidden = !v.showReset;
-    $("sa-reset").dataset.locked = v.resetDisabled ? "1" : "0";
-    $("sa-reset").disabled = v.resetDisabled;
-    $("sa-reset-note").hidden = !v.resetNote;
-    $("sa-reset-note").textContent = v.resetNote;
+    $("reset-card").hidden = !v.showReset;
+    $("reset-open").dataset.locked = v.resetDisabled ? "1" : "0";
+    $("reset-open").disabled = v.resetDisabled;
+    $("reset-note").hidden = !v.resetNote;
+    $("reset-note").textContent = v.resetNote;
+    if (v.resetDisabled) { $("reset-panel").hidden = true; }
     if (v.configured) { $("sa-text").value = ""; $("sa-file").value = ""; }   // never keep the secret in the page
-    var f = $("opts-form");
-    OPTS.forEach(function (k) { f[k].value = (s.client_options && s.client_options[k]) || ""; });
+    if (L.shouldFillOptions(reason)) {
+      var f = $("opts-form");
+      OPTS.forEach(function (k) { f[k].value = (s.client_options && s.client_options[k]) || ""; });
+    }
     renderSteps(s);
     saStatus.refresh();
+    resetStatus.refresh();
   }
 
-  SG.api("GET", "/api/v1/admin/fcm").then(function (r) { if (r.ok) { render(r.data); } });
+  function refreshStatus() {
+    return SG.api("GET", "/api/v1/admin/fcm").then(function (r) { if (r.ok) { render(r.data, "statusRefresh"); } });
+  }
+  SG.api("GET", "/api/v1/admin/fcm").then(function (r) { if (r.ok) { render(r.data, "load"); } });
 
   $("sa-file").addEventListener("change", function (e) {
     var file = e.target.files[0];
@@ -107,7 +118,7 @@
       return SG.api("PUT", "/api/v1/admin/fcm", { service_account: text });
     }, function (data) {
       validatedNow = true;
-      render(data);
+      render(data, "keyValidated");
       return L.successMessage(data.project_id, true);
     }, function (res) {
       // The pasted text is google-services.json: offer to reuse it client-side for Client options.
@@ -120,6 +131,7 @@
     $("gs-status").className = "inline-status" + (ok ? " ok" : " error");
     $("gs-status-text").textContent = (ok ? "\u2713 " : "") + text;
   }
+  var gsFileText = null;      // text of the google-services.json file chosen last (never sent anywhere)
   function applyGoogleServices(text) {
     var r = G.parse(text);
     if (!r.ok) { gsStatus(false, r.message); return false; }
@@ -131,11 +143,15 @@
   $("gs-file").addEventListener("change", function (e) {
     var file = e.target.files[0];
     if (!file) { return; }
-    if (!G.checkSize(file.size)) { gsStatus(false, G.parse("x".repeat(G.MAX_BYTES + 1)).message); return; }
-    file.text().then(function (t) { $("gs-text").value = ""; applyGoogleServices(t); },
-      function () { gsStatus(false, "Could not read that file."); });
+    if (!G.checkSize(file.size)) { gsFileText = null; gsStatus(false, G.TOO_LARGE_MESSAGE); return; }
+    file.text().then(function (t) { gsFileText = t; $("gs-text").value = ""; applyGoogleServices(t); },
+      function () { gsFileText = null; gsStatus(false, "Could not read that file."); });
   });
-  $("gs-apply").addEventListener("click", function () { applyGoogleServices($("gs-text").value); });
+  // Choosing a file loads it at once and empties the paste box, so the button re-reads that file when the box is empty.
+  $("gs-apply").addEventListener("click", function () {
+    var pick = G.chooseSource($("gs-text").value, gsFileText);
+    applyGoogleServices(pick.text);
+  });
   $("sa-use-gs").addEventListener("click", function () {
     var text = $("sa-text").value;
     if (applyGoogleServices(text)) {
@@ -148,21 +164,36 @@
   $("sa-reinit").addEventListener("click", function () {
     run(saStatus, "Re-initialising: validating the stored key with Google", function () {
       return SG.api("POST", "/api/v1/admin/fcm/reinit");
-    }, function (data) { return L.successMessage(data.project_id, false); });
+    }, function (data) {
+      validatedNow = true;
+      refreshStatus();
+      return L.successMessage(data.project_id, false);
+    }, function () {
+      validatedNow = false;
+      refreshStatus();        // GET now carries last_check {ok:false}: Step 2 turns red instead of staying green
+    });
   });
 
-  $("sa-reset").addEventListener("click", function () {
-    if (!window.confirm("Reset: delete the stored Firebase service account? Sending will stop working until you configure Firebase again.")) { return; }
-    var clear = window.confirm("Also clear the client options (projectId, applicationId, apiKey, gcmSenderId)?\n\nOK = clear them too. Cancel = keep them.");
-    run(saStatus, "Resetting", function () {
-      return SG.api("DELETE", "/api/v1/admin/fcm" + (clear ? "" : "?keep_client_options=1"));
+  // Reset: an in-page choice (no chained confirm dialogs); Cancel really aborts.
+  function resetChoice() {
+    var r = document.querySelector('input[name="reset-choice"]:checked');
+    return r ? r.value : L.RESET_DEFAULT;
+  }
+  $("reset-open").addEventListener("click", function () {
+    var keep = document.querySelector('input[name="reset-choice"][value="' + L.RESET_DEFAULT + '"]');
+    if (keep) { keep.checked = true; }
+    $("reset-panel").hidden = false;
+  });
+  $("reset-cancel").addEventListener("click", function () { $("reset-panel").hidden = true; });
+  $("reset-confirm").addEventListener("click", function () {
+    var choice = resetChoice();
+    run(resetStatus, "Resetting", function () {
+      return SG.api("DELETE", L.resetPath(choice));
     }, function (data) {
       validatedNow = false;
-      render(data);
-      return data.configured
-        ? "Stored key removed, but push is still configured from the FCM_SERVICE_ACCOUNT file."
-        : "Service account removed" + (clear ? " and client options cleared" : " (client options kept)") +
-          ". Paste or upload a new key to configure Firebase again.";
+      $("reset-panel").hidden = true;
+      render(data, choice === "clear" ? "resetCleared" : "resetKept");
+      return L.resetDoneText(choice, data.configured);
     });
   });
 
@@ -173,19 +204,9 @@
     run(optsStatus, "Saving client options", function () {
       return SG.api("PUT", "/api/v1/admin/fcm", { client_options: o });
     }, function (data) {
-      render(data);
+      render(data, "optionsSaved");
       return "Client options saved. New pairing QR codes include them.";
     });
   });
 
-  $("fcm-remove").addEventListener("click", function () {
-    if (!window.confirm("Remove the stored Firebase service account and client options? Sending will stop working until you configure Firebase again.")) { return; }
-    SG.api("DELETE", "/api/v1/admin/fcm").then(function (res) {
-      if (!res.ok) { return SG.flash(SG.errorText(res)); }
-      render(res.data);
-      SG.flash(res.data.configured
-        ? "Stored configuration removed. Push is still configured from the FCM_SERVICE_ACCOUNT file; unset it and restart to disable push."
-        : "Firebase configuration removed. Sending now returns 503 push_unavailable.", "ok");
-    });
-  });
 })();

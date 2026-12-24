@@ -35,14 +35,27 @@ def default_transport(url: str, headers: dict, json_body: dict) -> "tuple[int, d
     return r.status_code, body if isinstance(body, dict) else {}
 
 
-def google_token_source(info: dict) -> TokenSource:
+TOKEN_HTTP_TIMEOUT_S = 10      # google-auth's own default is 120 s: a timed-out validation would hold a thread that long
+
+
+def bounded_request(session=None):
+    """A google-auth transport Request whose HTTP calls never wait longer than TOKEN_HTTP_TIMEOUT_S."""
     from google.auth.transport.requests import Request
+
+    class _BoundedRequest(Request):
+        def __call__(self, url, method="GET", body=None, headers=None, timeout=None, **kwargs):
+            return super().__call__(url, method=method, body=body, headers=headers,
+                                    timeout=TOKEN_HTTP_TIMEOUT_S, **kwargs)
+    return _BoundedRequest(session)
+
+
+def google_token_source(info: dict) -> TokenSource:
     from google.oauth2 import service_account
     creds = service_account.Credentials.from_service_account_info(info, scopes=[SCOPE])
 
     def source() -> str:
         if not creds.valid:
-            creds.refresh(Request())
+            creds.refresh(bounded_request())
         return creds.token
 
     def invalidate() -> None:
@@ -229,6 +242,19 @@ def validate_service_account(src, token_source_factory: Callable[[dict], TokenSo
     mint_bounded(source, timeout_s)
 
 
+def _describe_load_error(stage: str, e: BaseException) -> str:
+    """Accurate, secret-free wording for a stored/configured key that cannot be turned into a client."""
+    if stage == "decrypt":
+        return ("the stored service account could not be decrypted or parsed (was the master key changed or the "
+                "data damaged?): upload the key again")
+    if stage == "fields":
+        return ("the service account is missing required fields (" + ", ".join(_REQUIRED) + "): download the key "
+                "again and store it")
+    if stage == "load":
+        return str(e) if isinstance(e, ValueError) else "the service account file could not be read"
+    return describe_mint_error(e).args[0]
+
+
 class FcmProvider:
     """Resolves the FcmClient: encrypted DB setting first, else configured file, else None."""
 
@@ -239,10 +265,22 @@ class FcmProvider:
         self._client: Optional[FcmClient] = None
         self._sig: object = object()  # sentinel: never equal to a real signature
         self.last_error: Optional[str] = None
+        self.last_check: Optional[dict] = None   # {ok, ts[, error]} of the latest validation; None = unknown
 
     def invalidate(self) -> None:
         self._sig = object()
         self._client = None
+
+    def set_token_source_factory(self, factory: Callable[[dict], TokenSource]) -> None:
+        """Public seam (tests, embedding): replace how tokens are minted and drop the cached client."""
+        self._factory = factory
+        self.invalidate()
+
+    def record_check(self, ok: bool, ts: int, error: Optional[str] = None) -> None:
+        """Remember the result of the last validation; a failure also drops the cached client."""
+        self.last_check = {"ok": True, "ts": ts} if ok else {"ok": False, "ts": ts, "error": error or "check failed"}
+        if not ok:
+            self.invalidate()
 
     def check(self, timeout_s: float = 15.0) -> FcmClient:
         """Drop the cache, rebuild the client from the stored key and mint a fresh token (bounded).
@@ -269,18 +307,22 @@ class FcmProvider:
         if sig is None:
             log.warning("fcm: no service account configured; doorbells disabled")
             return None
+        stage = "load"
         try:
             if raw:
+                stage = "decrypt"
                 blob = base64.b64decode(raw, validate=True)
                 info = json.loads(self._crypto.decrypt(blob, SETTING_KEY.encode()))
             else:
                 info = _load_info(path)
+            stage = "fields"
             missing = [k for k in _REQUIRED if not info.get(k)]
             if missing:
-                raise ValueError("missing fields")
+                raise ValueError("missing fields: " + ", ".join(missing))
+            stage = "key"
             self._client = FcmClient(info, self._transport, self._factory(info))
         except Exception as e:  # noqa: BLE001
-            self.last_error = describe_mint_error(e).args[0]
-            log.error("fcm: service account unusable (%s source): %s", sig[0], type(e).__name__)
+            self.last_error = _describe_load_error(stage, e)
+            log.error("fcm: service account unusable (%s source, %s): %s", sig[0], stage, type(e).__name__)
             self._client = None
         return self._client

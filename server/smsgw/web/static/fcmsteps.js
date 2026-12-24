@@ -32,7 +32,15 @@
     var co = s && s.client_options && typeof s.client_options.projectId === "string" ? s.client_options : null;
     var coProject = co && co.projectId ? co.projectId : null;
     var saProject = s && s.configured && s.project_id ? s.project_id : null;
-    var projectId = coProject || saProject || null;
+    // Links need a well-formed id: prefer the client options' project (what phones use), else the service account's.
+    var projectId = (validProjectId(coProject) ? coProject : null) || (validProjectId(saProject) ? saProject : null)
+      || coProject || saProject || null;
+    var fmt = c.fmt || function (ts) { return new Date(ts * 1000).toLocaleString(); };
+    var lc = s && s.configured && s.last_check ? s.last_check : null;
+    var warning = coProject && saProject && coProject !== saProject
+      ? "Warning: the client options say project " + coProject + " but the service account belongs to project " + saProject +
+        ". Phones and the server must use the same Firebase project; check which one is right (this does not block anything)."
+      : "";
 
     var step1 = coProject
       ? { done: true, text: "✓ Client options saved" + DASH + "project " + coProject }
@@ -40,7 +48,10 @@
 
     var step2;
     if (s && s.configured) {
-      if (s.source === "file") {
+      if (lc && lc.ok === false) {
+        step2 = { done: false, failed: true, text: "✗ Google did not accept the stored key at " + fmt(lc.ts) + ": " +
+          (lc.error || "check failed") + " Press Re-initialise to try again, or Reset and store a new key." };
+      } else if (s.source === "file") {
         step2 = { done: true, text: "✓ Key loaded from the server's FCM_SERVICE_ACCOUNT file" + DASH + "project " + saProject };
       } else if (c.validatedNow) {
         step2 = { done: true, text: "✓ Validated" + DASH + "Google accepted the key" + DASH + "project " + saProject };
@@ -50,13 +61,16 @@
     } else {
       step2 = { done: false, text: "Not done yet: paste or upload the service-account key and press Validate and store." };
     }
+    if (step2.failed === undefined) { step2.failed = false; }
 
     var allDone = step1.done && step2.done;
-    var overall = s && s.configured
+    var overall = s && s.configured && step2.failed
+      ? "A key is stored but the last check failed (see step 2). Press Re-initialise to try again."
+      : s && s.configured
       ? "Configured: yes. Press Re-initialise to confirm Google still accepts the key (a ✓ means setup is complete). " +
         "Pairing a phone to test sending comes later, with the Android app."
       : "Not configured yet. Complete step 1 and step 2.";
-    return { step1: step1, step2: step2, allDone: allDone, overall: overall, projectId: projectId, links: deepLinks(projectId) };
+    return { step1: step1, step2: step2, allDone: allDone, overall: overall, projectId: projectId, warning: warning, links: deepLinks(projectId) };
   }
 
   var api = { validProjectId: validProjectId, deepLinks: deepLinks, stepsView: stepsView };
