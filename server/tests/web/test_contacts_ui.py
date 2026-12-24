@@ -33,7 +33,7 @@ def test_combobox_aria_attributes_on_the_recipient_input(user_client):
     assert 'role="status"' in tag(html, "to-status") and 'aria-live="polite"' in tag(html, "to-status")
     assert 'role="alert"' in tag(html, "to-error")
     assert 'aria-label="Recipients"' in tag(html, "to-chips")
-    assert 'aria-live="polite"' in tag(html, "contacts-status")
+    assert 'id="contacts-status"' not in html                       # Task 52: no "Last synced" line / empty hint in the form
 
 
 def test_home_has_sync_and_forget_controls_with_unique_names(user_client):

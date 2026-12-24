@@ -1,0 +1,24 @@
+{# Task 52: the sender-side controls of every send form sit in a settings popover opened by an icon right of the form title.
+   settings_button()  the icon (aria-haspopup=dialog, aria-expanded; static/popover.js shows the popup and moves focus into it)
+   settings_status()  ALWAYS-visible, outside the popup: the "Sending from <phone>" hint (default phone unavailable) and the
+                      "Device: X · SIM: Y" summary of non-default choices (filled by static/composeadv.js via compose.js)
+   settings_popup()   the popup: Device + SIM; a caller block (home page: contacts sync / forget) is placed inside it #}
+{% from "_macros.html" import icon_button %}
+{% macro settings_button() -%}
+{{ icon_button("adv-btn", "settings", "Advanced settings", kind="subtle", cls="adv-btn", extra_attrs={"aria-haspopup": "dialog", "aria-expanded": "false", "aria-controls": "adv-pop", "aria-describedby": "adv-summary", "data-popover": "adv-pop", "data-popover-focus": "1", "hidden": true}) }}
+{%- endmacro %}
+{% macro settings_status() -%}
+<p class="muted small adv-hint" id="adv-hint" role="status" hidden><span id="adv-hint-text"></span> <a href="#adv-pop" id="adv-change">Change</a></p>
+<p class="muted small adv-summary" id="adv-summary" hidden></p>
+{%- endmacro %}
+{% macro settings_popup() -%}
+<div class="pop adv-pop" id="adv-pop" role="dialog" aria-labelledby="adv-pop-title" tabindex="-1">
+  <div class="pop-head"><h3 id="adv-pop-title">Advanced settings</h3>
+    {{ icon_button("adv-close", "x", "Close advanced settings", kind="subtle", extra_attrs={"data-popover-close": "1"}) }}</div>
+  <div class="row">
+    <label>Device <select name="device" id="device"></select></label>
+    <label>SIM <select name="sim" id="sim"></select></label>
+  </div>
+  {{ caller() if caller is defined else "" }}
+</div>
+{%- endmacro %}

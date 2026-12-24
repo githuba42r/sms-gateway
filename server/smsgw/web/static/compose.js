@@ -1,7 +1,7 @@
 // Compose box: device + SIM pickers (defaults from account/device), posts /api/v1/messages.
 (function () {
   "use strict";
-  var SG = window.SG, devices = [];
+  var SG = window.SG, devices = [], deviceTouched = false;
   var TERMINAL = { delivered: 1, failed: 1, expired: 1, unknown: 1 };
 
   function simLabel(s) {
@@ -24,7 +24,7 @@
     if (pick !== null && pick !== undefined) { sel.value = String(pick); }
   }
 
-  var Guard = window.SGComposeGuard;
+  var Guard = window.SGComposeGuard, Adv = window.SGComposeAdv;
 
   function selectedDeviceId() { var el = document.getElementById("device"); return el ? el.value : ""; }
 
@@ -39,20 +39,34 @@
     return g;
   }
 
+  // Task 52: the "Sending from <phone>" hint (only when the default phone is unavailable) and the summary of the user's changes sit
+  // outside the collapsed Advanced settings region, so the choice in effect is never hidden.
+  function paintAdvanced() {
+    var h = Adv.hint(devices, selectedDeviceId());
+    document.getElementById("adv-hint-text").textContent = SG.clean(h.text);
+    document.getElementById("adv-hint").hidden = !h.show;
+    var simSel = document.getElementById("sim"), opt = simSel.options[simSel.selectedIndex];
+    var s = Adv.summary(devices, selectedDeviceId(), simSel.value, opt ? opt.textContent : "Phone default");
+    var el = document.getElementById("adv-summary");
+    el.textContent = s.show ? SG.clean(s.text) : "";
+    el.hidden = !s.show;
+    document.getElementById("adv-btn").classList.toggle("has-changes", s.show);
+  }
+
   function renderDevices(keep) {
     var sel = SG.clear(document.getElementById("device"));
     if (!devices.length) { sel.appendChild(SG.el("option", { value: "", text: "No devices paired" })); }
     devices.forEach(function (d) {
       sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) + " (" + d.status + ")" }));
     });
-    var def = devices.filter(function (d) { return d.is_default; })[0] || devices[0];
     var kept = keep && devices.filter(function (d) { return d.id === keep.device; })[0];
-    if (kept) { sel.value = kept.id; } else if (def) { sel.value = def.id; }
+    if (devices.length) { sel.value = Adv.pickDevice(devices, kept ? kept.id : "", deviceTouched); }
     fillSims();
-    if (kept && keep.sim !== "" && Array.prototype.some.call(document.getElementById("sim").options, function (o) { return o.value === keep.sim; })) {
+    if (kept && kept.id === sel.value && keep.sim !== "" && Array.prototype.some.call(document.getElementById("sim").options, function (o) { return o.value === keep.sim; })) {
       document.getElementById("sim").value = keep.sim;
     }
     applyGuard();
+    paintAdvanced();
   }
 
   // keep=true (a refresh): the user's device and SIM choice survives the rebuild.
@@ -69,7 +83,10 @@
   // device list loaded; opts.onJob(job, text): called per queued job.
   function mount(opts) {
     var form = document.getElementById("compose");
-    document.getElementById("device").addEventListener("change", function () { fillSims(); applyGuard(); });
+    document.getElementById("device").addEventListener("change", function () { deviceTouched = true; fillSims(); applyGuard(); paintAdvanced(); });
+    document.getElementById("sim").addEventListener("change", paintAdvanced);
+    // "Change" next to the hint opens the Advanced settings popup (focus moves to the Device picker).
+    document.getElementById("adv-change").addEventListener("click", function (ev) { ev.preventDefault(); window.SGPopover.open("adv-btn"); });
     loadDevices().then(function () { if (opts.onDevices) { opts.onDevices(devices); } });
     // Live: every 30 s while visible, on focus, and (when Task 48's stream is present) on device events.
     function refresh() { loadDevices(true).then(function () { if (opts.onDevices) { opts.onDevices(devices); } }); }

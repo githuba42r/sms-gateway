@@ -15,7 +15,7 @@
   function mount(opts) {
     opts = opts || {};
     var input = $("to"), listbox = $("to-listbox"), chipsEl = $("to-chips"), statusEl = $("to-status"), errEl = $("to-error"),
-        noteEl = $("contacts-note"), lineEl = $("contacts-status"), syncBtn = $("contacts-sync"), menu = $("contacts-sync-menu"),
+        noteEl = $("contacts-note"), syncBtn = $("contacts-sync"), menu = $("contacts-sync-menu"),
         forgetOpen = $("contacts-forget-reset-open");
     var chips = C.createChips(C.MAX_RECIPIENTS);
     var store = C.createStore({ fetchPage: function (q) { return SG.api("GET", "/api/v1/contacts" + q); } });
@@ -30,11 +30,8 @@
     function note(text, kind) {
       noteEl.textContent = text || ""; noteEl.className = "muted small contacts-note" + (kind ? " " + kind : "");
     }
-    function paintStatus() {
-      var names = {};
-      devices.forEach(function (d) { names[d.id] = SG.clean(d.name); });
-      lineEl.textContent = C.statusLines(store.synced(), names).join(" | ");
-    }
+    // Task 52: the "Last synced" line and the empty-state hint are gone from the send form (the Devices page still shows them);
+    // only the result of a sync / forget the user just asked for is announced, inside the Advanced settings region.
 
     // ---- listbox ----
     function setExpanded(v) { input.setAttribute("aria-expanded", v ? "true" : "false"); listbox.hidden = !v; }
@@ -132,7 +129,7 @@
     input.addEventListener("focus", function () {
       if (!loadStarted) {      // lazy: the first focus loads every page once, in memory only
         loadStarted = true;
-        store.ensureLoaded().then(function () { paintStatus(); update(); });
+        store.ensureLoaded().then(function () { update(); });
       }
     });
     input.addEventListener("input", function () {
@@ -181,7 +178,7 @@
     function syncOne(d, btn) {
       note("");
       return P.syncDevice({ device: d, button: btn, note: note, onFinished: function () {
-        store.reload().then(function () { paintStatus(); update(); });
+        store.reload().then(function () { update(); });
       } });
     }
     function paintSyncControl() {
@@ -219,16 +216,13 @@
     if (forget && forgetOpen) {
       forgetOpen.addEventListener("click", function () {
         forget.open({ scope: "all your devices", request: { method: "DELETE", path: "/api/v1/contacts" }, restoreFocus: forgetOpen,
-                      onDone: function () { store.forgetLocal(); closeList(); results = []; paintStatus(); note("Synced contacts forgotten.", "ok"); } });
+                      onDone: function () { store.forgetLocal(); closeList(); results = []; note("Synced contacts forgotten.", "ok"); } });
       });
     }
 
-    // the status line shows the last snapshot without loading every contact
-    store.onChange(paintStatus);
-    store.refreshSynced().then(paintStatus);
 
     return {
-      setDevices: function (list) { devices = list || []; store.setDevices(devices); paintSyncControl(); paintStatus(); },
+      setDevices: function (list) { devices = list || []; store.setDevices(devices); paintSyncControl(); },
       // Commits pending typing; returns the recipient list, or null (with an inline message) when there is none / it is invalid.
       recipients: function () {
         if (input.value.trim() && !commitTyped()) { input.focus(); return null; }

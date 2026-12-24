@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
 {% from "_send_guard.html" import send_guard %}
+{% from "_compose_advanced.html" import settings_button, settings_status, settings_popup %}
 {% block title %}Conversation - SMS Gateway{% endblock %}
 {% block page %}conversation{% endblock %}
 {% block bodydata %} data-number="{{ number }}"{% endblock %}
@@ -11,19 +12,20 @@
 <ol id="thread" class="thread" aria-live="polite"></ol>
 <p id="thread-empty" class="muted" hidden>No messages yet.</p>
 </section>
-<section class="card">
+<section class="card send-card">
+<div class="page-head"><h2>Reply</h2>{{ settings_button() }}</div>
+{{ settings_status() }}
 <form id="compose" class="compose">
-  <div class="row">
-    <label>Device <select name="device" id="device"></select></label>
-    <label>SIM <select name="sim" id="sim"></select></label>
-  </div>
   <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  {{ settings_popup() }}
   {{ send_guard() }}
   {{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}
 </form>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='composeguard.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='popover.js') }}"></script>
+<script src="{{ url_for('web.static', filename='composeguard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='composeadv.js') }}"></script>
 <script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='threadmerge.js') }}"></script>
 <script src="{{ url_for('web.static', filename='conversation.js') }}"></script>{% endblock %}

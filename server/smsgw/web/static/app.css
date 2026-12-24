@@ -348,3 +348,20 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .pair-panel { transition: opacity .4s ease; }
 .pair-panel.is-leaving { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .pair-panel { transition: none; } }
+
+/* Task 52: the settings icon beside the form title opens a non-modal popover (Device, SIM, contacts sync); a dot on the icon
+   (and the summary line under the title) shows that something other than the defaults is in use. Same popover pattern as the
+   recipient help (static/popover.js). */
+.send-card { position: relative; }
+.send-card .page-head { margin: 0 0 .5rem; } .send-card .page-head h2 { margin: 0; }
+.adv-btn.has-changes::before { content: ""; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); box-sizing: content-box; }
+.adv-summary { margin: 0 0 .5rem; } .adv-summary[hidden] { display: none; }
+.adv-hint { margin: .4rem 0; } .adv-hint[hidden] { display: none; }
+.pop { padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.pop[hidden] { display: none; }
+.pop-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.pop-head h3 { margin: 0; font-size: 1rem; }
+.adv-pop { position: absolute; z-index: 20; top: 3.4rem; right: .75rem; width: min(26rem, calc(100% - 1.5rem)); box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+.adv-contacts { margin-top: .5rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.help-pop { margin: .4rem 0; font-size: .9rem; }
+.help-pop p { margin: .3rem 0; } .help-pop ul { margin: .3rem 0; padding-left: 1.2rem; }
