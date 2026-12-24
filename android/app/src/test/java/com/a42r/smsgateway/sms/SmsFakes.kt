@@ -47,6 +47,13 @@ class FakeApi : GatewayApi {
     override suspend fun updateFcmToken(token: String): com.a42r.smsgateway.net.TokenUpdateOutcome {
         tokenCalls += token; tokenThrow?.let { throw it }; return tokenResult
     }
+    val heartbeats = mutableListOf<com.a42r.smsgateway.heartbeat.HeartbeatPayload>()
+    var heartbeatResult: com.a42r.smsgateway.net.HeartbeatOutcome = com.a42r.smsgateway.net.HeartbeatOutcome.Ok(1_800_000_000L, 3600)
+    var heartbeatThrow: Throwable? = null
+    val callLog = mutableListOf<String>()
+    override suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): com.a42r.smsgateway.net.HeartbeatOutcome {
+        callLog += "heartbeat"; heartbeats += payload; heartbeatThrow?.let { throw it }; return heartbeatResult
+    }
     override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome {
         reports += listOf(jobId, state, segments, reason); return reportResult
     }

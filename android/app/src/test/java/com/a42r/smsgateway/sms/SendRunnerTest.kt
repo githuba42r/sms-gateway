@@ -197,6 +197,7 @@ class SendRunnerTest {
         ledger.fail("j", "x", 5)
         val bad = object : com.a42r.smsgateway.net.GatewayApi {
             override suspend fun pullJob() = null
+            override suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): com.a42r.smsgateway.net.HeartbeatOutcome = com.a42r.smsgateway.net.HeartbeatOutcome.RetryLater(null)
             override suspend fun updateFcmToken(token: String) = com.a42r.smsgateway.net.TokenUpdateOutcome.Ok
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw PairingInvalidException()
         }

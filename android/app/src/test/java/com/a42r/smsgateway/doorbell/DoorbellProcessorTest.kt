@@ -113,4 +113,18 @@ class DoorbellProcessorTest {
     @Test fun messageFromTheCurrentSenderIdIsAccepted() {
         withFcm("42"); assertEquals(DoorbellResult.Accepted("send"), p.process(bell(), from = "42"))
     }
+
+    @Test fun pingEnqueuesTheHeartbeatNowWorkAndDedupIsStillEnforced() {
+        var heartbeatNow = 0; var sends = 0; var syncs = 0
+        val real = WorkDoorbellActions(send = { sends++ }, sync = { syncs++ }, heartbeatNow = { heartbeatNow++ })
+        val proc = DoorbellProcessor(store, state, real)
+        val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "ping", pushId = "ping-1"))
+        assertEquals(DoorbellResult.Accepted("ping"), proc.process(bell))
+        assertEquals(DoorbellResult.Ignored("duplicate"), proc.process(bell))
+        assertEquals(1, heartbeatNow); assertEquals(0, sends); assertEquals(0, state.counter("ping_doorbell_unhandled"))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "ping", pushId = "ping-2", serverUrl = "https://evil.example.com"))))
+        assertEquals(1, heartbeatNow)
+        proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "sync", pushId = "s-1")))
+        assertEquals(1, syncs); assertEquals(1, heartbeatNow)      // sync is a separate (Task 17) action, not a heartbeat
+    }
 }

@@ -15,6 +15,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.intOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -60,7 +62,20 @@ sealed interface TokenUpdateOutcome {
     object RetryLater : TokenUpdateOutcome
 }
 
+sealed interface HeartbeatOutcome {
+    /** 2xx. The echoed values are informational only: the phone owns its interval. */
+    data class Ok(val serverTime: Long?, val serverIntervalS: Int?) : HeartbeatOutcome
+    data class RateLimited(val retryAfterS: Long?) : HeartbeatOutcome
+    /** 400/403/404/409/422 and other definitive client errors: do not retry. */
+    data class Rejected(val http: Int) : HeartbeatOutcome
+    /** 5xx or network ([http] null): retry with backoff. */
+    data class RetryLater(val http: Int?) : HeartbeatOutcome
+}
+
 interface GatewayApi {
+    /** `POST /api/v1/device/heartbeat`. 401 throws [PairingInvalidException]. */
+    suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): HeartbeatOutcome
+
     /** `PUT /api/v1/device/fcm-token`. 401 throws [PairingInvalidException]. Idempotent on the server. */
     suspend fun updateFcmToken(token: String): TokenUpdateOutcome
 
@@ -143,6 +158,34 @@ class OkHttpGatewayApi(
         }
     }
 
+    override suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): HeartbeatOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val body = JsonObject(buildMap {
+            payload.battery?.let { put("battery", JsonPrimitive(it)) }
+            put("network", JsonPrimitive(payload.network))
+            put("app_version", JsonPrimitive(payload.appVersion))
+            put("unrestricted_battery", JsonPrimitive(payload.unrestrictedBattery))
+            put("interval_s", JsonPrimitive(payload.intervalS))
+            payload.sims?.let { sims -> put("sims", kotlinx.serialization.json.JsonArray(sims.map { s -> JsonObject(mapOf(
+                "subscription_id" to JsonPrimitive(s.subscriptionId), "number" to JsonPrimitive(s.number),
+                "label" to (s.label?.let { l -> JsonPrimitive(l) } ?: JsonNull))) })) }
+        }).toString().toByteArray()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", HEARTBEAT_PATH, body) }
+        catch (e: GatewayIoException) { return@withContext HeartbeatOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> { markInvalid(); throw PairingInvalidException() }
+                it.isSuccessful -> {
+                    val o = try { Json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject } catch (e: Exception) { null }
+                    HeartbeatOutcome.Ok(o?.get("server_time")?.jsonPrimitive?.longOrNull, o?.get("interval_s")?.jsonPrimitive?.intOrNull)
+                }
+                it.code == 429 -> HeartbeatOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> HeartbeatOutcome.RetryLater(it.code)
+                else -> HeartbeatOutcome.Rejected(it.code)
+            }
+        }
+    }
+
     private fun markInvalid() { state.pairingInvalid = true; state.count("pairing_invalid") }
 
     private fun call(serverUrl: String, deviceAuth: String, method: String, path: String, body: ByteArray): okhttp3.Response {
@@ -177,6 +220,7 @@ class OkHttpGatewayApi(
 
     companion object {
         const val PULL_PATH = "/api/v1/device/jobs/pull"
+        const val HEARTBEAT_PATH = "/api/v1/device/heartbeat"
         const val TOKEN_PATH = "/api/v1/device/fcm-token"
         private const val MAX_BODY = 64 * 1024L
         private const val TAG = "GwApi"

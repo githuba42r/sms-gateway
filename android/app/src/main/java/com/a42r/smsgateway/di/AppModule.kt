@@ -35,6 +35,13 @@ import com.a42r.smsgateway.pairing.PairingRepository
 import com.a42r.smsgateway.pairing.SimReader
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
+import com.a42r.smsgateway.heartbeat.AndroidDeviceSources
+import com.a42r.smsgateway.heartbeat.DeviceSources
+import com.a42r.smsgateway.heartbeat.HeartbeatCollector
+import com.a42r.smsgateway.heartbeat.HeartbeatRunner
+import com.a42r.smsgateway.heartbeat.HeartbeatSettings
+import com.a42r.smsgateway.heartbeat.HeartbeatStore
+import com.a42r.smsgateway.work.WorkScheduler
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -68,7 +75,19 @@ object AppModule {
     @Provides @Singleton fun runner(api: GatewayApi, sms: SmsManagerGateway, ledger: JobLedger, reporter: JobReporter, state: GatewayState, limiter: SendLimiter) =
         SendRunner(api, SmsSender(sms, ledger, limiter), ledger, reporter, state)
     @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState) =
-        DoorbellProcessor(store, state, WorkDoorbellActions(c, state))
+        DoorbellProcessor(store, state, WorkDoorbellActions(
+            send = { WorkScheduler.enqueueSend(c) },
+            sync = { state.count("sync_doorbell_unhandled") },          // Task 17 replaces this stub
+            heartbeatNow = { WorkScheduler.enqueueHeartbeatNow(c) },
+        ))
+    @Provides @Singleton fun deviceSources(@ApplicationContext c: Context): DeviceSources = AndroidDeviceSources(c)
+    @Provides @Singleton fun heartbeatSettings(@ApplicationContext c: Context) =
+        HeartbeatSettings(PrefsKv(c, "gw_heartbeat")) { WorkScheduler.schedulePeriodicHeartbeat(c, it) }
+    @Provides @Singleton fun heartbeatStore(@ApplicationContext c: Context) = HeartbeatStore(PrefsKv(c, "gw_state"))
+    @Provides @Singleton fun heartbeatCollector(src: DeviceSources, sims: SimReader, settings: HeartbeatSettings) =
+        HeartbeatCollector(src, sims) { settings.intervalS }
+    @Provides @Singleton fun heartbeatRunner(collector: HeartbeatCollector, store: HeartbeatStore, api: GatewayApi, sync: FcmTokenSync, reporter: JobReporter) =
+        HeartbeatRunner({ sync.sync() }, { reporter.flush() }, api, collector, store)
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     @Provides @Singleton

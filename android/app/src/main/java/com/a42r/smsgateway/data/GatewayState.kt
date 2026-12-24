@@ -47,6 +47,15 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
         get() = kv.get("sms_perm_asked") == "1"
         set(v) { if (v) kv.put("sms_perm_asked", "1") else kv.remove("sms_perm_asked") }
 
+    /** True once the system dialog for [name] (e.g. "phone", "notifications") was shown: tells "never asked" from "permanently denied". */
+    fun permissionAsked(name: String): Boolean = kv.get("perm_asked.$name") == "1"
+    fun markPermissionAsked(name: String) { kv.put("perm_asked.$name", "1") }
+
+    /** The setup checklist opens by itself once after a pairing; cleared with everything else on unpair. */
+    var setupAutoShown: Boolean
+        get() = kv.get("setup_auto_shown") == "1"
+        set(v) { if (v) kv.put("setup_auto_shown", "1") else kv.remove("setup_auto_shown") }
+
     fun count(name: String) { synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) } }
     fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0
     fun counters(): Map<String, Int> = kv.keys().filter { it.startsWith("ctr.") }.associate { it.removePrefix("ctr.") to counter(it.removePrefix("ctr.")) }

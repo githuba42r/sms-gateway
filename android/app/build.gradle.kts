@@ -135,7 +135,7 @@ val checkReleaseHasNoDebugCode by tasks.registering {
     description = "Fails if a release APK mentions the debug-only FCM / doorbell probes."
     val apks = layout.buildDirectory.dir("outputs/apk/release")
     doLast {
-        val needles = listOf("DebugDoorbellReceiver", "DebugFcmProbe", "DebugProbeEntryPoint", "GwProbe", "dev-fcm.json", "devProbe")
+        val needles = listOf("DebugDoorbellReceiver", "DebugFcmProbe", "DebugHeartbeatReceiver", "DebugProbeEntryPoint", "GwProbe", "dev-fcm.json", "devProbe")
         val files = apks.get().asFile.walkTopDown().filter { it.extension == "apk" }.toList()
         check(files.isNotEmpty()) { "no release APK found in ${apks.get().asFile}" }
         files.forEach { apk ->

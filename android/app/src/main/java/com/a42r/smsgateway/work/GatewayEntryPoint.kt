@@ -16,5 +16,6 @@ interface GatewayEntryPoint {
     fun state(): GatewayState
     fun runner(): SendRunner
     fun reporter(): JobReporter
+    fun heartbeat(): com.a42r.smsgateway.heartbeat.HeartbeatRunner
     fun tokenSync(): com.a42r.smsgateway.fcm.FcmTokenSync
 }

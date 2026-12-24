@@ -58,6 +58,7 @@ class PairViewModel @Inject constructor(
     private val gw: GatewayState,
     private val ledger: JobLedger,
     private val limiter: SendLimiter,
+    private val heartbeatSettings: com.a42r.smsgateway.heartbeat.HeartbeatSettings,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
@@ -101,7 +102,7 @@ class PairViewModel @Inject constructor(
         _state.update { it.copy(busy = true, error = null, pending = null) }
         viewModelScope.launch {
             val result = try { session.confirm() } catch (e: IllegalStateException) { Result.failure(e) }
-            result.onSuccess { p -> gw.pairingInvalid = false; _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null).withStatus() }; refreshToken() }
+            result.onSuccess { p -> gw.pairingInvalid = false; startHeartbeats(); _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null).withStatus() }; refreshToken() }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = describe(e), pairing = repo.current()) } }
         }
     }
@@ -123,6 +124,12 @@ class PairViewModel @Inject constructor(
             gw.clear()
             _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() }
         }
+    }
+
+    /** A new pairing: report to the server at once and (re)start the periodic heartbeat with the phone's interval. */
+    private fun startHeartbeats() {
+        WorkScheduler.schedulePeriodicHeartbeat(context, heartbeatSettings.intervalS)
+        WorkScheduler.enqueueHeartbeatNow(context)
     }
 
     private fun refreshToken() {
