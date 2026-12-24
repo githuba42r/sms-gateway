@@ -161,7 +161,8 @@ def test_js_tab_ids_match_the_template():
 
 def test_ui_scripts_are_progressive_and_clipboard_guarded():
     ui = (STATIC / "admin_proxytabs.js").read_text()
-    assert 'setAttribute("role", "tablist")' in ui and 'setAttribute("role", "tab")' in ui and 'setAttribute("role", "tabpanel")' in ui
+    # Task 33: tab buttons are built by SG.tabButton (the only non-icon button), still with role=tab
+    assert 'setAttribute("role", "tablist")' in ui and 'role: "tab"' in ui and 'setAttribute("role", "tabpanel")' in ui
     assert "aria-selected" in ui and "aria-controls" in ui and "history.replaceState" in ui and "hashchange" in ui
     cp = (STATIC / "admin_copy.js").read_text() + (STATIC / "copyblock.js").read_text()
     for src in (ui, cp):
@@ -178,9 +179,10 @@ def test_every_example_block_has_a_copy_control_with_stable_ids(env):
     page = env[1].get("/admin/auth").get_data(as_text=True)
     for name, block in COPY_IDS.items():
         assert page.count(f'id="{block}"') == 1, block
-        m = re.search(rf'<button type="button" class="link copy-btn" id="copy-{name}" data-copy-target="{block}" '
-                      rf'data-copy-label="([^"]+)" hidden>Copy \1</button>', page)
-        assert m, name                                       # visible label "Copy <what>", hidden until JS runs
+        # Task 33: an icon button named "Copy <what>" (aria-label/title/tooltip), hidden until JS runs
+        m = re.search(rf'<button type="button" id="copy-{name}" class="icon-btn kind-subtle copy-btn" aria-label="Copy ([^"]+)" '
+                      rf'title="Copy \1" data-tip="Copy \1" data-copy-target="{block}" data-copy-label="\1" hidden>', page)
+        assert m, name
         assert f'id="copy-{name}-hint"' in page and re.search(rf'id="copy-{name}-msg" role="status" aria-live="polite"', page)
         assert page.index(f'id="copy-{name}"') < page.index(f'id="{block}"')   # the control sits above its block
     assert "copyblock.js" in page and "admin_copy.js" in page

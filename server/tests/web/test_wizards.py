@@ -84,7 +84,9 @@ def test_each_setup_page_renders_the_wizard_markup(env, path, titles):
         heading = re.search(rf'<h2 class="wizard-heading" tabindex="-1">Step {i} of {len(titles)} &mdash; ', html)
         assert heading, i
     # pager + narrow-screen selector
-    assert 'class="secondary wizard-back"' in html and 'class="wizard-next"' in html
+    # Task 33: the pager buttons are icon buttons (arrow-left / arrow-right) named "Previous step" / "Next step"
+    assert re.search(r'<button type="button" class="icon-btn kind-default wizard-back" aria-label="Previous step"', html)
+    assert re.search(r'<button type="button" class="icon-btn kind-primary wizard-next" aria-label="Next step"', html)
     assert 'class="wizard-select"' in html and "Go to step" in html
 
 

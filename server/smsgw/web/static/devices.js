@@ -2,7 +2,7 @@
   "use strict";
   var SG = window.SG, box = document.getElementById("devices");
 
-  function act(label, fn, cls) { return SG.el("button", { type: "button", class: cls || "secondary small", text: label, onclick: fn }); }
+  function act(icon, label, kind, fn) { return SG.iconButton({ icon: icon, label: label, kind: kind || "default", onclick: fn }); }
 
   function call(method, path, body, okMsg) {
     return SG.api(method, path, body).then(function (res) {
@@ -27,24 +27,24 @@
         SG.el("dt", { text: "Network" }), SG.el("dd", { text: SG.clean(d.network || "unknown") }),
         SG.el("dt", { text: "App version" }), SG.el("dd", { text: SG.clean(d.app_version || "unknown") })),
       SG.el("div", { class: "row" }, simSel,
-        act("Set default SIM", function () {
+        act("save", "Save the default SIM for " + SG.clean(d.name), "default", function () {
           call("PATCH", "/api/v1/devices/" + d.id, { default_sim: simSel.value === "" ? null : parseInt(simSel.value, 10) }, "Default SIM saved.");
         })),
       SG.el("div", { class: "actions" },
-        act("Rename", function () {
+        act("edit", "Rename " + SG.clean(d.name), "default", function () {
           var n = window.prompt("New device name", SG.clean(d.name));
           if (n && n.trim()) { call("PATCH", "/api/v1/devices/" + d.id, { name: n.trim() }, "Renamed."); }
         }),
-        d.is_default ? null : act("Make default device", function () {
+        d.is_default ? null : act("check", "Make " + SG.clean(d.name) + " the default device", "default", function () {
           call("PUT", "/api/v1/account/default-device", { device_id: d.id }, "Default device set.");
         }),
-        act("Probe", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
-        act("Resync", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
-        act("Unpair", function () {
+        act("play", "Probe " + SG.clean(d.name) + " (ask the phone to answer)", "default", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
+        act("refresh", "Resync " + SG.clean(d.name), "default", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
+        act("unlink", "Unpair " + SG.clean(d.name), "danger", function () {
           if (window.confirm("Unpair " + SG.clean(d.name) + "? Queued messages for it will fail.")) {
             call("DELETE", "/api/v1/devices/" + d.id, undefined, "Device unpaired.");
           }
-        }, "danger small")));
+        })));
   }
 
   function load() {

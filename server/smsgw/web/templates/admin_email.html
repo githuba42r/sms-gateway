@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% set nav = 'settings' %}
 {% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
 {% set steps = [
@@ -30,8 +31,8 @@
   </div>
   <p class="muted" id="pw-state"></p>
   <label class="inline"><input type="checkbox" id="pw-clear"> Clear the stored password on save</label>
-  <div class="actions"><button type="submit">Save</button>
-  <button type="button" id="mail-reset" class="secondary">Remove saved settings (use environment)</button></div>
+  <div class="actions">{{ icon_button("mail-save", "save", "Save email settings", kind="primary", type="submit") }}
+  {{ icon_button("mail-reset", "trash", "Remove saved email settings and use the environment instead", kind="danger") }}</div>
 </form>
 {% call more() %}
 <p>Values saved here override the <code>SMTP_*</code> environment variables. The password is stored encrypted and is never shown again.</p>
@@ -44,7 +45,7 @@
 <p class="purpose"><strong>What it is for:</strong> proving the settings work: the server sends one message to an address you choose.</p>
 <form id="test-form">
   <label>Send to <input name="to" type="email" autocomplete="off" required></label>
-  <button type="submit">Send test email</button>
+  {{ icon_button("test-send", "send", "Send a test email", kind="primary", type="submit") }}
 </form>
 <p class="done-when" role="status" aria-live="polite">You're done when: the test email arrives in that mailbox (check the spam folder if it does not).</p>
 {% endcall %}

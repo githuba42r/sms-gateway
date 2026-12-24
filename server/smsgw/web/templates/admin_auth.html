@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% from "_copy_bar.html" import copy_bar %}
 {% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
 {% set nav = 'settings' %}
@@ -60,7 +61,7 @@
 <form id="signup-form">
   <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
   <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
-  <button type="submit">Save policy</button>
+  {{ icon_button("policy-save", "save", "Save the signup policy", kind="primary", type="submit") }}
 </form>
 {% call more() %}
 <ul>
@@ -90,7 +91,7 @@
   <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
   </div>
   <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in (&ldquo;Firebase authentication&rdquo;)</label>
-  <button type="submit">Save</button>
+  {{ icon_button("gconfig-save", "save", "Save the Google sign-in web configuration", kind="primary", type="submit") }}
 </form>
 <p class="done-when" id="done-gconfig" role="status" aria-live="polite">You're done when: &ldquo;Web config saved &mdash; project &lt;id&gt;&rdquo; shows here.</p>
 <p class="done-when" id="done-genabled" role="status" aria-live="polite">You're done when: &ldquo;Firebase authentication is on&rdquo; shows here (tick <em>Enable</em> and save).</p>

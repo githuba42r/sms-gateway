@@ -46,7 +46,7 @@
   function tabButton(attrs, text) {
     var b = document.createElement("button");
     b.type = "button"; b.textContent = text;
-    Object.keys(attrs || {}).forEach(function (k) { b.setAttribute(k, attrs[k]); });
+    Object.keys(attrs || {}).forEach(function (k) { if (k === "class") { b.className = attrs[k]; } else { b.setAttribute(k, attrs[k]); } });
     return b;
   }
   // Busy state of an icon button: spinner icon + aria-busy (the words go to the page's aria-live status region).

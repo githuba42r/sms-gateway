@@ -1,3 +1,4 @@
+{% from "_macros.html" import icon_button, icon_link %}
 {# The shared setup wizard (Task 30): a stepper along the top, ONE step shown at a time, Back / Next below.
    Usage in a page:
      {% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
@@ -27,6 +28,7 @@
   </select>
 </div>
 </nav>
+<p class="muted icon-hint">All controls are icon buttons: hover or focus one to see its name.</p>
 <div class="wizard-panels">
 {%- endmacro %}
 
@@ -41,8 +43,8 @@
 {% macro wizard_close() -%}
 </div>
 <div class="wizard-pager">
-  <button type="button" class="secondary wizard-back">Back</button>
-  <button type="button" class="wizard-next">Next</button>
+  {{ icon_button("", "arrow-left", "Previous step", cls="wizard-back") }}
+  {{ icon_button("", "arrow-right", "Next step", kind="primary", cls="wizard-next") }}
 </div>
 </div>
 {%- endmacro %}

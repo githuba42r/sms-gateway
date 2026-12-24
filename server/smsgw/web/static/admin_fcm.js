@@ -12,7 +12,7 @@
       $(prefix + "-status-text").textContent = L.statusText(state);
       $(prefix + "-spin").hidden = state.phase !== "validating";
       box.className = "inline-status" + (state.phase === "ok" ? " ok" : state.phase === "error" ? " error" : "");
-      buttons.forEach(function (id) { $(id).disabled = state.busy || $(id).dataset.locked === "1"; });
+      buttons.forEach(function (id) { var b = $(id); b.disabled = state.busy || b.dataset.locked === "1"; SG.setBusy(b, state.busy); });   // spinner + aria-busy; the words are in the live status above
       if (state.phase !== "idle" && box.scrollIntoView) { box.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
     }
     return {
@@ -206,7 +206,9 @@
     copy.deletes.forEach(function (t) { var li = document.createElement("li"); li.textContent = t; list.appendChild(li); });
     $(prefix + "-reset-consequence").textContent = copy.consequence;
     $(prefix + "-reset-ack-text").textContent = copy.ack;
-    confirm.textContent = copy.confirmLabel;
+    // the final red confirm keeps icon + a short visible word (allow-listed); the words come from the panel copy
+    $(prefix + "-reset-confirm").querySelector(".btn-text").textContent = copy.confirmLabel;
+    SG.setIcon(confirm, "trash", copy.confirmLabel);
     function paint() { panel.hidden = !state.open; ack.checked = state.ticked; confirm.disabled = !L.canConfirm(state); }
     function dispatch(ev) { state = L.confirmStep(state, ev); paint(); return state; }
     open.addEventListener("click", function () {

@@ -21,7 +21,7 @@
   function setEditing(w) {
     editing = w;
     document.getElementById("hook-title").textContent = w ? "Edit webhook" : "Add a webhook";
-    document.getElementById("hook-submit").textContent = w ? "Save changes" : "Create";
+    SG.setIcon(document.getElementById("hook-submit"), w ? "save" : "plus", w ? "Save webhook changes" : "Create webhook");
     document.getElementById("hook-cancel").hidden = !w;
     if (!w) { form.reset(); return; }
     form.url.value = w.url;
@@ -54,10 +54,10 @@
     });
   });
   document.getElementById("copy-secret").addEventListener("click", function (e) {
-    SG.copyText(document.getElementById("secret").textContent, e.target);
+    SG.copyText(document.getElementById("secret").textContent, e.currentTarget);
   });
 
-  function btn(label, fn, cls) { return SG.el("button", { type: "button", class: cls || "secondary small", text: label, onclick: fn }); }
+  function btn(icon, label, kind, fn) { return SG.iconButton({ icon: icon, label: label, kind: kind || "default", onclick: fn }); }
 
   function row(w) {
     return SG.el("div", { class: "hook" },
@@ -65,22 +65,22 @@
             SG.el("span", { class: "badge " + (w.enabled ? "online" : "stale"), text: w.enabled ? "enabled" : "disabled" })),
       SG.el("div", { class: "muted", text: w.events.join(", ") }),
       SG.el("div", { class: "actions" },
-        btn("Test", function () {
+        btn("play", "Send a test event to " + SG.clean(w.url), "default", function () {
           SG.api("POST", "/api/v1/webhooks/" + w.id + "/test", {}).then(function (r) {
             if (r.ok) { SG.flash("Test event queued.", "ok"); showLog(w); } else { SG.flash(SG.errorText(r)); }
           });
         }),
-        btn("Deliveries", function () { showLog(w); }),
-        btn("Edit", function () { setEditing(w); }),
-        btn(w.enabled ? "Disable" : "Enable", function () {
+        btn("list", "Show deliveries for " + SG.clean(w.url), "default", function () { showLog(w); }),
+        btn("edit", "Edit the webhook " + SG.clean(w.url), "default", function () { setEditing(w); }),
+        btn(w.enabled ? "ban" : "check", (w.enabled ? "Disable the webhook " : "Enable the webhook ") + SG.clean(w.url), "default", function () {
           SG.api("PATCH", "/api/v1/webhooks/" + w.id, { enabled: !w.enabled }).then(function (r) {
             if (!r.ok) { SG.flash(SG.errorText(r)); }
             load();
           });
         }),
-        btn("Delete", function () {
+        btn("trash", "Delete the webhook " + SG.clean(w.url), "danger", function () {
           if (window.confirm("Delete this webhook?")) { SG.api("DELETE", "/api/v1/webhooks/" + w.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } if (current && current.id === w.id) { current = null; document.getElementById("log-card").hidden = true; } load(); }); }
-        }, "danger small")));
+        })));
   }
 
   function load() {

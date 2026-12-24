@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Conversation - SMS Gateway{% endblock %}
 {% block page %}conversation{% endblock %}
 {% block bodydata %} data-number="{{ number }}"{% endblock %}
@@ -16,7 +17,7 @@
     <label>SIM <select name="sim" id="sim"></select></label>
   </div>
   <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
-  <button type="submit">Send</button>
+  {{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}
 </form>
 </section>
 {% endblock %}

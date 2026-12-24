@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Confirm email - SMS Gateway{% endblock %}
 {% block page %}verify-email{% endblock %}
 {% block content %}
@@ -6,7 +7,7 @@
 <h1>Confirm your email address</h1>
 <div id="verify-box">
   <p>Press the button to confirm this email address.</p>
-  <button id="verify-go" type="button">Confirm email address</button>
+  {{ icon_button("verify-go", "check", "Confirm email address", kind="primary", text="Confirm email address") }}
 </div>
 <div id="verify-done" hidden>
   <p class="notice" id="verify-msg"></p>

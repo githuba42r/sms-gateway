@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Account recovery - SMS Gateway{% endblock %}
 {% block page %}totp-recover{% endblock %}
 {% block content %}
@@ -6,7 +7,7 @@
 <h1>Recover your account</h1>
 <div id="recover-box">
   <p>Pressing the button turns off two-factor authentication and invalidates all your recovery codes, signs you in, and then asks you to set up a new authenticator.</p>
-  <button id="recover-go" type="button">Turn off two-factor and sign in</button>
+  {{ icon_button("recover-go", "shield", "Turn off two-factor and sign in", kind="primary", text="Turn off two-factor and sign in") }}
 </div>
 </section>
 {% endblock %}

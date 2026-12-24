@@ -3,10 +3,11 @@
   var SG = window.SG;
   var token = document.getElementById("link-box").getAttribute("data-token");
   document.getElementById("recover-go").addEventListener("click", function (ev) {
-    ev.target.disabled = true;
+    var btn = ev.currentTarget;
+    btn.disabled = true; SG.setBusy(btn, true);
     SG.api("POST", "/api/v1/auth/totp/recover", { token: token }).then(function (res) {
       if (!res.ok) {
-        ev.target.disabled = false;
+        btn.disabled = false; SG.setBusy(btn, false);
         return SG.flash("This recovery link is invalid, was already used or has expired. Sign in again and request a new one.");
       }
       // the one-time URL is replaced, not kept in history, then on to the forced "new authenticator" screen

@@ -66,7 +66,7 @@
     });
   });
 
-  byId("codes-copy").addEventListener("click", function (ev) { SG.copyText(byId("codes").textContent, ev.target); });
+  byId("codes-copy").addEventListener("click", function (ev) { SG.copyText(byId("codes").textContent, ev.currentTarget); });
   byId("codes-done").addEventListener("click", function () {
     byId("codes").textContent = "";
     byId("codes-box").hidden = true;

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Accept invitation - SMS Gateway{% endblock %}
 {% block page %}invite{% endblock %}
 {% block content %}
@@ -9,17 +10,17 @@
 <form id="invite-form" autocomplete="off">
   <label>New password <input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
   <label>Repeat password <input name="again" type="password" autocomplete="new-password" required minlength="8"></label>
-  <button type="submit">Set password and continue</button>
+  {{ icon_button("invite-submit", "check", "Set password and continue", kind="primary", type="submit", text="Set password and continue") }}
 </form>
 {% if google %}
-<p class="sep">or</p>
-<p><button type="button" id="invite-google" class="secondary">Continue with Google</button></p>
+<p class="sep">or continue with Google</p>
+<p class="center">{{ icon_button("invite-google", "google", "Continue with Google") }}</p>
 <p class="muted">You can use ANY Google account (its email does not have to match the invited address). It becomes the sign-in for this invited account, and this invitation link is then used up.</p>
 {% endif %}
 </div>
 <div id="invite-done" hidden>
   <p class="notice">Your account is ready and you are signed in.</p>
-  <p><a class="button" href="/account/security">Set up two-factor authentication (recommended)</a> <a href="/">Continue to the app</a></p>
+  <p>{{ icon_link("/account/security", "shield", "Set up two-factor authentication (recommended)", kind="primary") }} <a href="/">Continue to the app</a></p>
 </div>
 </section>
 {% endblock %}

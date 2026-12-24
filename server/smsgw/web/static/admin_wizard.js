@@ -60,8 +60,8 @@
       if (select) { select.value = String(cur); }
       if (compact) { compact.textContent = W.compactText(cur, n); }
       var p = W.pager(cur, n);
-      if (back) { back.disabled = p.backDisabled; }
-      if (next) { next.disabled = p.nextDisabled; }
+      if (back) { back.disabled = p.backDisabled; window.SG.setIcon(back, "arrow-left", p.backDisabled ? "Previous step" : "Previous step: " + views[cur - 1].title); }
+      if (next) { next.disabled = p.nextDisabled; window.SG.setIcon(next, "arrow-right", p.nextDisabled ? "Next step" : "Next step: " + views[cur + 1].title); }
     }
 
     function reflect() {

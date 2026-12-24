@@ -15,7 +15,7 @@
   if (gbtn) {
     var claimer = window.SGInviteClaim.create({
       api: SG.api,
-      ui: { flash: function (m) { SG.flash(m); }, busy: function (b) { gbtn.disabled = !!b; },
+      ui: { flash: function (m) { SG.flash(m); }, busy: function (b) { gbtn.disabled = !!b; SG.setBusy(gbtn, !!b); },
             redirect: function (url) { window.location.assign(url); } }
     });
     gbtn.addEventListener("click", function () { claimer.claim(token); });

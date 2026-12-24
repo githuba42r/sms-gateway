@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% set nav = 'settings' %}
 {% from "_reset_panel.html" import reset_panel with context %}
 {% from "_wizard.html" import wizard_open, wizard_step, wizard_close, more with context %}
@@ -41,7 +42,7 @@
 <div id="gs-load">
   <label>Choose google-services.json <input type="file" id="gs-file" accept="application/json,.json"></label>
   <label>or paste its contents <textarea id="gs-text" rows="3" spellcheck="false" autocomplete="off" placeholder='{"project_info": ... }'></textarea></label>
-  <button type="button" id="gs-apply">Load from google-services.json</button>
+  {{ icon_button("gs-apply", "upload", "Load from google-services.json") }}
   <p class="inline-status" id="gs-status" role="status" aria-live="polite"><span id="gs-status-text"></span></p>
 </div>
 <h3>Review the values</h3>
@@ -52,7 +53,7 @@
   <label>apiKey <input name="apiKey" autocomplete="off"></label>
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
   </div>
-  <button type="submit" id="opts-submit">Save client options</button>
+  {{ icon_button("opts-submit", "save", "Save client options", kind="primary", type="submit") }}
 </form>
 </div>
 <div id="opts-view" hidden>
@@ -103,7 +104,7 @@
   <div id="sa-edit">
     <label>Paste the key JSON <textarea name="sa" id="sa-text" rows="5" spellcheck="false" autocomplete="off" placeholder='{"type": "service_account", ... }'></textarea></label>
     <label>or upload the file <input type="file" id="sa-file" accept="application/json,.json"></label>
-    <button type="submit" id="sa-submit">Validate and store</button>
+    {{ icon_button("sa-submit", "check", "Validate and store the service-account key", kind="primary", type="submit") }}
   </div>
   <div id="sa-done" hidden>
     <p class="inline-status error" id="sa-error" role="alert" hidden></p>
@@ -112,7 +113,7 @@
     {{ reset_panel("sa", "Reset service-account key…") }}
   </div>
   <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
-  <button type="button" id="sa-use-gs" hidden>Use it for Client options</button>
+  {{ icon_button("sa-use-gs", "arrow-right", "Use this key's project for the client options", extra_attrs={"hidden": true}) }}
 </form>
 <p class="done-when" id="step2-done" role="status" aria-live="polite">You're done when: &ldquo;Validated &mdash; Google accepted the key &mdash; project &lt;id&gt;&rdquo; shows here and this box turns into a read-only summary (no paste box or upload stays).</p>
 {% endcall %}
@@ -122,7 +123,7 @@
 <p>Configured: <strong id="fcm-configured">...</strong> &middot; Project ID: <strong id="fcm-project">-</strong> <span class="muted" id="fcm-source"></span></p>
 <p class="status-line" id="overall-status" role="status" aria-live="polite">Not configured yet. Complete step 1 and step 2.</p>
 <div class="row">
-  <button type="button" id="sa-reinit">Re-initialise</button>
+  {{ icon_button("sa-reinit", "refresh", "Re-initialise the push connection and check it with Google", kind="primary") }}
 </div>
 <p class="inline-status" id="verify-status" role="status" aria-live="polite"><span class="spinner" id="verify-spin" hidden></span><span id="verify-status-text"></span></p>
 <p class="done-when" id="step3-done" role="status" aria-live="polite">You're done when: &ldquo;Configured: yes&rdquo; shows above and <em>Re-initialise</em> ends with a &#10003;. Pairing a phone to try a real send (and the <em>Probe</em> button on Devices) comes later, with the Android app.</p>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% set nav = 'settings' %}
 {% block title %}Audit log - SMS Gateway{% endblock %}
 {% block page %}admin-audit{% endblock %}
@@ -15,7 +16,7 @@
     <option>settings.auth.update</option><option>settings.fcm.update</option><option>settings.fcm.delete</option><option>settings.fcm.reinit</option>
     <option>settings.email.update</option><option>settings.email.delete</option></select></label>
   <label>Target <select name="target_type"><option value="">All</option><option value="user">User</option><option value="device">Device</option><option value="settings">Settings</option></select></label>
-  <button type="submit">Filter</button>
+  {{ icon_button("filter-go", "search", "Apply the filter", kind="primary", type="submit") }}
 </form>
 <div class="scroll"><table id="audit"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr></thead><tbody></tbody></table></div>
 <p id="audit-empty" class="muted" hidden>No entries.</p>

@@ -4,8 +4,11 @@
   function byId(id) { return document.getElementById(id); }
   var token = byId("link-box").getAttribute("data-token");
 
-  byId("verify-go").addEventListener("click", function () {
+  byId("verify-go").addEventListener("click", function (ev) {
+    var btn = ev.currentTarget;
+    SG.setBusy(btn, true);
     SG.api("POST", "/api/v1/auth/verify-email", { token: token }).then(function (res) {
+      SG.setBusy(btn, false);
       if (!res.ok) {
         return SG.flash("This link is invalid, was already used or has expired. Sign up again or ask an administrator.");
       }

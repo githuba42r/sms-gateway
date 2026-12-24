@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Devices - SMS Gateway{% endblock %}
 {% block page %}devices{% endblock %}
 {% block content %}
 <h1>Devices</h1>
-<p><a class="button" href="/devices/pair">Pair a new device</a></p>
+<p>{{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary") }}</p>
 <div id="devices" class="cards"></div>
 <p id="devices-empty" class="muted" hidden>No devices paired yet.</p>
 {% endblock %}

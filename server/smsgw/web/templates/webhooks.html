@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Webhooks - SMS Gateway{% endblock %}
 {% block page %}webhooks{% endblock %}
 {% block content %}
@@ -13,13 +14,13 @@
     <label>Only for device <select name="device" id="hook-device"><option value="">Any device</option></select></label>
     <label>Only for SIM number (optional) <input name="sim_number" placeholder="+61400000000" autocomplete="off"></label>
   </div>
-  <button type="submit" id="hook-submit">Create</button>
-  <button type="button" id="hook-cancel" class="secondary" hidden>Cancel edit</button>
+  {{ icon_button("hook-submit", "plus", "Create webhook", kind="primary", type="submit") }}
+  {{ icon_button("hook-cancel", "x", "Cancel editing", extra_attrs={"hidden": true}) }}
 </form>
 <div id="secret-box" class="notice" hidden>
   <p>Signing secret. It is shown only once: copy it now.</p>
-  <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
-  <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
+  <code id="secret"></code> {{ icon_button("copy-secret", "copy", "Copy to the clipboard") }}
+  {{ icon_button("done-secret", "check", "Done: clear the secret from this page") }}
 </div>
 </section>
 <section class="card"><h2>Your webhooks</h2><div id="hooks"></div><p id="hooks-empty" class="muted" hidden>None yet.</p></section>

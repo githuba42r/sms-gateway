@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Sign in - SMS Gateway{% endblock %}
 {% block page %}login{% endblock %}
 {% block bodydata %}{% if google %} data-google="1"{% endif %}{% endblock %}
@@ -12,39 +13,39 @@
 {% if claimed_email %}
 <div id="invite-claim-banner" class="notice">
   <p>Accepting the invitation for <strong>{{ claimed_email }}</strong> &mdash; sign in with any Google account to finish.</p>
-  <button type="button" id="claim-cancel" class="secondary">Cancel</button>
+  {{ icon_button("claim-cancel", "x", "Cancel the invitation and sign in normally") }}
 </div>
 {% endif %}
 <form id="login-form" autocomplete="on">
   <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <button type="submit">Sign in</button>
+  {{ icon_button("login-submit", "log-in", "Sign in", kind="primary", type="submit", text="Sign in") }}
 </form>
 <form id="totp-form" autocomplete="off" hidden>
   <p>Two-factor authentication: enter the 6-digit code from your authenticator app.</p>
   <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
   <label class="inline"><input type="checkbox" name="recovery"> Use a recovery code instead</label>
-  <div class="actions"><button type="submit">Verify</button> <button type="button" id="totp-cancel" class="secondary">Back</button></div>
-  <p><button type="button" id="totp-lost" class="link">Lost your authenticator?</button></p>
+  <div class="actions">{{ icon_button("totp-verify", "shield", "Verify the code", kind="primary", type="submit", text="Verify") }} {{ icon_button("totp-cancel", "arrow-left", "Back to the password form") }}</div>
+  <p class="muted">Lost your authenticator? {{ icon_button("totp-lost", "key", "Lost your authenticator? Show the recovery options", kind="subtle") }}</p>
 </form>
 <div id="lost-box" hidden>
   <h2>Lost your authenticator?</h2>
   <div id="lost-email">
     <p>We can email a one-time recovery link (valid for 30 minutes) to the verified email address on your account. Using it turns off two-factor authentication and your recovery codes, and then you set up a new authenticator.</p>
-    <button type="button" id="lost-send">Email me a recovery link</button>
+    {{ icon_button("lost-send", "mail", "Email me a recovery link", kind="primary", text="Email me a recovery link") }}
   </div>
   <p id="lost-noemail" hidden>Email recovery is not available because this server cannot send email.</p>
   <p class="muted">You can also go back and use one of your recovery codes, or ask an administrator to turn off two-factor for your account.</p>
   <p id="lost-sent" class="notice" hidden>If the account has a verified email address, a recovery link has been sent. Open it on this or any device.</p>
-  <button type="button" id="lost-back" class="secondary">Back to the code</button>
+  {{ icon_button("lost-back", "arrow-left", "Back to the code") }}
 </div>
 <div id="recovery-notice" hidden>
   <p class="notice">Recovery code accepted. You have <strong id="recovery-left">0</strong> recovery codes left. Generate new ones under Security after signing in.</p>
-  <button type="button" id="recovery-continue">Continue</button>
+  {{ icon_button("recovery-continue", "arrow-right", "Continue to the app", kind="primary", text="Continue") }}
 </div>
 {% if google %}
-<p class="sep">or</p>
-<button id="google-signin" type="button" class="secondary">Sign in with Google</button>
+<p class="sep" id="google-sep">or sign in with Google</p>
+<p class="center">{{ icon_button("google-signin", "google", "Sign in with Google") }}</p>
 {% endif %}
 {% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
 </section>

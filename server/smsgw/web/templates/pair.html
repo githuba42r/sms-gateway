@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Pair a device - SMS Gateway{% endblock %}
 {% block page %}pair{% endblock %}
 {% block content %}
@@ -8,7 +9,7 @@
 <div id="qr" class="qr" role="img" aria-label="Pairing QR code"></div>
 <p>One-time code: <strong id="code" class="code">...</strong></p>
 <p id="countdown" class="muted"></p>
-<button id="renew" type="button" class="secondary" hidden>Generate a new code</button>
+{{ icon_button("renew", "refresh", "Generate a new pairing code", extra_attrs={"hidden": true}) }}
 </section>
 <p><a href="/devices">&larr; Devices</a></p>
 {% endblock %}

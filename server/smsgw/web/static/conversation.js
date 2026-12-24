@@ -61,7 +61,7 @@
           entry.failed = true;       // never matched against a synced message; stays until dismissed
           li.className = "msg out failed";
           note.textContent = " - NOT SENT" + (data && data.failure_reason ? ": " + SG.clean(data.failure_reason) : "") + " ";
-          note.appendChild(SG.el("button", { type: "button", class: "link", text: "Dismiss", onclick: function () {
+          note.appendChild(SG.iconButton({ icon: "x", label: "Dismiss the failed message notice", kind: "subtle", onclick: function () {
             pending = pending.filter(function (p) { return p !== entry; });
             drop(entry);
           } }));

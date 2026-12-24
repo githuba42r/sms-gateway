@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Security - SMS Gateway{% endblock %}
 {% block page %}security{% endblock %}
 {% block content %}
@@ -12,18 +13,18 @@
 <div id="setup-gate" class="notice" hidden>
   <h3>Set up a new authenticator</h3>
   <p>Two-factor authentication was turned off by the recovery link. Set up a new authenticator now to protect this account again.</p>
-  <button id="gate-skip" type="button" class="secondary">Skip for now</button>
+  {{ icon_button("gate-skip", "arrow-right", "Skip two-factor setup for now") }}
   <div id="gate-confirm" hidden>
     <p><strong>Are you sure?</strong> Until you set up a new authenticator, anyone with your password can sign in.</p>
-    <button id="gate-confirm-skip" type="button" class="danger">Yes, skip two-factor setup</button>
-    <button id="gate-back" type="button" class="secondary">No, set it up</button>
+    {{ icon_button("gate-confirm-skip", "arrow-right", "Yes, skip two-factor setup", kind="danger-solid", text="Yes, skip two-factor setup") }}
+    {{ icon_button("gate-back", "arrow-left", "No, go back and set up two-factor") }}
   </div>
 </div>
 <h2>Two-factor authentication (authenticator app)</h2>
 <p>Status: <strong id="sec-state">...</strong> <span class="muted" id="sec-remaining"></span></p>
 <div id="enrol-start" hidden>
   <p>Use any authenticator app (Google Authenticator, Aegis, 1Password, ...). Sign-in will then need your password and a 6-digit code.</p>
-  <button id="enrol-begin" type="button">Set up an authenticator</button>
+  {{ icon_button("enrol-begin", "shield", "Set up an authenticator app", kind="primary") }}
 </div>
 <div id="enrol-box" hidden>
   <p>Scan this code with the authenticator app, or type the secret by hand.</p>
@@ -31,7 +32,7 @@
   <p>Secret: <code id="totp-secret" class="code"></code></p>
   <form id="confirm-form" autocomplete="off">
     <label>Enter the current 6-digit code to finish <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
-    <button type="submit">Activate</button>
+    {{ icon_button("totp-activate", "check", "Activate two-factor authentication", kind="primary", type="submit", text="Activate") }}
   </form>
   <p class="muted">Nothing is active until you confirm a code.</p>
 </div>
@@ -39,8 +40,8 @@
   <h3>Recovery codes</h3>
   <p>Save these now. Each works once if you lose your authenticator. They are shown only this time.</p>
   <pre id="codes" class="codes"></pre>
-  <div class="actions"><button id="codes-copy" type="button" class="secondary">Copy</button>
-  <button id="codes-done" type="button">I have saved them</button></div>
+  <div class="actions">{{ icon_button("codes-copy", "copy", "Copy the recovery codes") }}
+  {{ icon_button("codes-done", "check", "I have saved the recovery codes", kind="primary") }}</div>
 </div>
 </section>
 <section class="card" id="manage" hidden>
@@ -51,8 +52,8 @@
   <label>Code <input name="code" autocomplete="off" required></label>
   <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code (I lost my device)</label>
   <div class="actions">
-    <button type="submit" data-action="regen" class="secondary">Generate new recovery codes</button>
-    <button type="submit" data-action="disable" class="danger">Turn off two-factor</button>
+    {{ icon_button("regen-codes", "refresh", "Generate new recovery codes", type="submit", extra_attrs={"data-action": "regen"}) }}
+    {{ icon_button("disable-2fa", "shield", "Turn off two-factor authentication", kind="danger", type="submit", extra_attrs={"data-action": "disable"}) }}
   </div>
 </form>
 </section>
@@ -63,7 +64,7 @@
   <label>New email address <input name="new_email" type="email" autocomplete="email" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <label id="email-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
-  <button type="submit">Send verification link</button>
+  {{ icon_button("email-send", "mail", "Send the verification link", kind="primary", type="submit") }}
 </form>
 <p class="muted" id="email-note">A link is sent to the new address; nothing changes until you open it, and the old address is told about the change.</p>
 </section>

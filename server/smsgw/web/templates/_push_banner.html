@@ -1,4 +1,5 @@
+{% from "_macros.html" import icon_button, icon_link %}
 <div id="push-banner" class="banner" role="note">
   <span>Push notifications (Firebase) are not configured, so sending messages returns <code>push_unavailable</code> and phones cannot be woken. <a href="/admin/fcm#step-1">Set up Firebase (Push messaging settings, step 1)</a></span>
-  <button id="push-banner-dismiss" type="button" class="secondary small">Dismiss</button>
+  {{ icon_button("push-banner-dismiss", "x", "Dismiss this notice for this session", kind="subtle") }}
 </div>

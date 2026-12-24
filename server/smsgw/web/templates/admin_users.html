@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
 {% set nav = 'users' %}
 {% from "_setup_icon.html" import setup_icon %}
 {% block title %}Users - SMS Gateway{% endblock %}
@@ -24,8 +25,8 @@
   <label>Status <select name="status"><option value="">All</option><option value="active">Active</option><option value="pending">Pending approval</option>
     <option value="invited">Invited</option><option value="disabled">Blocked</option><option value="unverified">Unverified email</option><option value="rejected">Rejected</option></select></label>
   <label>Search <input name="q" type="search" autocomplete="off" placeholder="name or email"></label>
-  <button type="submit">Filter</button>
-  <button type="button" id="new-user" class="secondary">Create / invite user</button>
+  {{ icon_button("filter-go", "search", "Apply the filter", kind="primary", type="submit") }}
+  {{ icon_button("new-user", "user-plus", "Create or invite a user") }}
 </form>
 </section>
 <section class="card" id="invite-card" hidden>
@@ -35,18 +36,18 @@
   <label>Username <input name="username" autocomplete="off" required></label>
   <label>Email <input name="email" type="email" autocomplete="off" required></label>
   <label>Role <select name="role"><option value="user">User (registers devices, API keys, webhooks)</option><option value="admin">Administrator (manages the server only)</option></select></label>
-  <button type="submit">Create invitation</button>
+  {{ icon_button("invite-create", "mail", "Create the invitation", kind="primary", type="submit") }}
 </form>
 <div id="secret-box" class="notice" hidden>
   <p>Outgoing email is not set up, so nothing was emailed. Copy this invitation link and send it to the person yourself. It is shown only this once.</p>
-  <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
-  <button id="done-secret" type="button" class="secondary">Done (clear from page)</button>
+  <code id="secret"></code> {{ icon_button("copy-secret", "copy", "Copy to the clipboard") }}
+  {{ icon_button("done-secret", "check", "Done: clear the secret from this page") }}
 </div>
 <p class="muted">An administrator account cannot register devices or send messages; whoever needs both needs two accounts. Lost password: run <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the server.</p>
 </section>
 <section class="card"><div class="scroll"><table id="users"><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Status</th><th>2FA</th><th>Devices</th><th>Last seen</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div>
 <p id="users-empty" class="muted" hidden>No users match.</p>
-<p class="actions"><button type="button" id="prev" class="secondary small">Previous</button> <span id="pageinfo" class="muted"></span> <button type="button" id="next" class="secondary small">Next</button></p>
+<p class="actions">{{ icon_button("prev", "chevron-left", "Previous page") }} <span id="pageinfo" class="muted"></span> {{ icon_button("next", "chevron-right", "Next page") }}</p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>

@@ -1,8 +1,9 @@
+{% from "_macros.html" import icon_button, icon_link %}
 {# One Reset control: a button that opens an in-page confirmation (no window.confirm). Texts are filled in by
    admin_fcm.js from fcmlogic.js (resetCopy) so what is shown is exactly what the tests assert. #}
 {% macro reset_panel(prefix, open_label) %}
 <div class="reset-box" id="{{ prefix }}-reset-box">
-  <button type="button" id="{{ prefix }}-reset-open" class="danger">{{ open_label }}</button>
+  {{ icon_button(prefix ~ "-reset-open", "trash", open_label|replace("…", ""), kind="danger") }}
   <p class="muted" id="{{ prefix }}-reset-note" hidden></p>
   <div class="reset-panel" id="{{ prefix }}-reset-panel" role="group" aria-labelledby="{{ prefix }}-reset-title" tabindex="-1" hidden>
     <h3 id="{{ prefix }}-reset-title"></h3>
@@ -11,8 +12,8 @@
     <p class="reset-consequence" id="{{ prefix }}-reset-consequence"></p>
     <label class="inline"><input type="checkbox" id="{{ prefix }}-reset-ack"> <span id="{{ prefix }}-reset-ack-text"></span></label>
     <div class="actions">
-      <button type="button" id="{{ prefix }}-reset-confirm" class="danger-solid" disabled></button>
-      <button type="button" id="{{ prefix }}-reset-cancel" class="secondary">Cancel</button>
+      {{ icon_button(prefix ~ "-reset-confirm", "trash", "Confirm", kind="danger-solid", text="Confirm", extra_attrs={"disabled": true}) }}
+      {{ icon_button(prefix ~ "-reset-cancel", "x", "Cancel, keep everything as it is") }}
     </div>
   </div>
 </div>

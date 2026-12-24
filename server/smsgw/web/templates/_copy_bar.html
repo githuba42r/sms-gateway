@@ -1,6 +1,7 @@
+{% from "_macros.html" import icon_button, icon_link %}
 {# A "Copy" control for the example block with id=`target`. Stable ids: copy-<name> (button), copy-<name>-msg (live message).
    Without JavaScript the button stays hidden and the hint tells the reader to select the text; static/admin_copy.js
    un-hides the button and removes the hint. #}
 {% macro copy_bar(name, label, target) -%}
-<p class="copybar"><button type="button" class="link copy-btn" id="copy-{{ name }}" data-copy-target="{{ target }}" data-copy-label="{{ label }}" hidden>Copy {{ label }}</button><span class="muted copy-hint" id="copy-{{ name }}-hint">Select the text below and press Ctrl+C (Cmd+C on a Mac) to copy it.</span> <span class="muted copymsg" id="copy-{{ name }}-msg" role="status" aria-live="polite"></span></p>
+<p class="copybar">{{ icon_button("copy-" ~ name, "copy", "Copy " ~ label, kind="subtle", cls="copy-btn", extra_attrs={"data-copy-target": target, "data-copy-label": label, "hidden": true}) }}<span class="muted copy-hint" id="copy-{{ name }}-hint">Select the text below and press Ctrl+C (Cmd+C on a Mac) to copy it.</span> <span class="muted copymsg" id="copy-{{ name }}-msg" role="status" aria-live="polite"></span></p>
 {%- endmacro %}

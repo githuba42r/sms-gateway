@@ -11,7 +11,7 @@
           SG.el("td", { text: t.scopes.join(", ") }),
           SG.el("td", { text: t.device_id ? SG.clean(devNames[t.device_id] || t.device_id) : "any" }),
           SG.el("td", { text: SG.fmtTime(t.created_ts, false) }),
-          SG.el("td", {}, t.revoked ? null : SG.el("button", { type: "button", class: "danger small", text: "Revoke",
+          SG.el("td", {}, t.revoked ? null : SG.iconButton({ icon: "ban", label: "Revoke token " + SG.clean(t.label || "(no label)"), kind: "danger",
             onclick: function () {
               if (window.confirm("Revoke this token? Clients using it stop working immediately.")) {
                 SG.api("DELETE", "/api/v1/tokens/" + t.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } return load(); });
@@ -45,6 +45,6 @@
     });
   });
   document.getElementById("copy-secret").addEventListener("click", function (e) {
-    SG.copyText(document.getElementById("secret").textContent, e.target);
+    SG.copyText(document.getElementById("secret").textContent, e.currentTarget);
   });
 })();

@@ -16,13 +16,7 @@
   tablist.setAttribute("aria-label", "Reverse proxy");
   var buttons = {};
   T.TABS.forEach(function (t) {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.className = "tab";
-    b.id = T.tabId(t.id);
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-controls", T.panelId(t.id));
-    b.textContent = t.label;
+    var b = window.SG.tabButton({ id: T.tabId(t.id), role: "tab", "aria-controls": T.panelId(t.id), "class": "tab" }, t.label);   // a tab is named by its visible words
     b.addEventListener("click", function () { choose(t.id, true, false); });
     b.addEventListener("keydown", function (ev) {
       var next = T.nextTab(t.id, ev.key);
