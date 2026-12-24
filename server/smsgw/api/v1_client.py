@@ -213,8 +213,21 @@ def _register_devices(bp: Blueprint, services: Services, devsvc: DeviceService, 
     @bp.delete("/api/v1/devices/<device_id>")
     def unpair(device_id):
         _need("send")
-        devsvc.unpair(_mine(device_id))
-        return jsonify(ok=True)
+        d = _mine(device_id)
+        b = request.get_json(silent=True)
+        given = b.get("confirm") if isinstance(b, dict) else None
+        given = given if given is not None else request.args.get("confirm")
+        # a browser session must confirm; an API token may omit it (scripts predate the field) but a wrong value is refused
+        if given != "remove" and (g.auth_via == "session" or given is not None):
+            return jsonify(error="confirmation_required",
+                           detail='send {"confirm": "remove"} (or ?confirm=remove) to confirm'), 422
+        notified, reason = devsvc.remove(d)
+        services.audit.record(g.account.id, "device.remove", "device", d.id,
+                              "phone_notified=true" if notified else f"phone_notified=false reason={reason}")
+        out = {"ok": True, "phone_notified": notified}
+        if reason:
+            out["reason"] = reason
+        return jsonify(out)
 
 
 def _register_webhooks(bp: Blueprint, services: Services, hooks: WebhookService, allowed) -> None:

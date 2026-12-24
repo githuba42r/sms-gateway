@@ -250,13 +250,14 @@ def test_default_device_must_belong_to_account(client, token, repos, device, acc
 
 
 # ---- unpair ----
-def test_unpair_revokes_and_keeps_history(client, token, dsign, repos, device, account):
+def test_unpair_removes_the_row_and_the_phone_gets_device_unknown(client, token, dsign, repos, device, account):
     repos.accounts.set_default_device(account.id, device.id)
-    assert client.delete(f"/api/v1/devices/{device.id}", headers=auth(token)).status_code == 200
-    d = repos.devices.get(device.id)
-    assert d is not None and d.status == "revoked" and d.fcm_token is None
+    r = client.delete(f"/api/v1/devices/{device.id}", headers=auth(token))
+    assert r.status_code == 200 and r.json["ok"] is True
+    assert repos.devices.get(device.id) is None                      # Task 43: hard delete, not a revoked husk
     assert repos.accounts.get(account.id).default_device_id is None
-    assert hb(client, dsign, battery=1).status_code == 401
+    r = hb(client, dsign, battery=1)
+    assert r.status_code == 401 and r.json == {"error": "device_unknown"}
 
 
 # ---- fix round 1 ----
@@ -280,18 +281,10 @@ def _job(repos, device, jid, state):
                                  created_ts=1, updated_ts=1))
 
 
-def test_unpair_fails_queued_keeps_leased_then_unknown(client, token, repos, device, jobs, clock):
+def test_unpair_deletes_pending_jobs_with_the_device(client, token, repos, device):
     _job(repos, device, "jq", "queued")
-    _job(repos, device, "jl", "queued")
-    leased = repos.jobs.lease_next(device.id, int(clock.t), 120)
-    # lease_next picks the oldest/first; make sure exactly one is leased, one queued
-    queued_id = "jq" if leased.id == "jl" else "jl"
     assert client.delete(f"/api/v1/devices/{device.id}", headers=auth(token)).status_code == 200
-    q, l = repos.jobs.get(queued_id), repos.jobs.get(leased.id)
-    assert (q.state, q.failure_reason) == ("failed", "device_revoked")
-    assert l.state == "leased"
-    jobs.expire_sweep(int(clock.t) + 121)
-    assert repos.jobs.get(leased.id).state == "unknown"
+    assert repos.jobs.get("jq") is None
 
 
 def test_restricted_token_cannot_patch_default_flag(client, services, repos, device, account):

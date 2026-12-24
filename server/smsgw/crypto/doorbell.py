@@ -9,7 +9,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 PAD_SIZE = 512
 # Doorbell types. ``contacts`` (Task 41) asks the phone to upload its contacts snapshot; the payload is otherwise
 # unchanged. Older apps do not know it and ignore it.
-DOORBELL_TYPES = ("send", "sync", "ping", "contacts")
+# ``unpair`` (Task 43) tells the phone the owner removed it from the server: it wipes its local pairing.
+DOORBELL_TYPES = ("send", "sync", "ping", "contacts", "unpair")
 
 
 def _iv(push_key: bytes, push_id: str) -> bytes:

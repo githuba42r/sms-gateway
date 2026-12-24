@@ -1,0 +1,20 @@
+{
+  "doorbell": [
+    {
+      "expected": {
+        "i": "25YIPcBkJmn76F1z",
+        "p": "sIYK7ZTfJsvHjPygyaJxSit/HzhUpR2u6HQsdCnr9TF/vkVQjTCBL+OaKtCjlSFRuzcUcvSDF4kMeeI7nPRC9veq3nrB/CrO9S45Pa6RB5W3DeQzhBgNVJt18zSE2laICFkLpQjxCWUkq8YCXEfJ+TdrkfabonLXn5aqqtY8tvWr39X+3QcuIFQzsuQgwFkL/1nuhdaNTZ0T+QHNNF0xA+H9ldU7sM7Uu/AJP7LutaAW0fYpC3WygV3hCzUUIxV3v/4qpitVLaGQM3R2TLY87X1awZgvFR5mBbVUAiBXk3ottQsFWiksXQ9fQGpNs1LhwcEBoNHsaKE2pQlTDEOyIxyp3K4dmU7GGJxltRb4ivWpCjK70iFcchARJa/9bj+ENvr+jlK02ADL5ci442GyFrd1scXCWL7UUlXqfptemTAl1jIueEA8pNN2pSQhBiOgza2wUir/mznTpbyt3PaDfv+V9zc7G1zL5DJMxUx8CR6Zq1Xor6SACzKzW0Wp7HyuvWPIaNudYUUP+CaJl0FdiJESI0FtYPAGYigm9bDLM3cBNjAH6Yg71BgR+c5H+HBJJder3uSQ3SEOy64mDO05eOPtMUaaLYSDnMnii4aVKGgIMraiNyWzUz4PFEkvSyFPt+I4jFWPwWL0V3z5/obSCprcr0sZNH7kkeWmRLybxqqUbW/8BUcI8DBmDaRjUCA+"
+      },
+      "notes": "same sealing as docs/test-vectors.json; type=unpair tells the phone it was removed: wipe the local pairing",
+      "payload": {
+        "challenge_key": "chal-abc123",
+        "push_id": "unpair-0001",
+        "server_url": "https://sms.example.com",
+        "type": "unpair",
+        "v": 1
+      },
+      "push_id": "unpair-0001",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ]
+}

@@ -20,10 +20,12 @@ def n_rows(w):
 
 # ---- device gate ----
 @pytest.mark.parametrize("status", ["revoked", "unregistered", "disabled", "pending", "blocked"])
-def test_non_active_device_is_refused_with_generic_401(w, status):
+def test_non_active_device_is_refused_with_401(w, status):
     w.ns.repos.devices.update_status(w.dev.device_id, status)
     r = w.upload(PLANT)
-    assert r.status_code == 401 and r.json == {"error": "device authentication failed"}
+    # Task 43: a revoked device gets its own code; every other status keeps the generic message
+    want = {"error": "device_revoked"} if status == "revoked" else {"error": "device authentication failed"}
+    assert r.status_code == 401 and r.json == want
     assert n_rows(w) == (0, 0)
 
 
@@ -143,7 +145,7 @@ def test_unpair_deletes_contacts(w):
     d2 = w.more_device()
     w.upload(PLANT)
     w.upload([c("1", "Keep", "0412345679")], dev=d2)
-    assert w.client.delete(f"/api/v1/devices/{w.dev.device_id}", headers=w.csrf).status_code == 200
+    assert w.client.delete(f"/api/v1/devices/{w.dev.device_id}", headers=w.csrf, json={"confirm": "remove"}).status_code == 200
     assert n_rows(w) == (1, 1)
 
 

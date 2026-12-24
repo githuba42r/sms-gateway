@@ -8,7 +8,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from ..contacts import (DEFAULT_LIMIT, MAX_BODY_BYTES, PAGES_PER_HOUR, RING_PER_HOUR, UPLOADS_PER_HOUR,
                         ContactError, ContactService)
-from ..deviceauth import require_device
+from ..deviceauth import failure_limiter, require_device
 from ..ratelimit import rate_limit
 from ..tokens import TokenService
 from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_principal
@@ -16,7 +16,7 @@ from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_pri
 
 def make_contacts_device_blueprint(services: Services, contacts: ContactService) -> Blueprint:
     bp = Blueprint("v1_contacts_device", __name__)
-    auth = require_device(services.device_auth, services.now)
+    auth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
 
     @bp.before_request
     def _limit_size():

@@ -205,6 +205,5 @@ class AdminOps(UserActions):
         d = self._device(device_id)
         if not isinstance(confirm, str) or confirm != d.name:
             raise AdminError("confirmation_required", 422, "type the device name to remove it")
-        self._dev.unpair(d)            # revokes, clears the default, fails queued jobs
-        self._r.devices.delete(d.id)   # cascades SIMs, jobs, messages, webhooks and tokens bound to it
+        self._dev.remove(d)            # best-effort `unpair` doorbell, then revoke + delete (cascades SIMs, jobs, messages, webhooks, tokens)
         return d

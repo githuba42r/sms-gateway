@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, g, jsonify, request
 
-from ..deviceauth import require_device
+from ..deviceauth import failure_limiter, require_device
 from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
@@ -59,7 +59,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
                        push_key_b64=reg.push_key_b64), 201
 
     if jobs is not None:
-        auth = require_device(services.device_auth, services.now)
+        auth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
 
         @bp.post("/api/v1/device/jobs/pull")
         @auth
@@ -83,7 +83,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             return jsonify(id=j.id, state=j.state)
 
     if messages is not None:
-        mauth = require_device(services.device_auth, services.now)
+        mauth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
 
         @bp.post("/api/v1/device/messages")
         @mauth
@@ -110,7 +110,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             return jsonify(max_ts_ms=messages.sync_cursor(g.device))
 
     if devsvc is not None:
-        dauth = require_device(services.device_auth, services.now)
+        dauth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
 
         @bp.post("/api/v1/device/heartbeat")
         @dauth
@@ -124,7 +124,8 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
                 return jsonify(error=e.code, detail=e.detail), e.status
 
         # Repair path: the ONLY device route that also accepts an `unregistered` device (see deviceauth).
-        rauth = require_device(services.device_auth, services.now, allow_unregistered=True)
+        rauth = require_device(services.device_auth, services.now, allow_unregistered=True,
+                              on_failure=failure_limiter(services))
 
         @bp.put("/api/v1/device/fcm-token")
         @rauth

@@ -227,8 +227,15 @@ The phone then calls [`POST /api/v1/device/register`](#post-apiv1deviceregister)
 
 ### `DELETE /api/v1/devices/{device_id}`
 
-Unpair. **session or token** (scope `send`). Marks the device `revoked`, drops its FCM token and fails its queued jobs
-(`device_revoked`). `200 {"ok": true}`; `404 not_found`.
+Remove a device (Revoke / Delete on the Devices page are the same action). **session or token** (scope `send`).
+Body `{"confirm":"remove"}` (or `?confirm=remove`): a **session** caller must send it, otherwise `422 confirmation_required`
+(same pattern as contacts forget); an **API token** may omit it (older scripts keep working) but a wrong value is also
+`422`. The server first rings a best-effort `unpair` doorbell (one attempt, 5 s timeout, no retries), then
+**hard-deletes** the device row whatever its status (`active`, `revoked`, `blocked`, `unregistered`, ...), cascading its SIMs,
+queued/leased jobs, messages, synced contacts, webhooks bound to it and API tokens bound to it; it also clears the account
+default device. Only the audit entry `device.remove` (`phone_notified=true`, or `phone_notified=false reason=<reason>`) stays.
+Push trouble never blocks the removal. `200 {"ok": true, "phone_notified": true|false, "reason"?: "fcm_unconfigured"|"push_failed"|"not_pushable"}`;
+`404 not_found`. The phone's next signed call gets `401 device_unknown` (see [Device authentication errors](#device-authentication-errors)).
 
 ### `POST /api/v1/devices/{device_id}/probe`
 
@@ -637,8 +644,27 @@ METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
 `METHOD` upper case; `PATH` is the request path plus query string as the server reconstructs it (`/api/v1/device/jobs/pull`,
 or `/path?x=1`; the path is percent-decoded, the query string is not, see the notes below); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
 `TIMESTAMP` is the header value. See [Notes for client implementers](#notes-for-client-implementers) for exactly which
-path string the server signs. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
-revoked/unregistered device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature). The reply never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
+path string the server signs. Failure of any check is a `401`; see [Device authentication errors](#device-authentication-errors)
+for the three possible bodies. The generic `{"error":"device authentication failed"}` (unregistered/blocked/disabled/pending device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature, missing headers) never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
+
+### Device authentication errors
+
+Every device-authenticated endpoint (`heartbeat`, `jobs/pull`, `jobs/{id}/report`, `fcm-token`, `contacts`, `messages`, `sync-cursor`) answers a refused call with one of:
+
+| Body | Meaning | Phone action |
+|---|---|---|
+| `401 {"error":"device_unknown"}` | A well-formed request (Bearer, signature and timestamp headers present, timestamp within 300 s) whose bearer matches no device: the device was removed (or the server lost its database). | **Wipe the local pairing.** |
+| `401 {"error":"device_revoked"}` | The bearer belongs to a revoked device and the request signature verified with its key. | **Wipe the local pairing.** |
+| `401 {"error":"device authentication failed"}` | Everything else: bad signature, clock skew (> 300 s), missing/odd headers, blocked, unregistered, disabled or pending device, inactive owner. | Do **not** wipe. Retry later, check the phone clock. |
+
+**Stable contract for the phone:** on exactly `device_unknown` or `device_revoked`, received over TLS validated against the
+paired server, the app wipes its pairing (and ledger, work, FCM token state) and shows "This phone was removed from the server".
+Never on a generic 401, 403, 5xx or a network error (a wrong clock yields the generic 401). Clock skew is checked before the device
+lookup, so a skewed request can never produce `device_unknown`.
+
+Security notes. `device_unknown` is returned only for a bearer hash with no row; the bearer is a 256-bit secret, so it is not
+an oracle for device ids and says nothing about whether an id exists. `device_revoked` is returned only after the signature
+verified, so only the real phone learns it. Refused device calls are rate limited per client IP (300 per minute, then `429 rate_limited`).
 
 ### `POST /api/v1/device/jobs/pull`
 
@@ -694,8 +720,8 @@ Status rules: unlike every other device endpoint this one **also accepts an `unr
 when FCM said the token was gone; refusing it would make recovery impossible). On success an `unregistered` device returns
 to `active` and its offline notification re-arms (`offline_notified` is reset **only when restoring**, not on every successful
 PUT; heartbeats re-arm it otherwise); queued jobs that were already failed `device_unregistered` stay failed.
-`revoked`, `blocked`, `disabled`, `pending` devices, devices whose owner account is not `active`, unknown devices, a bad
-signature or a stale timestamp all get the generic `401 {"error":"device authentication failed"}`. An `unreachable` device
+`blocked`, `disabled`, `pending` devices, devices whose owner account is not `active`, a bad signature or a stale timestamp all get
+the generic `401 {"error":"device authentication failed"}`; a revoked device gets `401 device_revoked` and an unknown bearer `401 device_unknown`. An `unreachable` device
 stays `unreachable` until its next heartbeat. The write is one conditional update: if the owner unpairs or blocks the device
 while the request is in flight, the token is **not** written, the device is not reactivated and the reply is the same generic
 `401`. A late FCM `UNREGISTERED` answer for a token the device has since replaced is ignored (the next doorbell retry uses the
@@ -731,12 +757,13 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
-  Contacts sync; `push_id` is a random id). Unknown `type` values must be ignored (`v` is the format version).
+  Contacts sync; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
+  pairing (no server call is needed or possible: the row is gone). Unknown `type` values must be ignored (`v` is the format version).
 
-Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) and `docs/test-vectors-contacts.json` (type `contacts`).
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`) and `docs/test-vectors-unpair.json` (type `unpair`).
 
 ## Webhook format and verification
 

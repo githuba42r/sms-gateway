@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -14,6 +15,7 @@ from .pairing import MAX_SIMS
 log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_S = 60
+REMOVE_PUSH_TIMEOUT_S = 5.0     # the best-effort `unpair` doorbell never holds a removal longer than this
 MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
 # the real FCM registration token alphabet (ASCII only: no whitespace, control, zero-width or bidi characters)
 FCM_TOKEN_RE = re.compile(r"[A-Za-z0-9_:\-]{20,4096}")
@@ -232,6 +234,41 @@ class DeviceService:
             return False
         self._r.devices.update_status(device.id, "active")
         return True
+
+    def notify_unpair(self, device: Device) -> tuple[bool, Optional[str]]:
+        """Best-effort `unpair` doorbell: one attempt, short timeout, no retries, never raises. Returns
+        (phone_notified, reason) with reason one of fcm_unconfigured | push_failed | not_pushable."""
+        if not self._bell.configured():
+            return False, "fcm_unconfigured"
+        box: dict = {}
+
+        def run() -> None:
+            try:
+                box["res"] = self._bell.ring(device, "unpair", f"unpair-{uuid.uuid4().hex}")
+            except BaseException as e:  # noqa: BLE001
+                log.warning("devices: unpair doorbell failed: %s", e.__class__.__name__)
+        t = threading.Thread(target=run, name="unpair-ring", daemon=True)
+        t.start()
+        t.join(REMOVE_PUSH_TIMEOUT_S)
+        res = box.get("res")
+        if res is None:                       # timed out or raised
+            return False, "push_failed"
+        if res.status == "ok":
+            return True, None
+        if res.status == "not_configured":
+            return False, "fcm_unconfigured"
+        if res.status in ("invalid", "unregistered"):
+            return False, "not_pushable"
+        return False, "push_failed"
+
+    def remove(self, device: Device) -> tuple[bool, Optional[str]]:
+        """Owner/admin removal: ring `unpair` FIRST (best effort, see notify_unpair), then revoke and delete the row
+        (FK cascade removes SIMs, jobs, messages, contacts, webhooks and bound tokens). Push trouble never blocks it.
+        Returns (phone_notified, reason)."""
+        notified, reason = self.notify_unpair(device)
+        self.unpair(device)                   # revokes, clears the default, fails queued jobs, drops contacts
+        self._r.devices.delete(device.id)
+        return notified, reason
 
     def unpair(self, device: Device) -> None:
         self._r.devices.update_status(device.id, "revoked")

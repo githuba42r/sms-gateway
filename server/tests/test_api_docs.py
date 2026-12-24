@@ -51,3 +51,11 @@ def test_env_example_lists_every_setting():
     listed = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", example, re.M))
     assert names, "no env names found in config.py"
     assert not names - listed, f".env.example is missing: {sorted(names - listed)}"
+
+
+def test_device_removal_contract_is_documented():
+    text = API_MD.read_text()
+    for needle in ("device_unknown", "device_revoked", "device authentication failed", '"confirm":"remove"',
+                   "phone_notified", "fcm_unconfigured", "push_failed", "not_pushable", "`unpair`",
+                   "test-vectors-unpair.json", "Device authentication errors"):
+        assert needle in text, needle

@@ -59,7 +59,8 @@ def test_unregistered_failed_jobs_stay_failed(client, dsign, repos, device, acco
 def test_other_states_rejected_generic_401(client, dsign, repos, device, st):
     repos.devices.update_status(device.id, st)
     r = put(client, dsign)
-    assert r.status_code == 401 and r.json == {"error": "device authentication failed"}
+    want = {"error": "device_revoked"} if st == "revoked" else {"error": "device authentication failed"}
+    assert r.status_code == 401 and r.json == want
     assert repos.devices.get(device.id).fcm_token == "t"
 
 
@@ -161,15 +162,15 @@ def test_offline_flag_resets_only_when_restoring(client, dsign, repos, device):
 
 def _block_after_auth(services, repos, device, status):
     """Simulates the owner unpairing/blocking while the repair PUT is in flight: auth has passed, the write has not."""
-    real = services.device_auth.authenticate
+    real = services.device_auth.check
 
     def authenticate(*a, **kw):
-        dev = real(*a, **kw)
+        res = real(*a, **kw)
         repos.devices.update_status(device.id, status)
         if status == "revoked":
             repos.devices.update_fcm_token(device.id, None)
-        return dev
-    services.device_auth.authenticate = authenticate
+        return res
+    services.device_auth.check = authenticate
 
 
 @pytest.mark.parametrize("start", ["unregistered", "active"])
