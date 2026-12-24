@@ -123,7 +123,7 @@ The open page survives rotation and process death. Before pairing, the pairing s
 - One compact red banner when something needs action (pairing invalid / check the clock, storage unavailable, pairing reset,
   limits storage unavailable or reset). Only the most important one shows.
 
-**Menu pages** (the list is data in `ui/SettingsNav.kt`; a new page, such as Contacts in Task 42, is one entry there):
+**Menu pages** (the list is data in `ui/SettingsNav.kt`; contacts status lives on the Heartbeat page, no extra page):
 1. **Setup checklist**: permissions and battery, as before.
 2. **Heartbeat and status**: interval, Send heartbeat now, last result, battery / network / charging, what the server was last told, reported SIMs.
 3. **Sending limits**: the phone-local limits, usage and last refused job.
@@ -267,6 +267,53 @@ Restricted settings (sideloaded app, Android 13+): App info, three-dot menu (top
 permission. On Android 15 the menu item can be missing or greyed out while Enhanced Confirmation is active for the app that installed
 this one (a browser or file manager); open that installer app's App info, allow restricted settings or turn Enhanced Confirmation off
 there, then return. If the menu item is missing on Android 13 or 14 the block is not active.
+
+### Contacts sync (Task 42)
+
+**What is synced.** If (and only if) the Android **Contacts** permission (`READ_CONTACTS`) is granted, the phone uploads a *snapshot* of
+its address book to **your own paired server**: for every contact that has at least one phone number, its display name, its numbers
+and their labels (mobile, home, work, other, or your custom label). Nothing else: no photos, e-mail addresses, notes, groups or
+accounts. Contacts without a number are skipped, a contact keeps at most 20 numbers (identical numbers are sent once, numbers over 40
+characters are skipped), names are cut at 200 characters, and at most 20 000 contacts are sent (in contact-id order; the status line
+then says "first 20,000 only"). The contact's id on the server is its Android *lookup key* (it survives re-sync and aggregation; a key
+longer than 128 characters is replaced by a hash of it).
+
+**There is no on/off switch in the app.** The permission is the switch. It is requested in **Menu, Setup checklist, Contacts**
+("Needed to let you pick recipients in the web app. Your contacts are uploaded ONLY to your own server."). The row is optional: it never
+stops the checklist saying "All set" and the app never asks again by itself. If you refuse, nothing is uploaded and the row says
+**Not allowed** (with **Open App info** when Android will no longer show the dialog).
+
+**When it syncs.**
+- right after pairing, if the permission is already granted, and the moment you grant it later;
+- about every 24 hours (WorkManager periodic work, 2 hour flex, only with a network connection and a battery that is not low);
+- when you press **Sync contacts** on the web Devices page (the server rings the phone with a `contacts` push);
+- a short while (30 s debounce, at most once every 15 minutes) after the phone's address book changes, while the app process is alive;
+- when you press **Sync contacts now** on the app's Heartbeat and status page, which also shows the last result:
+  "Contacts: synced 1,234 · 2 hours ago", "Not allowed" (denied or revoked) or "Off: permission not granted".
+
+Each upload replaces the previous one on the server (contacts you deleted on the phone disappear after the next sync). The upload is
+signed with the phone's device key like every other call, in pages of at most 500 contacts and 1 MB. A busy server (HTTP 429) is
+honoured: the phone waits for the server's Retry-After. A network or server error is retried with backoff; a server refusal (for
+example HTTP 422) stops that run and is shown on the status line instead of looping.
+
+**How to stop it.** Take the permission away: Android Settings, Apps, SMS Gateway, Permissions, Contacts, Don't allow (or use the
+Setup checklist row's **Open App info**). The phone stops its schedule at once, shows the row as **Not allowed** and uploads nothing
+more. Unpairing also stops everything and clears the phone's sync state.
+
+**How to forget what is already on the server.** In the web app use **Forget synced contacts** (Devices page, per device, or the
+Messages page for all devices); unpairing the device deletes its contacts too. See [contacts.md](contacts.md). The phone's own address
+book is never changed.
+
+**Privacy.** Contact data leaves the phone only to the paired server, over the same HTTPS connection and device signature as the
+other calls, and only while the permission is granted. The app keeps no copy: it stores only the time, the count, whether the list
+was cut and a short error code of the last run (never a name, number, label or contact id), and the app never writes contact data to
+the log. Backups stay off (`allowBackup=false`).
+
+**Doorbell.** The `contacts` push type is accepted like `send`, `sync` and `ping` (same decryption, server URL and de-duplication
+checks). Without the permission it does nothing. Test vector: `docs/test-vectors-contacts.json`.
+
+**Manual check (after granting the permission):** open Menu, Heartbeat and status, press **Sync contacts now**; the status line
+becomes "Contacts: synced N · just now"; the web Devices page shows "Last synced ... N contacts".
 
 ### What the web Devices page fields mean
 

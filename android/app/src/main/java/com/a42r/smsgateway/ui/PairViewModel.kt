@@ -66,6 +66,7 @@ class PairViewModel @Inject constructor(
     private val gw: GatewayState,
     private val limiter: SendLimiter,
     private val heartbeatSettings: com.a42r.smsgateway.heartbeat.HeartbeatSettings,
+    private val contacts: com.a42r.smsgateway.contacts.ContactsCoordinator,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
@@ -145,6 +146,7 @@ class PairViewModel @Inject constructor(
     private fun startHeartbeats() {
         WorkScheduler.schedulePeriodicHeartbeat(context, heartbeatSettings.intervalS)
         WorkScheduler.enqueueHeartbeatNow(context)
+        contacts.onPaired()          // syncs contacts at once only if READ_CONTACTS is already granted
     }
 
     private fun refreshToken() {

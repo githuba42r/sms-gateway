@@ -160,7 +160,7 @@ private fun messageStatusRes(s: MessageStatus) = when (s) {
 }
 
 @Composable
-private fun relativeText(now: Long, then: Long): String = when (val r = relativeTime(now, then)) {
+internal fun relativeText(now: Long, then: Long): String = when (val r = relativeTime(now, then)) {
     RelativeTime.JustNow -> stringResource(R.string.time_just_now)
     is RelativeTime.Minutes -> pluralStringResource(R.plurals.time_minutes_ago, r.n, r.n)
     is RelativeTime.Hours -> pluralStringResource(R.plurals.time_hours_ago, r.n, r.n)
@@ -202,6 +202,7 @@ private fun AttentionBanner(a: Attention, st: UiState) {
 @Composable
 fun HeartbeatPage(e: SettingsEnv) {
     HeartbeatSettingsBody(e.hb, e.hvm::setInterval, e.hvm::sendNow)
+    ContactsSyncSection(e.hb, e.hvm::syncContactsNow)
     ReportedSims(e.hb)
 }
 

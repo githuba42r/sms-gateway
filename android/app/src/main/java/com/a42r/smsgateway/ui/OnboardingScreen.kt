@@ -66,11 +66,14 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
         notifications = if (Build.VERSION.SDK_INT >= 33) snapshot("notifications", arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             else PermissionSnapshot(true, false, false),
         batteryUnrestricted = ui.batteryUnrestricted,
+        contacts = snapshot("contacts", arrayOf(Manifest.permission.READ_CONTACTS)),
     )
     val checklist = Checklist.build(inputs)
 
     val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("sms"); tick++ }
     val phoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { hvm.markPermissionAsked("phone"); tick++ }
+    // The answer starts (granted) or leaves off (denied) contacts sync through HeartbeatViewModel.refresh -> reconcilePermission.
+    val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("contacts"); hvm.refresh(); tick++ }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("notifications"); tick++ }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -91,6 +94,8 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
                     "setup_battery", R.string.step_battery_action, { openAppInfoSettings(context) }, { openAppInfoSettings(context) }) {
                     if (row.state != State.Ok) OutlinedButton(onClick = { openBatteryList(context) }, modifier = Modifier.fillMaxWidth().testTag("setup_battery_list")) { Text(stringResource(R.string.step_battery_list_action)) }
                 }
+                Id.Contacts -> StepRow(row, R.string.step_contacts_title, R.string.step_contacts_why, "setup_contacts", R.string.step_contacts_action,
+                    { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }, { openAppInfoSettings(context) })
                 Id.RestrictedSettings -> Column(Modifier.testTag("setup_restricted"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.step_restricted_title), style = MaterialTheme.typography.titleMedium,
                         color = if (checklist.highlightRestricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -114,13 +119,18 @@ private fun StepRow(
     row: ChecklistRow, title: Int, why: Int, tag: String, actionLabel: Int, onAction: () -> Unit, onAppInfo: () -> Unit,
     extra: @Composable () -> Unit = {},
 ) {
-    val status = stringResource(when (row.state) {
+    val contactsDenied = row.id == Id.Contacts && (row.state == State.PermanentlyDenied || row.state == State.NotAllowed)
+    val status = stringResource(when {
+        contactsDenied -> R.string.status_not_allowed
+        else -> when (row.state) {
         State.Ok -> R.string.status_done
+        State.Optional -> R.string.status_optional
+        State.NotAllowed -> R.string.status_not_allowed
         State.NeedsAction -> R.string.status_needed
         State.PermanentlyDenied -> R.string.status_blocked
         State.NotApplicable -> R.string.status_na
         State.Guidance -> R.string.status_info
-    })
+        } })
     val mark = when (row.state) { State.Ok, State.NotApplicable -> "✓ "; else -> "• " }       // text + symbol, never colour alone
     Column(Modifier.testTag(tag).semantics(mergeDescendants = true) { stateDescription = status }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(mark + stringResource(title), style = MaterialTheme.typography.titleMedium)
@@ -128,10 +138,11 @@ private fun StepRow(
             color = if (row.state == State.Ok || row.state == State.NotApplicable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
         if (row.state != State.NotApplicable) Text(stringResource(why), style = MaterialTheme.typography.bodySmall)
         when (row.state) {
+            State.Optional, State.NotAllowed -> OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
             State.NeedsAction -> if (row.id != Id.Battery) OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
                 else OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
             State.PermanentlyDenied -> {
-                Text(stringResource(R.string.step_denied_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(if (row.id == Id.Contacts) R.string.step_contacts_denied_hint else R.string.step_denied_hint), style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_app_info")) { Text(stringResource(R.string.step_open_app_info)) }
             }
             else -> {}

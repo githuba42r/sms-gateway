@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -116,6 +117,32 @@ fun HeartbeatSettingsBody(ui: HeartbeatUi, onInterval: (Int) -> Unit, onSendNow:
             Text(stringResource(R.string.settings_sent_network, networkLabel(s.network)))
         }
 
+    }
+}
+
+/** "Contacts: synced 1,234 · 2 h ago" / "Not allowed" / "Off: permission not granted", and the Sync contacts now button. */
+@Composable
+fun ContactsSyncSection(ui: HeartbeatUi, onSyncNow: () -> Boolean) {
+    var answer by remember { mutableStateOf<Boolean?>(null) }
+    val now = System.currentTimeMillis()
+    val n = java.text.NumberFormat.getIntegerInstance()
+    val (line, isError) = when (val s = ui.contacts) {
+        ContactsStatus.Off -> stringResource(R.string.contacts_off) to false
+        ContactsStatus.NotAllowed -> stringResource(R.string.contacts_not_allowed) to false
+        ContactsStatus.Waiting -> stringResource(R.string.contacts_waiting) to false
+        is ContactsStatus.Synced -> stringResource(R.string.contacts_synced, n.format(s.count), relativeText(now, s.timeMs)) +
+            (if (s.truncated) " " + stringResource(R.string.contacts_truncated, n.format(20_000)) else "") to false
+        is ContactsStatus.Failed -> stringResource(R.string.contacts_failed, s.error, relativeText(now, s.timeMs)) to true
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.contacts_title), style = MaterialTheme.typography.titleMedium)
+        Text(line, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("contacts_status"))
+        Button(onClick = { answer = onSyncNow() }, enabled = ui.contactsGranted, modifier = Modifier.fillMaxWidth().testTag("sync_contacts_now")) {
+            Icon(Icons.Filled.Person, contentDescription = null); Text(stringResource(R.string.contacts_sync_now), Modifier.padding(start = 8.dp))
+        }
+        if (!ui.contactsGranted) Text(stringResource(R.string.contacts_needs_permission), style = MaterialTheme.typography.bodySmall)
+        if (answer == true) Text(stringResource(R.string.contacts_queued), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.contacts_privacy), style = MaterialTheme.typography.bodySmall)
     }
 }
 

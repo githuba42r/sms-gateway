@@ -22,6 +22,8 @@ data class HeartbeatUi(
     val intervalS: Int, val last: HeartbeatResult?, val sent: SentSnapshot?, val local: LocalStatus,
     val batteryUnrestricted: Boolean,
     val lastOkMs: Long? = null,
+    val contacts: ContactsStatus = ContactsStatus.Off,
+    val contactsGranted: Boolean = false,
 )
 
 /** Heartbeat settings/status for the main screen and the settings pages, and the data the setup checklist needs from the system. */
@@ -32,20 +34,28 @@ class HeartbeatViewModel @Inject constructor(
     private val collector: HeartbeatCollector,
     private val sources: DeviceSources,
     private val gw: GatewayState,
+    private val contactsReader: com.a42r.smsgateway.contacts.ContactsReader,
+    private val contactsStore: com.a42r.smsgateway.contacts.ContactsSyncStore,
+    private val contactsCoordinator: com.a42r.smsgateway.contacts.ContactsCoordinator,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(read())
     val ui: StateFlow<HeartbeatUi> = _ui.asStateFlow()
 
     private fun read() = HeartbeatUi(settings.intervalS, store.lastResult(), store.lastSent(), collector.local(),
-        sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted(), store.lastOkMs())
+        sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted(), store.lastOkMs(),
+        contactsReader.canRead().let { g -> ContactsStatus.of(g, gw.permissionAsked("contacts"), contactsStore.lastResult(), contactsStore.lastOk()) },
+        contactsReader.canRead())
 
-    /** onResume and after the user acts. */
-    fun refresh() { _ui.value = read() }
+    /** onResume and after the user acts. A changed READ_CONTACTS state (granted or revoked in App info) starts or stops contacts sync. */
+    fun refresh() { contactsCoordinator.reconcilePermission(); _ui.value = read() }
 
     fun setInterval(s: Int) { settings.intervalS = s; refresh() }
 
     fun sendNow() { WorkScheduler.enqueueHeartbeatNow(context); refresh() }
+
+    /** The Sync contacts now button. False when the permission is missing. */
+    fun syncContactsNow(): Boolean = contactsCoordinator.syncNow().also { refresh() }
 
     fun permissionAsked(name: String) = if (name == "sms") gw.smsPermissionAsked else gw.permissionAsked(name)
     fun markPermissionAsked(name: String) { if (name == "sms") gw.smsPermissionAsked = true else gw.markPermissionAsked(name) }
