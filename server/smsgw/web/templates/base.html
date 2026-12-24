@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}SMS Gateway{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('web.static', filename='app.css') }}">
+</head>
+<body data-page="{% block page %}{% endblock %}"{% block bodydata %}{% endblock %}>
+<header class="top">
+  <a class="brand" href="/">SMS Gateway</a>
+  {% if account %}
+  <nav aria-label="Main">
+    <a href="/">Messages</a>
+    <a href="/devices">Devices</a>
+    <a href="/webhooks">Webhooks</a>
+    <a href="/tokens">API tokens</a>
+    {% if is_admin %}<a href="/admin/accounts">Accounts</a><a href="/admin/fcm">Push (FCM)</a>{% endif %}
+  </nav>
+  <span class="who">{{ account.username }} <button id="logout" type="button" class="link">Sign out</button></span>
+  {% endif %}
+</header>
+<main>
+<div id="flash" role="status" aria-live="polite"></div>
+{% block content %}{% endblock %}
+</main>
+<script src="{{ url_for('web.static', filename='sanitize.js') }}"></script>
+<script src="{{ url_for('web.static', filename='app.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -23,12 +23,6 @@ from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limi
 from ..tokens import TokenService
 
 _SAFE = {"GET", "HEAD", "OPTIONS"}
-_SETUP_FORM = (
-    "<!doctype html><title>Setup</title><h1>Create the first admin</h1>"
-    "<form method=post action=/setup><input name=username placeholder=username required>"
-    "<input name=password type=password placeholder=password required>"
-    "<button>Create</button></form>"
-)
 
 
 @dataclass
@@ -162,12 +156,6 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         return g.account
 
     # ---- first run ----
-    @bp.get("/setup")
-    def setup_form():
-        if services.accounts.has_admin():
-            abort(404)
-        return _SETUP_FORM
-
     @bp.post("/setup")
     def setup():
         if services.accounts.has_admin():

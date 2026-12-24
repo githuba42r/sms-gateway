@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Pair a device - SMS Gateway{% endblock %}
+{% block page %}pair{% endblock %}
+{% block content %}
+<h1>Pair a device</h1>
+<section class="card narrow center">
+<p>Open the SMS Gateway app on the phone and scan this code, or type the one-time code.</p>
+<div id="qr" class="qr" role="img" aria-label="Pairing QR code"></div>
+<p>One-time code: <strong id="code" class="code">...</strong></p>
+<p id="countdown" class="muted"></p>
+<button id="renew" type="button" class="secondary" hidden>Generate a new code</button>
+</section>
+<p><a href="/devices">&larr; Devices</a></p>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
+<script src="{{ url_for('web.static', filename='pair.js') }}"></script>{% endblock %}

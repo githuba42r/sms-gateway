@@ -1,0 +1,50 @@
+(function () {
+  "use strict";
+  var SG = window.SG, devNames = {};
+
+  function load() {
+    return SG.api("GET", "/api/v1/tokens").then(function (res) {
+      var body = SG.clear(document.querySelector("#tokens tbody"));
+      ((res.data && res.data.tokens) || []).forEach(function (t) {
+        body.appendChild(SG.el("tr", {},
+          SG.el("td", { text: SG.clean(t.label || "(no label)") + (t.revoked ? " (revoked)" : "") }),
+          SG.el("td", { text: t.scopes.join(", ") }),
+          SG.el("td", { text: t.device_id ? SG.clean(devNames[t.device_id] || t.device_id) : "any" }),
+          SG.el("td", { text: SG.fmtTime(t.created_ts, false) }),
+          SG.el("td", {}, t.revoked ? null : SG.el("button", { type: "button", class: "danger small", text: "Revoke",
+            onclick: function () {
+              if (window.confirm("Revoke this token? Clients using it stop working immediately.")) {
+                SG.api("DELETE", "/api/v1/tokens/" + t.id).then(load);
+              }
+            } }))));
+      });
+    });
+  }
+
+  SG.api("GET", "/api/v1/devices").then(function (res) {
+    var sel = document.getElementById("device");
+    ((res.data && res.data.devices) || []).forEach(function (d) {
+      devNames[d.id] = d.name;
+      sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) }));
+    });
+    return load();
+  });
+
+  document.getElementById("token-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target, scopes = [];
+    f.querySelectorAll("input[name=scope]:checked").forEach(function (i) { scopes.push(i.value); });
+    var body = { label: f.label.value.trim(), scopes: scopes };
+    if (f.device.value) { body.device_id = f.device.value; }
+    SG.api("POST", "/api/v1/tokens", body).then(function (res) {
+      if (!res.ok) { return SG.flash("Create failed: " + SG.errorText(res)); }
+      SG.flash("Token created.", "ok");
+      document.getElementById("secret").textContent = res.data.token;
+      document.getElementById("secret-box").hidden = false;
+      load();
+    });
+  });
+  document.getElementById("copy-secret").addEventListener("click", function (e) {
+    SG.copyText(document.getElementById("secret").textContent, e.target);
+  });
+})();

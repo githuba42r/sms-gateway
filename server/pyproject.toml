@@ -22,6 +22,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest"]
 
+[tool.setuptools.package-data]
+smsgw = ["web/templates/*.html", "web/static/*", "web/static/vendor/*"]
+
 [tool.setuptools.packages.find]
 include = ["smsgw*"]
 

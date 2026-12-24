@@ -1,0 +1,148 @@
+"""Session-only account/admin JSON endpoints used by the web UI: API tokens and Firebase (FCM) setup."""
+from __future__ import annotations
+
+import base64
+import json
+from typing import Any
+
+from flask import Blueprint, g, jsonify, request
+
+from ..fcm import SETTING_KEY, FcmProvider, validate_service_account
+from .admin import Services, abort_json, enforce_csrf, resolve_principal
+
+CLIENT_OPTIONS_KEY = "fcm_client_options"
+CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
+_MAX_OPTION_LEN = 512
+_MAX_SA_BYTES = 32 * 1024
+
+
+def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_factory) -> Blueprint:
+    bp = Blueprint("v1_account", __name__)
+    repos = services.repos
+
+    @bp.before_request
+    def _auth():
+        resolve_principal(services)
+        enforce_csrf()
+        if g.auth_via != "session":     # these endpoints manage credentials: never reachable by bearer token
+            abort_json(401, "authentication required")
+
+    def _admin() -> None:
+        if g.account.role != "admin":
+            abort_json(403, "admin only")
+
+    def _body() -> dict[str, Any]:
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict):
+            abort_json(400, "JSON object body required")
+        return b
+
+    # ---------------- API tokens ----------------
+    def _tview(t) -> dict:
+        return {"id": t.id, "label": t.label, "scopes": list(t.scopes), "device_id": t.device_id,
+                "revoked": t.revoked, "created_ts": t.created_ts}
+
+    @bp.post("/api/v1/tokens")
+    def create_token():
+        b = _body()
+        label = b.get("label")
+        if label is not None and (not isinstance(label, str) or len(label) > 100):
+            return jsonify(error="bad_label", detail="label must be a string up to 100 chars"), 422
+        scopes, device_id = b.get("scopes"), b.get("device_id")
+        if (not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes)
+                or (device_id is not None and not isinstance(device_id, str))):
+            return jsonify(error="bad_request", detail="scopes: list of strings required"), 422
+        try:
+            raw = services.tokens.issue_token(g.account.id, set(scopes), device_id, (label or "").strip())
+        except ValueError as e:
+            return jsonify(error="invalid", detail=str(e)), 422
+        row = next(t for t in repos.tokens.list_for_account(g.account.id)
+                   if t.token_hash == _hash(raw))
+        return jsonify(**_tview(row), token=raw), 201     # the only time the secret is shown
+
+    def _hash(raw: str) -> str:
+        from ..tokens import hash_token
+        return hash_token(raw)
+
+    @bp.get("/api/v1/tokens")
+    def list_tokens():
+        return jsonify(tokens=[_tview(t) for t in repos.tokens.list_for_account(g.account.id)])
+
+    @bp.delete("/api/v1/tokens/<token_id>")
+    def revoke_token(token_id):
+        t = repos.tokens.get(token_id)
+        if t is None or t.account_id != g.account.id:
+            abort_json(404, "not_found")
+        repos.tokens.revoke(t.id)
+        return jsonify(ok=True)
+
+    # ---------------- self-hosted FCM (spec 14a) ----------------
+    def _status() -> dict:
+        client = fcm.get()
+        source = "db" if repos.settings.get(SETTING_KEY) else ("file" if services.settings.fcm_service_account
+                                                                else None)
+        opts = None
+        try:
+            raw = repos.settings.get(CLIENT_OPTIONS_KEY)
+            d = json.loads(raw) if raw else None
+            if isinstance(d, dict):
+                opts = {k: d[k] for k in CLIENT_OPTION_FIELDS if k in d}
+        except ValueError:
+            opts = None
+        return {"configured": client is not None, "source": source if client is not None else None,
+                "project_id": client.project_id if client is not None else None,
+                "client_options": opts}
+
+    @bp.get("/api/v1/admin/fcm")
+    def get_fcm():
+        _admin()
+        return jsonify(_status())
+
+    @bp.put("/api/v1/admin/fcm")
+    def put_fcm():
+        _admin()
+        b = _body()
+        sa, opts = b.get("service_account"), b.get("client_options")
+        if sa is None and opts is None:
+            return jsonify(error="nothing_to_update", detail="send service_account and/or client_options"), 422
+        info_json = None
+        if sa is not None:
+            if isinstance(sa, str):
+                # validate_service_account treats non-JSON strings as file paths: never allow that here
+                if not sa.lstrip().startswith("{"):
+                    return jsonify(error="invalid_service_account", detail="service account is not valid JSON"), 422
+                try:
+                    sa = json.loads(sa)
+                except ValueError:
+                    return jsonify(error="invalid_service_account", detail="service account is not valid JSON"), 422
+            if not isinstance(sa, dict):
+                return jsonify(error="invalid_service_account",
+                               detail="service account must be a JSON object"), 422
+            info_json = json.dumps(sa, separators=(",", ":")).encode()
+            if len(info_json) > _MAX_SA_BYTES:
+                return jsonify(error="invalid_service_account", detail="service account too large"), 422
+            try:
+                validate_service_account(sa, token_source_factory)
+            except ValueError as e:
+                return jsonify(error="invalid_service_account", detail=str(e)), 422
+        clean = None
+        if opts is not None:
+            if not isinstance(opts, dict):
+                return jsonify(error="invalid_client_options", detail="client_options must be an object"), 422
+            missing = [k for k in CLIENT_OPTION_FIELDS
+                       if not isinstance(opts.get(k), str) or not opts[k].strip()
+                       or len(opts[k]) > _MAX_OPTION_LEN]
+            if missing:
+                return jsonify(error="invalid_client_options",
+                               detail="missing or invalid: " + ", ".join(missing)), 422
+            clean = {k: opts[k].strip() for k in CLIENT_OPTION_FIELDS}
+        # everything validated: now store
+        if info_json is not None:
+            blob = services.crypto.encrypt(info_json, SETTING_KEY.encode())
+            repos.settings.set(SETTING_KEY, base64.b64encode(blob).decode())
+            fcm.invalidate()
+        if clean is not None:
+            repos.settings.set(CLIENT_OPTIONS_KEY, json.dumps(clean, separators=(",", ":")))
+        return jsonify(_status())
+
+    return bp

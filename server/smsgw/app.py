@@ -12,8 +12,10 @@ from sqlalchemy import text
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .api.admin import Services, make_admin_blueprint
+from .api.v1_account import make_account_blueprint
 from .api.v1_client import make_client_blueprint
 from .api.v1_device import make_device_blueprint
+from .api.web import make_web_blueprint
 from .config import Settings
 from .crypto.signing import ServerKey
 from .db.engine import make_engine, run_migrations
@@ -99,10 +101,12 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     messages = MessageService(repos, services.crypto, settings, events, bell, clock)
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock)
 
-    app = Flask("smsgw")
+    app = Flask("smsgw", static_folder=None)   # static files are served by the web blueprint
     app.register_blueprint(make_admin_blueprint(services))
     app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks))
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
+    app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
+    app.register_blueprint(make_web_blueprint(services))
     version = read_version()
 
     @app.get("/healthz")
@@ -119,7 +123,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, engine=engine)
+        webhooks=webhooks, doorbell=bell, engine=engine, fcm=fcm)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

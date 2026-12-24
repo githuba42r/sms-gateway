@@ -20,12 +20,10 @@ def login(client, name, pw=PW):
 
 
 def test_first_signup_via_setup_is_admin(client, services):
-    assert client.get("/setup").status_code == 200
     r = setup_admin(client)
     assert r.status_code == 201
     a = services.repos.accounts.by_username("root")
     assert a.role == "admin" and a.status == "active"
-    assert client.get("/setup").status_code == 404
     assert setup_admin(client, "second").status_code == 404
     assert services.repos.accounts.count() == 1
 

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Accounts - SMS Gateway{% endblock %}
+{% block page %}admin-accounts{% endblock %}
+{% block content %}
+<h1>Pending accounts</h1>
+<section class="card"><div class="scroll"><table id="pending"><thead><tr><th>Username</th><th>Requested</th><th></th></tr></thead><tbody></tbody></table></div>
+<p id="pending-empty" class="muted" hidden>No accounts are waiting for approval.</p></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_accounts.js') }}"></script>{% endblock %}

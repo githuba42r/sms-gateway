@@ -1,0 +1,60 @@
+(function () {
+  "use strict";
+  var SG = window.SG, box = document.getElementById("devices");
+
+  function act(label, fn, cls) { return SG.el("button", { type: "button", class: cls || "secondary small", text: label, onclick: fn }); }
+
+  function call(method, path, body, okMsg) {
+    return SG.api(method, path, body).then(function (res) {
+      if (res.ok) { SG.flash(okMsg || "Done.", "ok"); } else { SG.flash(SG.errorText(res)); }
+      return load();
+    });
+  }
+
+  function card(d) {
+    var simSel = SG.el("select", { "aria-label": "Default SIM" }, SG.el("option", { value: "", text: "Phone default" }));
+    d.sims.forEach(function (s) {
+      simSel.appendChild(SG.el("option", { value: String(s.subscription_id),
+        text: SG.clean((s.label || "SIM " + s.subscription_id) + (s.number ? " (" + s.number + ")" : "")) }));
+    });
+    if (d.default_sim !== null && d.default_sim !== undefined) { simSel.value = String(d.default_sim); }
+    var stat = SG.el("span", { class: "badge " + d.status, text: d.status });
+    return SG.el("article", { class: "card" },
+      SG.el("h2", {}, SG.clean(d.name) + " ", stat, d.is_default ? SG.el("span", { class: "badge default", text: "default" }) : null),
+      SG.el("dl", {},
+        SG.el("dt", { text: "Last heartbeat" }), SG.el("dd", { text: SG.fmtTime(d.last_heartbeat_ts, false) }),
+        SG.el("dt", { text: "Battery" }), SG.el("dd", { text: d.battery === null || d.battery === undefined ? "unknown" : d.battery + "%" }),
+        SG.el("dt", { text: "Network" }), SG.el("dd", { text: SG.clean(d.network || "unknown") }),
+        SG.el("dt", { text: "App version" }), SG.el("dd", { text: SG.clean(d.app_version || "unknown") })),
+      SG.el("div", { class: "row" }, simSel,
+        act("Set default SIM", function () {
+          call("PATCH", "/api/v1/devices/" + d.id, { default_sim: simSel.value === "" ? null : parseInt(simSel.value, 10) }, "Default SIM saved.");
+        })),
+      SG.el("div", { class: "actions" },
+        act("Rename", function () {
+          var n = window.prompt("New device name", d.name);
+          if (n && n.trim()) { call("PATCH", "/api/v1/devices/" + d.id, { name: n.trim() }, "Renamed."); }
+        }),
+        d.is_default ? null : act("Make default device", function () {
+          call("PUT", "/api/v1/account/default-device", { device_id: d.id }, "Default device set.");
+        }),
+        act("Probe", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
+        act("Resync", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
+        act("Unpair", function () {
+          if (window.confirm("Unpair " + d.name + "? Queued messages for it will fail.")) {
+            call("DELETE", "/api/v1/devices/" + d.id, undefined, "Device unpaired.");
+          }
+        }, "danger small")));
+  }
+
+  function load() {
+    return SG.api("GET", "/api/v1/devices").then(function (res) {
+      var devs = (res.data && res.data.devices) || [];
+      SG.clear(box);
+      document.getElementById("devices-empty").hidden = devs.length > 0;
+      devs.forEach(function (d) { box.appendChild(card(d)); });
+    });
+  }
+  load();
+  SG.poll(load, 15000);
+})();

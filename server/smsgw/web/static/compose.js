@@ -1,0 +1,73 @@
+// Compose box: device + SIM pickers (defaults from account/device), posts /api/v1/messages.
+(function () {
+  "use strict";
+  var SG = window.SG, devices = [];
+  var TERMINAL = { delivered: 1, failed: 1, expired: 1, unknown: 1 };
+
+  function simLabel(s) {
+    return SG.clean((s.label || "SIM " + s.subscription_id) + (s.number ? " (" + s.number + ")" : ""));
+  }
+
+  function fillSims() {
+    var dev = devices.filter(function (d) { return d.id === document.getElementById("device").value; })[0];
+    var sel = SG.clear(document.getElementById("sim"));
+    sel.appendChild(SG.el("option", { value: "", text: "Phone default" }));
+    if (!dev) { return; }
+    dev.sims.forEach(function (s) {
+      sel.appendChild(SG.el("option", { value: String(s.subscription_id), text: simLabel(s) }));
+    });
+    var pick = dev.default_sim;
+    if (pick === null || pick === undefined) {
+      var d = dev.sims.filter(function (s) { return s.is_default; })[0];
+      pick = d ? d.subscription_id : null;
+    }
+    if (pick !== null && pick !== undefined) { sel.value = String(pick); }
+  }
+
+  function loadDevices() {
+    return SG.api("GET", "/api/v1/devices").then(function (res) {
+      devices = (res.data && res.data.devices) || [];
+      var sel = SG.clear(document.getElementById("device"));
+      if (!devices.length) { sel.appendChild(SG.el("option", { value: "", text: "No devices paired" })); }
+      devices.forEach(function (d) {
+        sel.appendChild(SG.el("option", { value: d.id, text: SG.clean(d.name) + " (" + d.status + ")" }));
+      });
+      var def = devices.filter(function (d) { return d.is_default; })[0] || devices[0];
+      if (def) { sel.value = def.id; }
+      fillSims();
+    });
+  }
+
+  // opts.number: fixed recipient (thread view); opts.onJob(job, text): called per queued job.
+  function mount(opts) {
+    var form = document.getElementById("compose");
+    document.getElementById("device").addEventListener("change", fillSims);
+    loadDevices();
+    form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var to = opts.number || document.getElementById("to").value.trim();
+      var text = document.getElementById("text").value;
+      var dev = document.getElementById("device").value, sim = document.getElementById("sim").value;
+      var body = { to: to, text: text, device_id: dev || null, sim: sim === "" ? null : parseInt(sim, 10) };
+      SG.api("POST", "/api/v1/messages", body).then(function (res) {
+        if (!res.ok) { return SG.flash("Send failed: " + SG.errorText(res)); }
+        SG.flash("", "ok");
+        document.getElementById("text").value = "";
+        (res.data.jobs || []).forEach(function (j) { opts.onJob(j, text); });
+      });
+    });
+  }
+
+  // Tracks a job until it reaches a terminal state; cb(state) on every change.
+  function track(job, cb) {
+    var state = job.state;
+    SG.poll(function () {
+      if (TERMINAL[state]) { return; }
+      SG.api("GET", "/api/v1/messages/" + encodeURIComponent(job.id)).then(function (res) {
+        if (res.ok && res.data.state !== state) { state = res.data.state; cb(state, res.data); }
+      });
+    }, 5000);
+  }
+
+  window.SGCompose = { mount: mount, track: track };
+})();

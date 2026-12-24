@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Webhooks - SMS Gateway{% endblock %}
+{% block page %}webhooks{% endblock %}
+{% block content %}
+<h1>Webhooks</h1>
+<section class="card">
+<h2>Add a webhook</h2>
+<form id="hook-form">
+  <label>URL (https) <input name="url" type="url" required placeholder="https://example.com/hook"></label>
+  <fieldset><legend>Events</legend><div id="events" class="checks"></div></fieldset>
+  <label>Template (optional JSON; placeholders such as {{ '{{' }}text{{ '}}' }}) <textarea name="template" rows="3"></textarea></label>
+  <button type="submit">Create</button>
+</form>
+<div id="secret-box" class="notice" hidden>
+  <p>Signing secret. It is shown only once: copy it now.</p>
+  <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
+</div>
+</section>
+<section class="card"><h2>Your webhooks</h2><div id="hooks"></div><p id="hooks-empty" class="muted" hidden>None yet.</p></section>
+<section class="card" id="log-card" hidden>
+<h2>Deliveries: <span id="log-url"></span></h2>
+<div class="scroll"><table id="log"><thead><tr><th>When</th><th>Event</th><th>Status</th><th>Attempt</th><th>Response</th></tr></thead><tbody></tbody></table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='webhooks.js') }}"></script>{% endblock %}

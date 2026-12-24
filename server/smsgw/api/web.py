@@ -1,0 +1,122 @@
+"""Browser UI: page shells (Jinja, no inline script/style) and response security headers.
+
+All behaviour lives in static JS that calls the JSON API; nothing here duplicates business logic.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Optional
+
+from flask import Blueprint, abort, g, redirect, render_template, request
+
+from .admin import Services, resolve_principal
+
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "frame-ancestors 'none'")
+FIREBASE_WEB_CONFIG_KEY = "firebase_web_config"
+_FIREBASE_SDK = ("firebase-app-compat.js", "firebase-auth-compat.js")
+
+
+def firebase_sdk_available() -> bool:
+    d = WEB_DIR / "static" / "vendor" / "firebase"
+    return all((d / f).is_file() for f in _FIREBASE_SDK)
+
+
+def make_web_blueprint(services: Services) -> Blueprint:
+    bp = Blueprint("web", __name__, template_folder=str(WEB_DIR / "templates"),
+                   static_folder=str(WEB_DIR / "static"), static_url_path="/static")
+    repos = services.repos
+
+    @bp.record_once
+    def _headers(state):
+        @state.app.after_request
+        def _secure(resp):
+            resp.headers["Content-Security-Policy"] = CSP
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["Referrer-Policy"] = "no-referrer"
+            if not request.path.startswith("/static/"):
+                resp.headers["Cache-Control"] = "no-store"
+            return resp
+
+        state.app.jinja_env.autoescape = True
+
+    def _session_account():
+        resolve_principal(services)
+        return g.account if g.auth_via == "session" else None
+
+    def _page(template: str, *, admin: bool = False, **ctx):
+        acct = _session_account()
+        if acct is None:
+            return redirect("/login")
+        if admin and acct.role != "admin":
+            abort(403, description="admin only")
+        return render_template(template, account=acct, is_admin=acct.role == "admin", **ctx)
+
+    def _public_page(template: str, **ctx):
+        return render_template(template, account=None, is_admin=False, **ctx)
+
+    def _firebase_config() -> Optional[dict]:
+        if services.settings.identity_provider != "firebase" or not firebase_sdk_available():
+            return None
+        try:
+            cfg = json.loads(repos.settings.get(FIREBASE_WEB_CONFIG_KEY) or "")
+        except ValueError:
+            return None
+        return cfg if isinstance(cfg, dict) and cfg.get("apiKey") and cfg.get("projectId") else None
+
+    @bp.get("/login")
+    def login_page():
+        if _session_account() is not None:
+            return redirect("/")
+        cfg = _firebase_config()
+        return _public_page("login.html", signup_enabled=services.settings.signup_enabled,
+                            needs_setup=not services.accounts.has_admin(),
+                            firebase_config=json.dumps(cfg, separators=(",", ":")) if cfg else None)
+
+    @bp.get("/setup")
+    def setup_page():
+        if services.accounts.has_admin():
+            abort(404)
+        return _public_page("setup.html")
+
+    @bp.get("/signup")
+    def signup_page():
+        if not services.settings.signup_enabled:
+            abort(404)
+        return _public_page("signup.html", requires_approval=services.settings.signup_requires_approval)
+
+    @bp.get("/")
+    def home():
+        return _page("home.html")
+
+    @bp.get("/conversation/<path:number>")
+    def conversation(number):
+        return _page("conversation.html", number=number)
+
+    @bp.get("/devices")
+    def devices():
+        return _page("devices.html")
+
+    @bp.get("/devices/pair")
+    def pair():
+        return _page("pair.html")
+
+    @bp.get("/webhooks")
+    def webhooks():
+        return _page("webhooks.html")
+
+    @bp.get("/tokens")
+    def tokens():
+        return _page("tokens.html")
+
+    @bp.get("/admin/accounts")
+    def admin_accounts():
+        return _page("admin_accounts.html", admin=True)
+
+    @bp.get("/admin/fcm")
+    def admin_fcm():
+        return _page("admin_fcm.html", admin=True)
+
+    return bp

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Conversation - SMS Gateway{% endblock %}
+{% block page %}conversation{% endblock %}
+{% block bodydata %} data-number="{{ number }}"{% endblock %}
+{% block content %}
+<p><a href="/">&larr; All conversations</a></p>
+<h1 id="peer"></h1>
+<section class="card">
+<ol id="thread" class="thread" aria-live="polite"></ol>
+<p id="thread-empty" class="muted" hidden>No messages yet.</p>
+</section>
+<section class="card">
+<form id="compose" class="compose">
+  <div class="row">
+    <label>Device <select name="device" id="device"></select></label>
+    <label>SIM <select name="sim" id="sim"></select></label>
+  </div>
+  <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  <button type="submit">Send</button>
+</form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
+<script src="{{ url_for('web.static', filename='conversation.js') }}"></script>{% endblock %}

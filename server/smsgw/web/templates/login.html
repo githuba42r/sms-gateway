@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Sign in - SMS Gateway{% endblock %}
+{% block page %}login{% endblock %}
+{% block bodydata %}{% if firebase_config %} data-firebase-config="{{ firebase_config }}"{% endif %}{% endblock %}
+{% block content %}
+<section class="card narrow">
+<h1>Sign in</h1>
+{% if needs_setup %}<p class="notice">No administrator exists yet. <a href="/setup">Run first-time setup</a>.</p>{% endif %}
+<form id="login-form" autocomplete="on">
+  <label>Username <input name="username" autocomplete="username" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">Sign in</button>
+</form>
+{% if firebase_config %}
+<p class="sep">or</p>
+<button id="google-signin" type="button" class="secondary">Sign in with Google</button>
+{% endif %}
+{% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+{% if firebase_config %}
+<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-app-compat.js') }}"></script>
+<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth-compat.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('web.static', filename='login.js') }}"></script>
+{% endblock %}

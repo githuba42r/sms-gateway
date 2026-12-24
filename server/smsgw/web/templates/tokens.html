@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}API tokens - SMS Gateway{% endblock %}
+{% block page %}tokens{% endblock %}
+{% block content %}
+<h1>API tokens</h1>
+<section class="card">
+<h2>Create a token</h2>
+<form id="token-form">
+  <label>Label <input name="label" maxlength="100"></label>
+  <fieldset><legend>Scopes</legend>
+    <label class="inline"><input type="checkbox" name="scope" value="send" checked> send</label>
+    <label class="inline"><input type="checkbox" name="scope" value="read" checked> read</label>
+  </fieldset>
+  <label>Restrict to device <select name="device" id="device"><option value="">Any device</option></select></label>
+  <button type="submit">Create</button>
+</form>
+<div id="secret-box" class="notice" hidden>
+  <p>API token. It is shown only once: copy it now.</p>
+  <code id="secret"></code> <button id="copy-secret" type="button" class="secondary">Copy</button>
+</div>
+</section>
+<section class="card"><h2>Your tokens</h2><div class="scroll"><table id="tokens"><thead><tr><th>Label</th><th>Scopes</th><th>Device</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='tokens.js') }}"></script>{% endblock %}

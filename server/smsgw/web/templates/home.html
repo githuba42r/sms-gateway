@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Messages - SMS Gateway{% endblock %}
+{% block page %}home{% endblock %}
+{% block content %}
+<h1>Messages</h1>
+<section class="card">
+<h2>New message</h2>
+<form id="compose" class="compose">
+  <label>To <input name="to" id="to" placeholder="+61412345678" required autocomplete="off"></label>
+  <div class="row">
+    <label>Device <select name="device" id="device"></select></label>
+    <label>SIM <select name="sim" id="sim"></select></label>
+  </div>
+  <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  <button type="submit">Send</button>
+</form>
+<ul id="sent" class="plain"></ul>
+</section>
+<section class="card">
+<h2>Conversations</h2>
+<ul id="conversations" class="plain"></ul>
+<p id="conv-empty" class="muted" hidden>No conversations yet.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='compose.js') }}"></script>
+<script src="{{ url_for('web.static', filename='home.js') }}"></script>{% endblock %}

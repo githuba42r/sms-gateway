@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Push (FCM) - SMS Gateway{% endblock %}
+{% block page %}admin-fcm{% endblock %}
+{% block content %}
+<h1>Push notifications (self-hosted Firebase)</h1>
+<section class="card">
+<h2>Status</h2>
+<p>Configured: <strong id="fcm-configured">...</strong></p>
+<p>Project ID: <strong id="fcm-project">-</strong> <span class="muted" id="fcm-source"></span></p>
+</section>
+<section class="card">
+<h2>Setup</h2>
+<ol>
+  <li>Create a Firebase project at the Firebase console.</li>
+  <li>Register an Android app with package name <code>com.a42r.smsgateway</code>.</li>
+  <li>Leave the API key unrestricted, or add the release signing SHA-1 to its restrictions.</li>
+  <li>Project settings, Service accounts: generate a new private key and download the JSON.</li>
+  <li>Paste the service-account JSON below. The server stores it encrypted and never shows it again.</li>
+  <li>Enter the public client options (from the Android app's <code>google-services.json</code>). They are embedded in new pairing QR codes.</li>
+</ol>
+<form id="sa-form">
+  <label>Service-account JSON <textarea name="sa" rows="8" spellcheck="false" autocomplete="off" placeholder="{ ... }"></textarea></label>
+  <label>or upload a file <input type="file" id="sa-file" accept="application/json,.json"></label>
+  <button type="submit">Validate and store</button>
+</form>
+</section>
+<section class="card">
+<h2>Client options</h2>
+<form id="opts-form">
+  <label>projectId <input name="projectId" autocomplete="off"></label>
+  <label>applicationId <input name="applicationId" autocomplete="off" placeholder="1:1234567890:android:abc123"></label>
+  <label>apiKey <input name="apiKey" autocomplete="off"></label>
+  <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
+  <button type="submit">Save client options</button>
+</form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='admin_fcm.js') }}"></script>{% endblock %}
