@@ -52,8 +52,30 @@
 
 <section class="card" id="google-signin-setup">
 <h2>Google sign-in (optional, separate from push)</h2>
-<p>The same Firebase project can also provide <em>Sign in with Google</em> on the login page. In the Firebase console enable <em>Authentication &rarr; Sign-in method &rarr; Google</em>, register a <strong>Web</strong> app (<em>Project settings &rarr; General &rarr; Your apps</em>) and copy its config (<code>apiKey</code>, <code>authDomain</code>, <code>appId</code>) into <a href="/admin/auth">Settings &rarr; Authentication</a>. Add this server's host under <em>Authentication &rarr; Settings &rarr; Authorized domains</em>. Local username/password sign-in always stays on.</p>
+<p>The steps are on <a href="/admin/auth#step-4">Settings &rarr; Authentication, step 4</a>. The same Firebase project can serve push and sign-in; the sign-in uses a different key (a <em>Web</em> app's API key). Error help is in the next section.</p>
 <p><strong>Roles:</strong> administrators manage the server only. To register phones, make API keys or webhooks, use a separate normal <em>user</em> account (an administrator who needs both keeps two accounts).</p>
+</section>
+
+<section class="card" id="login-security">
+<h2>Login security help</h2>
+<p>Setup steps: <a href="/admin/auth">Settings &rarr; Authentication</a> (local sign-in, two-factor, signup policy, Google sign-in, the login-page policy). Error texts you may meet:</p>
+<table class="filetable" id="login-errors">
+  <caption>Error, what it means, what to do</caption>
+  <thead><tr><th>You see</th><th>It means</th><th>Fix</th></tr></thead>
+  <tbody>
+    <tr><td><code>auth/unauthorized-domain</code></td><td>The host name you opened this server from is not in Firebase's list of authorized domains.</td><td>Firebase console &rarr; Authentication &rarr; Settings &rarr; <strong>Authorized domains</strong> &rarr; <em>Add domain</em> with exactly the host in your browser's address bar (no <code>https://</code>, no port). <code>localhost</code> is there by default.</td></tr>
+    <tr><td><code>auth/operation-not-allowed</code></td><td>The Google provider is not enabled in this Firebase project.</td><td>Authentication &rarr; <strong>Sign-in method</strong> &rarr; Google &rarr; Enable &rarr; support email &rarr; Save.</td></tr>
+    <tr><td><code>auth/popup-blocked</code>, or the popup closes at once</td><td>The browser blocked or you closed the Google window.</td><td>Allow pop-ups for this site and press the button again (it must be your own click; Safari is strictest). Not a server fault.</td></tr>
+    <tr><td><code>auth/invalid-api-key</code></td><td>The <code>apiKey</code> saved in Authentication settings is wrong or is the Android key.</td><td>Copy <code>apiKey</code> again from the <em>Web</em> app's <code>firebaseConfig</code> (not <code>current_key</code> of <code>google-services.json</code>) and save.</td></tr>
+    <tr><td>&ldquo;Sign in failed&rdquo; for a user who did sign in with Google (project mismatch)</td><td>The token belongs to another Firebase project than the project ID saved here, so the server rejects it.</td><td>Make <em>Project ID</em> and <code>projectId</code> the same project that holds the Web app and the Google provider.</td></tr>
+    <tr><td>Console: <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> (or a frame/connect violation)</td><td>The login page's strict Content-Security-Policy blocks Google's popup helper. Open operator decision, see step 5 on the Authentication page and <code>docs/self-hosting.md</code>.</td><td>Nothing to fix in the form. Local sign-in works. Whether to allow those exact hosts on the login page only is the operator's call.</td></tr>
+    <tr><td>No &ldquo;Sign in with Google&rdquo; button</td><td>Firebase authentication is off, the web config is incomplete, or the SDK bundle is not vendored.</td><td>On the Authentication page make the three green lines in step 4 true; if it says not vendored run <code>server/tools/vendor_firebase.sh</code> and restart.</td></tr>
+    <tr><td>&ldquo;waiting for administrator approval&rdquo; / &ldquo;signups are closed&rdquo; (<code>signup_disabled</code>)</td><td>The signup policy (step 3) applies to Google users too.</td><td>Approve the account on Users, open signup, or invite the person by email first.</td></tr>
+    <tr><td>Account blocked</td><td>An administrator blocked the account, or two administrators blocked each other.</td><td>Unblock on Users; for the last administrator run <code>python -m smsgw admin enable &lt;username&gt;</code> on the host.</td></tr>
+    <tr><td>Two-factor code rejected</td><td>Usually the phone's clock is off by more than about 30 seconds, or the code was already used.</td><td>Switch on automatic time on the phone, wait for the next code, or use a recovery code.</td></tr>
+    <tr><td>Locked out (5 failures in 15 minutes)</td><td>Password and two-factor guesses share one counter per account.</td><td>Wait 15 minutes, or <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the host.</td></tr>
+  </tbody>
+</table>
 </section>
 
 <section class="card">

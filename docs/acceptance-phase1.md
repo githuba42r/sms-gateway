@@ -87,7 +87,40 @@ User experience (sign in as a normal user, a different account):
 - [ ] Navigation is Messages, Devices, Webhooks, API tokens; no Users/Settings. `/admin/users` and `/admin/settings` show 403. Pair a phone, create an API key, add a webhook, send a message: all as before.
 - [ ] An administrator who tries a user API call (e.g. `curl` an old token) gets `403 admin_cannot_use_user_features`.
 
-Google sign-in on `/login` (CAN ONLY BE VERIFIED BY A HUMAN IN A REAL BROWSER with a real Firebase project):
-- [ ] With Authentication enabled and configured, `/login` shows "Sign in with Google" under the form; the popup opens, you pick a Google account, and you land signed in. Unknown users follow the signup policy (pending approval / signup disabled messages); a blocked user gets "Sign in failed".
-- [ ] Open the browser console on `/login`: there must be NO Content-Security-Policy violation. KNOWN RISK: Firebase's popup flow loads Google's `https://apis.google.com/js/api.js` helper. The brief fixes `script-src 'self'`, so if the console reports that script as blocked, sign-in will fail; the one-line remedy is to append `https://apis.google.com` to `script-src` for `/login` in `smsgw/api/web.py` (the `after_request` hook). Decide whether to accept that.
+Login security setup (Task 23 fix 1) and Google sign-in, literal browser walkthrough for the administrator. Needs a real Firebase
+project for part D; parts A-C and F need nothing external. Use a throw-away data directory. Nothing here has been viewed in a
+browser by the implementer.
+
+A. Open **Settings, Authentication** (`/admin/auth`). The top line under "Login security setup" summarises the state. There are five step cards in order.
+- [ ] Step 1 says local sign-in is on and cannot be turned off; it shows `admin reset-password`, `admin enable` and `admin disable-totp`. Run `... admin enable boss` (an active admin): "already active". Block the second administrator, then run `admin enable <name>` on the host: the account is active again and the Audit log has `user.enable` with `via=cli`. `admin enable <an ordinary user>` is refused.
+- [ ] Step 2: follow it as a normal user (not the admin): *Security*, *Set up an authenticator*, scan, *Activate*, the 10 recovery codes appear once. Sign out and in: the code prompt appears. Tick "Use a recovery code instead" and use one. On Users the admin sees 2FA on/off only.
+- [ ] Step 3: the green line states the policy you saved ("Signup is open; new accounts wait for your approval ..."). Untick signup, save: the line changes to "Signup is closed ...". Without SMTP it says you copy the one-time invitation link; create an invitation under Users and confirm that link is shown for you to copy.
+
+B. Step 4a in the Firebase console (follow only what the page says; Google may rename buttons, the field names stay):
+- [ ] Authentication, *Get started*, *Sign-in method*, Google, Enable, support email, Save.
+- [ ] Gear icon, Project settings, General, *Your apps*, the Web icon `</>`, register; the `firebaseConfig` block shows `apiKey`, `authDomain`, `projectId`, `appId`.
+- [ ] Authentication, Settings, *Authorized domains*, *Add domain*: the host shown in step 4 (the host of this server's PUBLIC_URL).
+
+C. Step 4b on the page:
+- [ ] Before saving, the three green-line slots read "You're done when ..." in grey. The console links open in a new tab and go to generic `/project/_/` pages.
+- [ ] Paste the Project ID and the four values, press Save: "Web config saved - project <id>" turns green and the console links now point at your project.
+- [ ] Tick *Enable Google sign-in*, Save: "Firebase authentication is on" turns green.
+- [ ] Open `/login` in a private window: "Sign in with Google" is there and the third line reads "The login page now shows Sign in with Google". Untick, save: the button disappears and the line is grey again.
+- [ ] Paste the Android `current_key` from google-services.json into `apiKey` instead (do not keep it): sign-in later fails with `auth/invalid-api-key` (this is the "which key" mistake). Restore the Web key.
+
+D. Google popup (REAL BROWSER; reload `/login` each time):
+- [ ] Press the button: the popup opens at once (the page fetched the config on load; there is no delay before the popup). Pick the Google account: you land signed in. Unknown users follow the signup policy ("waiting for administrator approval" / "signups are closed"); a blocked user gets "Sign in failed".
+- [ ] Safari / strict popup blocker: the popup is allowed from your click. If blocked, the page says to allow popups for this site.
+- [ ] Open the browser console on `/login`. KNOWN OPEN DECISION: Firebase's popup loads `https://apis.google.com/js/api.js`; the policy is strict (`script-src 'self'`), so if you see *Refused to load the script 'https://apis.google.com/js/api.js'* then Google popup sign-in is blocked. Record the result and tell the operator; nothing has been changed (see self-hosting.md, "Login-page security policy"). Local sign-in must work either way.
+
+E. Failure modes (each shows the matching message):
+- [ ] Open the server through a host name that is not in Authorized domains: the page says the address is not an authorised domain (`auth/unauthorized-domain`). Add it and retry.
+- [ ] Disable the Google provider in Firebase: "The Google provider is not enabled" (`auth/operation-not-allowed`); enable it again.
+- [ ] Block popups for the site: "The browser blocked the Google sign-in popup".
+- [ ] Close the popup: "Google sign-in was cancelled".
+- [ ] Set the Project ID to a different project than the Web app's: saving is refused (project mismatch).
+
+F. Other pages and the rest of the setup checks:
 - [ ] Other pages (`/signup`, `/account/security`, the admin pages) keep the strict policy (check the response header `Content-Security-Policy`: no `connect-src`/`frame-src`). With Google sign-in disabled, `/login` is strict too.
+- [ ] Two administrators each press Block/Delete on the other at the same moment (two browsers): exactly one succeeds and the other is refused with `last_admin`/unauthorised; the audit log shows `*.denied` for refused attempts. An administrator pressing Reject on their own row via an old script (`POST /api/v1/admin/accounts/<own id>/reject`) gets `409 cannot_modify_self`.
+- [ ] `server/tools/vendor_firebase.sh --check` prints OK (needs npm and network).

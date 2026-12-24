@@ -30,7 +30,8 @@ def test_firebase_guide_page_links_and_admin_only(env, user_client):
     for needle in ("roles/firebasecloudmessaging.admin", "Firebase Cloud Messaging API (V1)", "SHA-1",
                    "push_unavailable", "works without Firebase", "Never Owner", "Google changes console wording",
                    "iam.disableServiceAccountKeyCreation", "no client for package com.a42r.smsgateway",
-                   "Start at Push messaging settings", 'id="troubleshooting"', 'id="advanced"', 'id="google-signin-setup"'):
+                   "Start at Push messaging settings", 'id="troubleshooting"', 'id="advanced"', 'id="google-signin-setup"',
+                   'id="login-security"', 'href="/admin/auth#step-4"'):
         assert needle in html, needle
     assert "target=\"_blank\"" in html and 'rel="noopener noreferrer"' in html
     assert "<script>" not in html

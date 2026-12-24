@@ -2,36 +2,113 @@
 {% set nav = 'settings' %}
 {% block title %}Authentication - SMS Gateway{% endblock %}
 {% block page %}admin-auth{% endblock %}
+{% block bodydata %} data-server-host="{{ server_host }}"{% endblock %}
 {% block content %}
 <h1>Authentication</h1>
 {% include "_settings_tabs.html" %}
 {% if not sdk_vendored %}<p class="banner" role="note">Firebase JS SDK not vendored &mdash; run <code>server/tools/vendor_firebase.sh</code>. Until then the login page cannot offer Google sign-in, even when it is configured here.</p>{% endif %}
+
 <section class="card">
-<h2>Username and password</h2>
-<p>Local sign-in is always on. It cannot be turned off from here so the server can never lock itself out.</p>
+<h2>Login security setup</h2>
+<p>Five short steps cover how people sign in to this server. Steps 1, 2, 3 and 5 need nothing from Google; step 4 (Google sign-in) is optional and needs a Firebase project. Extra detail and an error table: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>. Google changes console wording from time to time; the field names (<code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code>) stay the same and the form below checks what you enter.</p>
+<p class="status-line" id="auth-overall" role="status" aria-live="polite">Loading the current state&hellip;</p>
 </section>
-<section class="card">
-<h2>Google sign-in (Firebase)</h2>
-<p>Status: <strong id="fb-status">...</strong></p>
-<p class="muted">Create a Firebase project, enable Google under Authentication, and register a Web app to get the config below (<a href="/admin/firebase-guide">setup guide</a>). Only the public web config is stored; the apiKey of a web app is not a secret. Changes apply immediately, no restart.</p>
-<form id="fb-form" autocomplete="off">
-  <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in</label>
-  <label>Project ID <input name="project_id" autocomplete="off" placeholder="my-project-1234"></label>
-  <label>apiKey <input name="apiKey" autocomplete="off"></label>
-  <label>authDomain <input name="authDomain" autocomplete="off" placeholder="my-project-1234.firebaseapp.com"></label>
-  <label>appId <input name="appId" autocomplete="off" placeholder="1:123456789:web:abcdef"></label>
-  <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
-  <button type="submit">Save</button>
-</form>
+
+<section class="card step" id="step-1">
+<h2>Step 1 &mdash; Local sign-in (always on)</h2>
+<p><strong>What it is for:</strong> username and password accounts. It cannot be turned off from the UI, so the server can never lock everybody out. Status: <strong id="fb-status-local">on</strong>.</p>
+<ul>
+  <li><strong>Administrators:</strong> the first administrator is created on the <code>/setup</code> page when the server starts empty. Passwords are at least 8 characters.</li>
+  <li><strong>Users:</strong> choose a password on the signup page (step 3 decides whether it is open) or on the invitation link an administrator sends them.</li>
+  <li><strong>Forgot an administrator password?</strong> On the host, run
+    <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code>
+    (add <code>-f docker-compose.example.yml</code> if you use that file). It asks for the new password and clears the lockout.</li>
+  <li><strong>Administrator blocked or disabled (for example two administrators blocked each other)?</strong> Run
+    <code>docker compose exec smsgw python -m smsgw admin enable &lt;username&gt;</code>. It only works for administrator accounts and is recorded in the audit log.</li>
+  <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> clears it at once.</li>
+</ul>
+<p class="done-when" id="done-local" role="status" aria-live="polite">You're done when: you can sign out and sign back in with your username and password, and you know the two CLI commands above.</p>
 </section>
-<section class="card">
-<h2>Signup policy</h2>
+
+<section class="card step" id="step-2">
+<h2>Step 2 &mdash; Two-factor authentication (TOTP) for local accounts</h2>
+<p><strong>What it is for:</strong> a second check (a 6-digit code from an authenticator app) after the password. It is opt-in, per account. Google accounts rely on Google's own 2-step verification instead.</p>
+<ol>
+  <li>Sign in as the account that wants it and open <a href="/account/security">Account security</a> (<code>/account/security</code>, the <em>Security</em> link at the top of every page).</li>
+  <li>Press <em>Set up an authenticator</em>, scan the QR code with an authenticator app (Google Authenticator, Aegis, 1Password, ...), then type the 6-digit code and press <em>Activate</em>.</li>
+  <li>Save the <strong>10 recovery codes</strong> shown next. They are displayed <strong>once</strong>; each works one time.</li>
+</ol>
+<p><strong>Lost the authenticator?</strong> Use a recovery code on the sign-in code screen (tick &ldquo;Use a recovery code instead&rdquo;). With no codes left: if this server can send email (<a href="/admin/email">Email settings</a>, step 3 below) the sign-in screen offers an emailed recovery link to the account's verified address; otherwise an administrator runs <code>docker compose exec smsgw python -m smsgw admin disable-totp &lt;username&gt;</code>, or presses <em>Disable 2FA</em> on that user in <a href="/admin/users">Users</a>.</p>
+<p><strong>What you, as administrator, can and cannot see:</strong> the Users list shows only whether two-factor is on or off for each account and lets you switch it off for someone locked out. Secrets, codes and recovery codes are never shown to anyone, including you.</p>
+<p class="done-when" id="done-totp" role="status" aria-live="polite">You're done when: <a href="/account/security">Account security</a> says two-factor is <strong>on</strong> for your account and your recovery codes are stored somewhere safe.</p>
+</section>
+
+<section class="card step" id="step-3">
+<h2>Step 3 &mdash; Signup policy and invitations</h2>
+<p><strong>What it is for:</strong> who may get an account, and whether you must approve them. It applies to local signups and to first-time Google sign-ins alike. Changes apply immediately, no restart.</p>
 <form id="signup-form">
   <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
   <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
   <button type="submit">Save policy</button>
 </form>
-<p class="muted">With signup off, create accounts from <a href="/admin/users">Users</a> (invitation by email or link).</p>
+<ul>
+  <li><strong>Signup off:</strong> create accounts yourself with <em>Create / invite user</em> on <a href="/admin/users">Users</a> (username, email, role) and <em>Create invitation</em>. The person opens the one-time invitation link and sets a password (or continues with Google when step 4 is on).</li>
+  <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; <em>Resend</em> replaces it.</li>
+  <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press <em>Approve</em>. Until then they cannot sign in.</li>
+</ul>
+<p class="done-when" id="done-signup" role="status" aria-live="polite">You're done when: this line states the policy you want.</p>
+</section>
+
+<section class="card step" id="step-4">
+<h2>Step 4 &mdash; Google sign-in via Firebase Authentication (optional)</h2>
+<p><strong>What it is for:</strong> a <em>Sign in with Google</em> button on the login page. It is separate from push messages (FCM), but the <strong>same Firebase project</strong> may serve both. Status: <strong id="fb-status">...</strong>. Only the public web config is stored here (a Web app's <code>apiKey</code> is not a secret).</p>
+<p class="muted" id="step4-links-note">Save the project ID below and the links jump straight into your project; until then they open the Firebase console and you pick the project there.</p>
+<h3>4a &mdash; In the Firebase console</h3>
+<ol>
+  <li>Open the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> and select your project (create one with <em>Add project</em> if you have none).</li>
+  <li><a id="lnk-providers" href="https://console.firebase.google.com/project/_/authentication/providers" target="_blank" rel="noopener noreferrer">Build &rarr; Authentication</a>: press <strong>Get started</strong> if you see it, then open the <strong>Sign-in method</strong> tab, choose <strong>Google</strong>, switch <strong>Enable</strong> on, pick a <strong>project support email</strong> and press <strong>Save</strong>.</li>
+  <li><a id="lnk-general" href="https://console.firebase.google.com/project/_/settings/general" target="_blank" rel="noopener noreferrer">Gear icon &rarr; Project settings &rarr; General</a> &rarr; scroll to <strong>Your apps</strong> &rarr; press the <strong>Web</strong> icon <code>&lt;/&gt;</code> &rarr; give it any nickname (hosting is not needed) &rarr; <strong>Register app</strong>. Keep the page open: it shows a <code>firebaseConfig</code> block.</li>
+  <li>Copy <code>apiKey</code>, <code>authDomain</code>, <code>projectId</code>, <code>appId</code> and (optional) <code>messagingSenderId</code> into the form in 4b.</li>
+  <li><a id="lnk-domains" href="https://console.firebase.google.com/project/_/authentication/settings" target="_blank" rel="noopener noreferrer">Authentication &rarr; Settings</a> &rarr; <strong>Authorized domains</strong> &rarr; <strong>Add domain</strong> &rarr; enter <code id="server-host">this server's host name</code>. <code>localhost</code> is there by default; any real host name must be added or sign-in fails with <code>auth/unauthorized-domain</code>.</li>
+</ol>
+<div class="note-box" id="which-key">
+<strong>Which key is which:</strong> the <strong>Web API key</strong> in the <code>firebaseConfig</code> of a <em>Web</em> app (this step) is not the Android key <code>current_key</code> in <code>google-services.json</code> (the push setup on <a href="/admin/fcm">Push messaging</a>). They are different keys; do not paste one where the other belongs.
+</div>
+<h3>4b &mdash; Give the config to the server</h3>
+<form id="fb-form" autocomplete="off">
+  <label>Project ID <input name="project_id" autocomplete="off" placeholder="my-project-1234"></label>
+  <label>apiKey <input name="apiKey" autocomplete="off" placeholder="the Web API key"></label>
+  <label>authDomain <input name="authDomain" autocomplete="off" placeholder="my-project-1234.firebaseapp.com"></label>
+  <label>appId <input name="appId" autocomplete="off" placeholder="1:123456789:web:abcdef"></label>
+  <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
+  <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in (&ldquo;Firebase authentication&rdquo;)</label>
+  <button type="submit">Save</button>
+</form>
+<p class="done-when" id="done-gconfig" role="status" aria-live="polite">You're done when: &ldquo;Web config saved &mdash; project &lt;id&gt;&rdquo; shows here.</p>
+<p class="done-when" id="done-genabled" role="status" aria-live="polite">You're done when: &ldquo;Firebase authentication is on&rdquo; shows here (tick <em>Enable</em> and save).</p>
+<p class="done-when" id="done-glogin" role="status" aria-live="polite">You're done when: the login page shows <strong>Sign in with Google</strong> (open <a href="/login" target="_blank" rel="noopener">/login</a> in a private window to check).</p>
+<h3>How Google users get an account</h3>
+<ul>
+  <li>A first-time Google user is created as a new account under the signup policy of step 3 (closed signup: refused with &ldquo;signups are closed&rdquo;; approval on: waits for you).</li>
+  <li>A Google email <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, and only through its verified email.</li>
+  <li>The Firebase project must match the one saved here: a token from another project is rejected.</li>
+</ul>
+</section>
+
+<section class="card step" id="step-5">
+<h2>Step 5 &mdash; The login page's security policy (open decision)</h2>
+<p><strong>Honest current state:</strong> the login page runs under a strict Content-Security-Policy: scripts only from this server. Firebase's Google popup flow additionally loads a script from <code>https://apis.google.com</code> and frames your project's <code>authDomain</code>. Because the policy is strict, <strong>Google popup sign-in may be blocked in the browser</strong> until the operator decides to allow those exact hosts on the login page only. That decision has not been made and nothing here changes the policy; <code>docs/self-hosting.md</code> has the details.</p>
+<ul>
+  <li><strong>Symptom:</strong> pressing <em>Sign in with Google</em> does nothing or shows &ldquo;Google sign-in failed&rdquo;, and the browser console (F12) says <em>Refused to load the script 'https://apis.google.com/js/api.js'</em> because it violates the Content Security Policy.</li>
+  <li><strong>Who decides:</strong> the operator of this server (the project owner), not this page. Local username/password sign-in is not affected at all.</li>
+</ul>
+<p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you have either tested Google sign-in successfully in your browser, or noted that it is blocked and left the decision to the operator.</p>
+</section>
+
+<section class="card">
+<h2>Something went wrong?</h2>
+<p>The error table (<code>auth/unauthorized-domain</code>, <code>auth/operation-not-allowed</code>, popup blocked, invalid API key, project mismatch, blocked scripts, pending approval, wrong 2FA code, lock-out) is on the <a href="/admin/firebase-guide#login-security">Firebase guide</a>.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='admin_auth.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='authsteps.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_auth.js') }}"></script>{% endblock %}

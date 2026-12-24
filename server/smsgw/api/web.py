@@ -224,7 +224,10 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
 
     @bp.get("/admin/auth")
     def admin_auth():
-        return _page("admin_auth.html", admin=True, section="auth", sdk_vendored=firebase_sdk_available())
+        from urllib.parse import urlparse
+        host = urlparse(services.settings.public_url).hostname or ""
+        return _page("admin_auth.html", admin=True, section="auth", sdk_vendored=firebase_sdk_available(),
+                     server_host=host if re.match(r"^[A-Za-z0-9.:\[\]-]{1,253}$", host) else "")
 
     @bp.get("/admin/audit")
     def admin_audit():

@@ -41,7 +41,14 @@ docker compose -f docker-compose.example.yml exec smsgw python -m smsgw admin re
 # prompts twice for the new password; --stdin reads one line from stdin for scripts
 docker compose -f docker-compose.example.yml exec smsgw python -m smsgw admin list
 docker compose -f docker-compose.example.yml exec smsgw python -m smsgw admin disable-totp <username>
+docker compose -f docker-compose.example.yml exec smsgw python -m smsgw admin enable <username>
 ```
+
+`admin enable <username>` is the recovery for a **blocked, disabled or rejected administrator** (for example two administrators
+blocked each other, or the only one was blocked before the guard existed). It refuses unknown accounts and accounts that are not
+administrators, uses the same guarded write path as the console and records `user.enable` (`via=cli`) in the audit log. The
+console itself never lets the last active administrator be blocked, rejected, demoted or deleted, even when two administrators
+act at the same instant (the check, the change and the audit entry are one transaction serialised on a lock row).
 
 The CLI opens the database directly with the server's environment, so it must run inside the container (or with the same
 environment) and as the same user. It names the database it opened on stderr. It clears the account lockout, but **does not
@@ -78,7 +85,7 @@ matter on day one:
 | `PUBLIC_URL` | required | Public base URL. Used in QR codes and every emailed link; never inferred from the Host header. Use `https://`. |
 | `DATABASE_URL` | `sqlite:////data/smsgw.db` in the image | SQLAlchemy URL. Postgres: `postgresql+psycopg://user:pw@host/db`, MySQL: `mysql+pymysql://...` |
 | `MASTER_KEY_FILE`, `SERVER_KEY_FILE` | `/data/master.key`, `/data/server.pem` | Created on first start with mode 0600. |
-| `IDENTITY_PROVIDER`, `FIREBASE_PROJECT_ID` | `local`, unset | Defaults only. Google (Firebase) sign-in is switched on and configured at run time under *Settings, Authentication* (`/admin/auth`: project id and the Web app config; no restart). The Firebase JS SDK is vendored in the repository (`server/tools/vendor_firebase.sh` rebuilds it); the page shows a warning if it is missing. Local username/password sign-in cannot be turned off. |
+| `IDENTITY_PROVIDER`, `FIREBASE_PROJECT_ID` | `local`, unset | Defaults only. With `IDENTITY_PROVIDER=firebase` and a project id (this variable, or one saved in the admin UI) Google sign-in is **on by default** until an administrator saves a choice on the Authentication page; it still needs a complete Web app config, entered there or in the legacy settings key `firebase_web_config` (read as a validated fallback). `FIREBASE_PROJECT_ID` alone does not switch it on. Otherwise Google (Firebase) sign-in is switched on and configured at run time under *Settings, Authentication* (`/admin/auth`: project id and the Web app config; no restart). The Firebase JS SDK is vendored in the repository (`server/tools/vendor_firebase.sh` rebuilds it); the page shows a warning if it is missing. Local username/password sign-in cannot be turned off. |
 | `SIGNUP_ENABLED`, `SIGNUP_REQUIRES_APPROVAL` | `false`, `true` | Defaults for the signup policy, which is editable at run time on `/admin/auth`. Anonymous signup is off by default; invite users from *Users* instead. |
 | `ALLOW_PRIVATE_WEBHOOKS` | `false` | See the security checklist. |
 | `TRUST_PROXY` | `false` | See the reverse proxy section. |
@@ -322,12 +329,43 @@ a user stops their sessions, API tokens, phones, webhooks and queued jobs immedi
 refuses the phone (its queued jobs fail with `device_blocked`) until unblocked. Administrators cannot block or delete
 themselves. Every administrator mutation is recorded in the audit log without secrets or setting values.
 
-### Google sign-in (Firebase) on the login page
+### Login security setup (also in the app: Settings, Authentication)
 
-1. Create a Firebase project, enable *Authentication, Google*, register a **Web** app and copy its config.
-2. Open **Settings, Authentication**, enter the project id and the config (`apiKey`, `authDomain`, `appId`), tick *Enable*,
-   save. Changes apply at once. `/login` then shows *Sign in with Google*.
-3. The login page (only that page, and only while this is enabled and configured) additionally allows the Firebase endpoints
-   in its Content-Security-Policy: `connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com
-   https://www.googleapis.com`, `frame-src https://<authDomain> https://accounts.google.com`. Scripts stay `'self'`; the
-   SDK is served from this server, never from a CDN. Every other page keeps the strict policy.
+The same instructions, with the exact click paths and live "You're done when" lines, are on **Settings, Authentication**
+(`/admin/auth`); error help is on **Settings, Push messaging (FCM), Firebase guide** (`/admin/firebase-guide#login-security`).
+Summary:
+
+1. **Local sign-in** is always on and cannot be turned off from the UI. The first administrator is made on `/setup`; users
+   choose a password on signup or an invitation link. Lost administrator password: `admin reset-password <username>`; blocked
+   administrator: `admin enable <username>` (both via `docker compose exec`, see above). 5 wrong passwords lock an account for
+   15 minutes.
+2. **Two-factor (TOTP)** is opt-in per local account at `/account/security`: scan the QR code in an authenticator app, confirm
+   with a code, keep the 10 recovery codes (shown once). Lost authenticator: a recovery code, or an emailed recovery link
+   (needs SMTP), or an administrator with `admin disable-totp <username>` / *Disable 2FA* on the Users page. Administrators see
+   only on/off, never secrets or codes.
+3. **Signup policy**: signup on/off and "new accounts need administrator approval" (applies to Google users too). With signup
+   off, invite from Users; without SMTP nothing is emailed, so copy the one-time link shown after creating the account.
+4. **Google sign-in via Firebase Authentication (optional; separate from push, the same project may serve both).** In the
+   Firebase console: Build, Authentication, *Get started*, *Sign-in method* tab, Google, Enable, choose a project support email,
+   Save. Gear icon, Project settings, General, *Your apps*, add a **Web** app (the `</>` icon) and copy its `firebaseConfig`
+   values (`apiKey`, `authDomain`, `projectId`, `appId`, optional `messagingSenderId`) into the Authentication form. This Web API
+   key is **not** the Android key `current_key` of `google-services.json`. Authentication, Settings, **Authorized domains**,
+   add the host name this server is served from (`localhost` is there by default; anything else must be added or sign-in fails
+   with `auth/unauthorized-domain`). Tick *Enable Google sign-in* and save: the login page then shows **Sign in with Google**.
+   A Google user is created under the signup policy; a Google email never links to an existing active local account; an
+   administrator-invited account links through its verified email. Console wording changes over time, the config field names
+   do not.
+5. **Login-page security policy (open decision).** `/login` runs under a strict Content-Security-Policy. When Google sign-in is on
+   it additionally allows `connect-src https://identitytoolkit.googleapis.com https://securetoken.googleapis.com
+   https://www.googleapis.com` and `frame-src https://<authDomain> https://accounts.google.com` (that page only; scripts stay
+   `'self'`, the SDK is served from this server, never from a CDN). Firebase's popup flow also loads
+   `https://apis.google.com/js/api.js`, which the strict `script-src 'self'` blocks, so **Google popup sign-in may fail** in the
+   browser (console: *Refused to load the script 'https://apis.google.com/js/api.js'*). Whether to append that one host to
+   `script-src` on `/login` only (one directive in the `after_request` hook in `smsgw/api/web.py`) is **an open decision for the
+   operator**; it has not been made and nothing has been loosened. Local sign-in is unaffected. The popup is opened from the
+   click itself (the Firebase config is fetched and the SDK initialised when the page loads), which is what Safari and strict popup
+   blockers require (not yet verified in a real browser).
+
+The SDK bundle is vendored: `server/tools/vendor_firebase.sh` rebuilds it from a pinned `package-lock.json` (`npm ci`), and
+`server/tools/vendor_firebase.sh --check` verifies that a rebuild matches the recorded SHA-256. Third-party notices are in
+`firebase.LICENSE` and at the end of the bundle.

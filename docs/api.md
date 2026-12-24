@@ -328,12 +328,20 @@ Query `status` (`pending` or any status). `200 {"accounts": [{id,username,role,s
 
 ### `POST /api/v1/admin/accounts/{account_id}/approve`
 
-`200 {"ok": true}`; `404`; `409 invalid_state` (invited accounts are activated by their invitation).
+`200 {"ok": true}`; `404`; `409 invalid_state` (invited accounts are activated by their invitation); `409 cannot_modify_self`.
+Same guards and audit as block/unblock below (kept at this path for older clients).
 
 ### `POST /api/v1/admin/accounts/{account_id}/reject`
 
 Never-active accounts become `rejected`; active ones become `disabled` (their data is kept). `200 {"ok": true}`; `404`;
-`409` (last active admin, or invited account: revoke the invitation instead).
+`409 cannot_modify_self | last_admin | invalid_state` (an administrator can never reject or disable their own account; the
+last active administrator is protected even against concurrent requests; invited account: revoke the invitation instead).
+Audit-logged (`user.reject`).
+
+Refused destructive attempts on users and devices (`block`, `unblock`, `approve`, `reject`, `delete`, device `block`/`remove`)
+are audit-logged as `<action>.denied` with `reason=<error code>` (never the typed confirmation). `user.delete` records
+`username=<name>`; successful user changes are written in the same transaction as the change. Deleting a user also drops their
+queued outgoing emails.
 
 ### `GET /api/v1/admin/overview`
 

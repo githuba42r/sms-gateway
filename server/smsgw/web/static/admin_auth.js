@@ -1,19 +1,49 @@
 (function () {
   "use strict";
-  var SG = window.SG;
+  var SG = window.SG, AS = window.SGAuthSteps;
   function byId(id) { return document.getElementById(id); }
   var WEB = ["apiKey", "authDomain", "appId", "messagingSenderId"];
+  var sdkVendored = !document.querySelector(".banner");     // the template shows the banner iff the bundle is missing
+  var WHEN = {};      // the static "You're done when ..." sentences, shown until a step is done
+  ["done-gconfig", "done-genabled", "done-glogin"].forEach(function (id) { WHEN[id] = byId(id).textContent; });
+
+  function setDone(id, v, whenText) {
+    var el = byId(id);
+    el.textContent = v.done ? v.text : (whenText || v.text);
+    el.className = "done-when" + (v.done ? " ok" : "");
+  }
+
+  function render(d, smtp, publicEnabled) {
+    var f = byId("fb-form"), wc = d.web_config || {};
+    byId("fb-status").textContent = d.firebase_enabled && d.firebase_configured ? "on" : (d.firebase_enabled ? "enabled but incomplete" : "off");
+    f.firebase_enabled.checked = d.firebase_enabled;
+    f.project_id.value = d.project_id || "";
+    WEB.forEach(function (k) { f[k].value = wc[k] || ""; });
+    var s = byId("signup-form");
+    s.signup_enabled.checked = d.signup_enabled; s.signup_requires_approval.checked = d.signup_requires_approval;
+
+    var v = AS.view(d, { sdkVendored: sdkVendored, smtp: smtp, publicEnabled: publicEnabled });
+    setDone("done-signup", v.signup);
+    setDone("done-gconfig", v.gConfig, WHEN["done-gconfig"]);
+    setDone("done-genabled", v.gEnabled, WHEN["done-genabled"]);
+    setDone("done-glogin", v.gLogin, WHEN["done-glogin"]);
+    byId("fb-status-local").textContent = "on";
+    byId("lnk-providers").href = v.links.providers;
+    byId("lnk-general").href = v.links.general;
+    byId("lnk-domains").href = v.links.domains;
+    byId("step4-links-note").hidden = v.links.specific;
+    var all = byId("auth-overall");
+    all.textContent = v.local.text + " " + v.signup.text + " Google sign-in: " + (v.allDone ? "ready" : (d.firebase_enabled ? "not ready yet" : "off (optional)")) + ".";
+    all.className = "status-line ok";
+  }
 
   function load() {
-    SG.api("GET", "/api/v1/admin/auth").then(function (res) {
-      if (!res.ok) { return; }
-      var d = res.data, f = byId("fb-form"), wc = d.web_config || {};
-      byId("fb-status").textContent = d.firebase_enabled && d.firebase_configured ? "on" : (d.firebase_enabled ? "enabled but incomplete" : "off");
-      f.firebase_enabled.checked = d.firebase_enabled;
-      f.project_id.value = d.project_id || "";
-      WEB.forEach(function (k) { f[k].value = wc[k] || ""; });
-      var s = byId("signup-form");
-      s.signup_enabled.checked = d.signup_enabled; s.signup_requires_approval.checked = d.signup_requires_approval;
+    Promise.all([SG.api("GET", "/api/v1/admin/auth"), SG.api("GET", "/api/v1/admin/overview"),
+                 SG.api("GET", "/api/v1/auth/firebase-config")]).then(function (r) {
+      if (!r[0].ok) { return; }
+      var smtp = r[1].ok && r[1].data && r[1].data.services ? !!r[1].data.services.smtp : null;
+      var pub = r[2].ok && r[2].data ? !!r[2].data.enabled : null;
+      render(r[0].data, smtp, pub);
     });
   }
   function save(body) {
@@ -22,6 +52,9 @@
       load();
     });
   }
+  var host = document.body.dataset.serverHost;
+  if (host) { byId("server-host").textContent = host; }
+
   byId("fb-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target, wc = { projectId: f.project_id.value.trim() };
