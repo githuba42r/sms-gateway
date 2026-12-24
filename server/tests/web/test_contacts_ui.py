@@ -52,7 +52,8 @@ def test_home_and_devices_load_the_contacts_scripts_in_order(user_client):
     order = [html.index(f"{n}.js") for n in ("contactsmodel", "contactspanel", "recipientfield", "compose", "home")]
     assert order == sorted(order)
     dev = page(user_client, "/devices")
-    assert "contactsmodel.js" in dev and "contactspanel.js" in dev and 'id="contact-rows"' in dev
+    assert "contactsmodel.js" in dev and "contactspanel.js" in dev and 'id="contacts-forget-reset-panel"' in dev
+    assert 'id="contact-rows"' not in dev and 'id="contacts-card"' not in dev
     assert "fcmlogic.js" in html and "fcmlogic.js" in dev           # the confirm state machine is shared with the Reset panels
 
 
@@ -99,3 +100,15 @@ def test_admin_pages_do_not_load_contacts_code(env):
     for p in ("/admin/users", "/admin/settings", "/admin/audit"):
         html = admin.get(p).get_data(as_text=True)
         assert "contactsmodel" not in html and "recipientfield" not in html and "contactspanel" not in html, p
+
+
+def test_device_card_has_the_sync_and_forget_icon_buttons_task45():
+    js = (STATIC / "devices.js").read_text()
+    assert 'act("users", D.syncLabel(name)' in js and 'act("trash", D.forgetLabel(name)' in js
+    assert "P.syncDevice(" in js and "mountForget(" in js and "contactRow" not in js and "contact-rows" not in js
+    assert "users" in re.findall(r'<symbol id="i-([a-z-]+)"', (TEMPLATES / "_icons.html").read_text())
+
+
+def test_devices_page_has_no_separate_contacts_section_task45(user_client):
+    dev = page(user_client, "/devices")
+    assert 'id="contacts-hint"' in dev and "<h2" not in dev.split('id="contacts-hint"')[1].split("</main>")[0]

@@ -46,7 +46,7 @@ def test_devices_js_never_calls_window_confirm_or_deletes_without_the_panel():
 
 def test_remove_button_is_icon_only_with_a_unique_name_per_device():
     js = (STATIC / "devices.js").read_text()
-    assert re.search(r'act\("(unlink|trash)", "Remove " \+ SG\.clean\(d\.name\)', js)
+    assert re.search(r'act\("(unlink|trash)", "Remove " \+ (SG\.clean\(d\.name\)|name)', js)
 
 
 def test_deviceremove_js_rules():

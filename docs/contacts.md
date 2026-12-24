@@ -58,12 +58,17 @@ The line under the field shows "Last synced <time> - N contacts". The refresh ic
 devices it opens a short list to pick the device). The page then checks every 5 seconds for up to a minute and reloads the
 contacts when the phone has finished.
 
-## How the phone opt-in works
+## How the phone syncs
 
-*Placeholder: the Android side is not built yet (task 42).* The intended behaviour: Contacts sync is **off by default**. The
-owner switches it on in the phone app (Settings -> Contacts) and grants the Android READ_CONTACTS permission; only then does
-the app upload contacts, when it receives the "sync contacts" push and on its own schedule. Switching it off in the app stops
-uploads; use "Forget synced contacts" to delete what the server already holds.
+There is no separate opt-in switch in the phone app. If the owner grants the Android READ_CONTACTS permission (asked for in
+the app's Setup checklist, with the reason: contacts go to your own server only), the phone syncs by itself: after
+pairing, about once a day, and when the server rings the "sync contacts" push. If permission is denied nothing is uploaded
+and the app does not nag. *(The Android side is built in a later task; the server side and the web page already work.)*
+
+On the **Devices** page each device card has a **Sync contacts from <device>** icon button. It asks that phone to sync now and
+shows the last sync ("Last synced <time> - N contacts") on the card. The card also has the **Forget synced contacts** button
+(confirmation panel, see above). Messages for `202` (asked), `409` (phone offline or the push is not configured), `503`
+and `429` appear next to the card's button.
 
 ## Troubleshooting
 

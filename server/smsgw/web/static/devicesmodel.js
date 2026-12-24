@@ -25,7 +25,13 @@
                           "The phone is told to reset itself first; if it is offline it resets the next time it connects. This cannot be undone." };
   }
 
-  var api = { removeRequest: removeRequest, removeDoneText: removeDoneText, reasonHint: reasonHint, removeCopy: removeCopy,
+  // Contacts sync on the device card (Task 45). `line` is SGContacts.syncedLine(entry) ("" when never synced).
+  function syncLabel(name) { return "Sync contacts from " + name; }
+  function forgetLabel(name) { return "Forget synced contacts from " + name; }
+  function contactsLine(line) { return line || "No contacts synced yet"; }
+  function noteClass(kind) { return "small " + (kind === "ok" ? "ok" : kind === "error" ? "danger" : "muted"); }
+
+  var api = { syncLabel: syncLabel, forgetLabel: forgetLabel, contactsLine: contactsLine, noteClass: noteClass, removeRequest: removeRequest, removeDoneText: removeDoneText, reasonHint: reasonHint, removeCopy: removeCopy,
               NOT_NOTIFIED: NOT_NOTIFIED };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGDevices = api; }
 })(this);

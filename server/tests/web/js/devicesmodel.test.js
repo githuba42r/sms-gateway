@@ -41,3 +41,15 @@ test("the shared confirm machine gates the removal: tick, confirm, Cancel and Es
   assert.strictEqual(L.confirmStep(s, { type: "escape" }).open, false);
   assert.strictEqual(L.confirmStep(s, { type: "confirm" }).fire, true);
 });
+
+test("contacts sync labels name the device (unique per card) and the empty line is plain", () => {
+  assert.strictEqual(D.syncLabel("Pixel 8"), "Sync contacts from Pixel 8");
+  assert.strictEqual(D.forgetLabel("Pixel 8"), "Forget synced contacts from Pixel 8");
+  assert.notStrictEqual(D.syncLabel("A"), D.syncLabel("B"));
+  assert.strictEqual(D.contactsLine(""), "No contacts synced yet");
+  assert.strictEqual(D.contactsLine("Last synced x · 3 contacts"), "Last synced x · 3 contacts");
+  assert.match(D.noteClass("ok"), /\bok\b/);
+  assert.match(D.noteClass("error"), /\bdanger\b/);
+  assert.match(D.noteClass("waiting"), /\bmuted\b/);
+  assert.match(D.noteClass(undefined), /\bmuted\b/);
+});
