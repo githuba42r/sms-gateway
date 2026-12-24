@@ -5,6 +5,7 @@ import com.a42r.smsgateway.crypto.DoorbellCrypto
 import com.a42r.smsgateway.crypto.DoorbellException
 import com.a42r.smsgateway.data.GatewayState
 import com.a42r.smsgateway.data.PairingStore
+import com.a42r.smsgateway.pairing.ServerUrl
 import java.util.Base64
 
 /** What a valid doorbell triggers. */
@@ -33,7 +34,9 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         if (p == null || i == null) return drop("missing_fields")
         val key = decodeKey(pairing.pushKeyB64) ?: return drop("bad_key")
         val bell = try { DoorbellCrypto.open(key, p, i) } catch (e: DoorbellException) { return drop(e.reason) }
-        if (bell.serverUrl.trimEnd('/') != pairing.serverUrl.trimEnd('/')) return drop("wrong_server")
+        // The phone stores a NORMALISED url (lowercase host, :443 dropped, IDN as punycode); the server sends its raw PUBLIC_URL.
+        // Compare both normalised; anything unparsable (or not https) is another server.
+        if (sameServer(bell.serverUrl, pairing.serverUrl) != true) return drop("wrong_server")
         if (state.hasSeen(bell.pushId)) return drop("duplicate")
         // Remember the push id only after the work was really enqueued: the server's doorbell retries reuse the push_id.
         try {
@@ -48,6 +51,10 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         Log.d(TAG, "doorbell accepted type=${bell.type}")
         return DoorbellResult.Accepted(bell.type)
     }
+
+    private fun sameServer(a: String, b: String): Boolean? = try {
+        ServerUrl.normalized(ServerUrl.parse(a)) == ServerUrl.normalized(ServerUrl.parse(b))
+    } catch (e: Exception) { null }
 
     private fun drop(reason: String): DoorbellResult.Ignored {
         state.count("doorbell_$reason")

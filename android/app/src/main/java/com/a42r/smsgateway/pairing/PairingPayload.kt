@@ -20,6 +20,8 @@ enum class PairingError {
     RateLimited,
     /** Registered on the server but the pairing could not be stored on the phone (orphan device on the server). */
     SaveFailed,
+    /** Secure storage cannot be opened right now (transient Keystore error, user not unlocked yet): nothing was changed. */
+    StorageUnavailable,
 }
 
 class PairingFailure(val error: PairingError, message: String, cause: Throwable? = null, val retryAfterS: Int? = null) : Exception(message, cause)

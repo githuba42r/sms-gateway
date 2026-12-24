@@ -127,4 +127,34 @@ class DoorbellProcessorTest {
         proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "sync", pushId = "s-1")))
         assertEquals(1, syncs); assertEquals(1, heartbeatNow)      // sync is a separate (Task 17) action, not a heartbeat
     }
+
+    @Test fun normalisedStoredUrlMatchesTheServersRawPublicUrl() {
+        // The phone stores https://sms.example.com (normalised from the QR); the server rings with its raw PUBLIC_URL.
+        assertEquals(DoorbellResult.Accepted("send"), ring(id = "n1", url = "https://SMS.Example.com:443/"))
+        assertEquals(DoorbellResult.Accepted("send"), ring(id = "n2", url = "https://sms.example.com:443"))
+    }
+
+    @Test fun unparsableOrDifferentPortServerUrlIsWrongServer() {
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring(id = "w1", url = "not a url"))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring(id = "w2", url = "https://sms.example.com:8443/"))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring(id = "w3", url = "http://sms.example.com/"))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring(id = "w4", url = "https://sms.example.com.evil.test/"))
+    }
+
+    @Test fun pairedFromAMixedCaseQrUrlThenRungWithTheSameRawUrl() = kotlinx.coroutines.test.runTest {
+        val qr = """{"v":1,"server_url":"https://SMS.Example.com:443/","pk":"PEM","token":"tok123","expires":4000000000,
+            "fcm":{"projectId":"p","applicationId":"a","apiKey":"k","gcmSenderId":"s"}}"""
+        val payload = com.a42r.smsgateway.pairing.PairingPayload.parse(qr, 1000)
+        val api = com.a42r.smsgateway.pairing.FakeApi().apply {
+            response = Result.success(com.a42r.smsgateway.pairing.RegisterResponse("dev9", "smsgwd_x", Base64.getEncoder().encodeToString(key)))
+        }
+        val s = FakeStore()
+        val repo = com.a42r.smsgateway.pairing.PairingRepository(api, com.a42r.smsgateway.pairing.FakeSigner(),
+            com.a42r.smsgateway.fcm.FirebaseBootstrap(com.a42r.smsgateway.pairing.FakeGateway()), s,
+            com.a42r.smsgateway.pairing.FakeSims(), "n", "m", nowSeconds = { 1000 })
+        assertEquals(true, repo.pair(payload).isSuccess)
+        val proc = DoorbellProcessor(s, GatewayState(memKv()), actions)
+        val bell = DoorbellSealer.doorbell(key, DoorbellSealer.json(pushId = "qr1", serverUrl = "https://SMS.Example.com:443/"))
+        assertEquals(DoorbellResult.Accepted("send"), proc.process(bell, from = "s"))
+    }
 }

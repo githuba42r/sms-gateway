@@ -1,28 +1,40 @@
 # Premium-rate and shared-cost number prefixes the phone refuses to send to by default (E.164, one per line).
 # Editable here and rebuilt; the list is a resource, not code. Turn the check off in the app's Settings.
 +1 900      # North America 900 pay-per-call
-+1 976      # North America 976 pay-per-call
++1 976      # NANP area code 976 is unassigned (harmless); 976-xxxx pay-per-call EXCHANGES inside real area codes cannot be matched by prefix
 +44 9       # United Kingdom 09xx premium rate
 +44 84      # United Kingdom 084x shared cost
 +44 87      # United Kingdom 087x shared cost
 +44 70      # United Kingdom 070 personal numbers (premium)
-+61 19      # Australia 19xx premium rate
-+61 1900    # Australia 1900 premium rate
++61 19      # Australia 19xx premium rate (covers 1900 / 1901 / 1902 ...)
 +33 89      # France 089x premium rate
 +49 900     # Germany 0900 premium rate
 +49 137     # Germany 0137 mass-traffic (televoting)
++49 180     # Germany 0180 shared cost (service numbers)
 +43 900     # Austria 0900 premium rate
 +43 930     # Austria 0930 premium rate
 +41 900     # Switzerland 0900 premium rate
 +41 901     # Switzerland 0901 premium rate
 +41 906     # Switzerland 0906 premium rate
 +39 89      # Italy 89x premium rate
-+34 80      # Spain 80x premium / shared cost
++34 803     # Spain 803 premium rate (adult)
++34 806     # Spain 806 premium rate (entertainment)
++34 807     # Spain 807 premium rate (professional)
++34 901     # Spain 901 shared cost
++34 902     # Spain 902 shared cost / national rate
++34 903     # Spain 903 premium rate (legacy)
++34 904     # Spain 904 premium rate (legacy)
++34 905     # Spain 905 mass calling / televoting
++34 906     # Spain 906 premium rate (legacy)
++34 907     # Spain 907 premium rate (legacy)
+# Spain 800 and 900 are FREEPHONE: deliberately not listed.
 +31 900     # Netherlands 0900 premium rate
 +31 906     # Netherlands 0906 premium rate
++31 909     # Netherlands 0909 premium rate (entertainment)
 +32 90      # Belgium 090x premium rate
 +64 900     # New Zealand 0900 premium rate
 +65 1900    # Singapore 1900 premium rate
++870        # Inmarsat (satellite, very expensive)
 +881        # Global Mobile Satellite System
 +882        # International networks
 +883        # International networks

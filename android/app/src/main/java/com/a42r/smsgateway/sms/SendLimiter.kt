@@ -44,12 +44,20 @@ class SendLimiter(
             premiumDeny = kv.get(K_PREMIUM) != "0",
             simCountryOnly = kv.get(K_COUNTRY) == "1",
         )
-        set(c) { synchronized(lock) {
-            kv.put(K_HOUR, c.perHour.coerceIn(1, MAX_PER_HOUR_SETTING).toString())
-            kv.put(K_DAY, c.perDay.coerceIn(1, MAX_PER_DAY_SETTING).toString())
-            kv.put(K_PREMIUM, if (c.premiumDeny) "1" else "0")
-            kv.put(K_COUNTRY, if (c.simCountryOnly) "1" else "0")
-        } }
+        set(c) { saveConfig(c) }
+
+    /** True only if every setting was written (the UI says so otherwise). */
+    fun saveConfig(c: LimitConfig): Boolean = synchronized(lock) {
+        listOf(
+            kv.put(K_HOUR, c.perHour.coerceIn(1, MAX_PER_HOUR_SETTING).toString()),
+            kv.put(K_DAY, c.perDay.coerceIn(1, MAX_PER_DAY_SETTING).toString()),
+            kv.put(K_PREMIUM, if (c.premiumDeny) "1" else "0"),
+            kv.put(K_COUNTRY, if (c.simCountryOnly) "1" else "0"),
+        ).all { it }
+    }
+
+    /** False while the encrypted limits store cannot be opened: every send is refused ("store") until it can. */
+    val available: Boolean get() = kv.available
 
     fun usage(): LimitUsage = synchronized(lock) { val t = nowS(); val s = sends(t); LimitUsage(s.count { it > t - HOUR }, s.size) }
 

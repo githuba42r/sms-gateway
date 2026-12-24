@@ -30,6 +30,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -99,6 +103,15 @@ fun PairScreen(state: UiState, vm: PairViewModel) {
         if (have) action() else { afterPermissions = action; rationale = true }
     }
 
+    state.pairingResetMs?.let {
+        Text("This phone's pairing was reset on ${formatTime(it)}: its encrypted storage could not be read any more (for example after the " +
+            "phone's encryption keys were lost). Nothing on the server was changed. Remove the old device in the web UI (Devices) and pair again.",
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("pairing_reset"))
+    }
+    if (state.storageUnavailable) {
+        Text("Secure storage on this phone cannot be opened right now (the phone may still be starting up). Nothing was deleted. " +
+            "Wait a minute and reopen the app before pairing.", color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("storage_unavailable"))
+    }
     Text("Pair this phone with your SMS Gateway server. In the web UI choose Devices, then Pair, and scan the QR code shown there.")
     Button(
         enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("scan"),
@@ -146,7 +159,7 @@ fun PairScreen(state: UiState, vm: PairViewModel) {
                     Text("This server will be able to send SMS from this phone. Only continue if you recognise this server.", color = MaterialTheme.colorScheme.error)
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.confirmPending() }, modifier = Modifier.testTag("confirm_pair")) { Text("Pair") } },
+            confirmButton = { TextButton(onClick = { vm.confirmPending() }, enabled = !state.busy, modifier = Modifier.testTag("confirm_pair")) { Text("Pair") } },
             dismissButton = { TextButton(onClick = { vm.cancelPending() }, modifier = Modifier.testTag("cancel_pair")) { Text("Cancel") } },
         )
     }
@@ -234,12 +247,18 @@ private fun LimitsSection(state: UiState, vm: PairViewModel) {
     var premium by remember(state.limits) { mutableStateOf(state.limits.premiumDeny) }
     var country by remember(state.limits) { mutableStateOf(state.limits.simCountryOnly) }
     Text("Settings: sending limits", style = MaterialTheme.typography.titleMedium)
+    state.limitsResetMs?.let {
+        Text("Your sending limits were reset to the defaults on ${formatTime(it)} because their encrypted storage could not be read. Check them and save again.",
+            color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("limits_reset"))
+    }
+    if (state.limitsUnavailable) Text("The limits storage cannot be opened right now, so every send is refused until it can. Nothing was deleted.",
+        color = MaterialTheme.colorScheme.error)
     Text("These limits protect you if the server is ever compromised. Only this phone can change them. Messages over a limit are not sent and are reported as failed (limit_exceeded). Max ${SendLimiter.MAX_PARTS} SMS parts per message (fixed).", style = MaterialTheme.typography.bodySmall)
     Row1("Used", "${state.usage.hour} in the last hour, ${state.usage.day} in the last 24 hours")
     OutlinedTextField(hour, { hour = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Max sends per hour") }, modifier = Modifier.fillMaxWidth().testTag("limit_hour"))
     OutlinedTextField(day, { day = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Max sends per day") }, modifier = Modifier.fillMaxWidth().testTag("limit_day"))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { androidx.compose.material3.Switch(premium, { premium = it }, modifier = Modifier.testTag("limit_premium")); Text("Block premium-rate and shared-cost numbers") }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { androidx.compose.material3.Switch(country, { country = it }, modifier = Modifier.testTag("limit_country")); Text("Only numbers in my SIM's country") }
+    LabelledSwitch("Block premium-rate and shared-cost numbers", premium, "limit_premium") { premium = it }
+    LabelledSwitch("Only numbers in my SIM's country", country, "limit_country") { country = it }
     Button(onClick = { vm.saveLimits(hour.toIntOrNull(), day.toIntOrNull(), premium, country) }, modifier = Modifier.fillMaxWidth().testTag("limit_save")) { Text("Save limits") }
     state.lastLimit?.let { Text("Last job refused by a limit: ${limitText(it)}${state.lastLimitMs?.let { t -> " at " + formatTime(t) } ?: ""}", color = MaterialTheme.colorScheme.tertiary) }
 }
@@ -252,6 +271,19 @@ private fun limitText(detail: String) = when (detail) {
     "country" -> "number is outside your SIM's country"
     "country_unknown" -> "SIM country unknown (the country limit is on)"
     else -> detail
+}
+
+/** The whole row (switch + text) is one toggleable element, so TalkBack reads the label with the state and the row is the touch target. */
+@Composable
+private fun LabelledSwitch(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = null)
+        Text(label)
+    }
 }
 
 @Composable

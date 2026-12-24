@@ -104,7 +104,9 @@ class SendLimiterTest {
 
     @Test fun premiumPrefixResourceContainsTheRequiredPrefixesAndIsWellFormed() {
         val p = SendLimiter.parsePrefixes(res("premium_prefixes.txt"))
-        for (r in listOf("+1900", "+449", "+6119", "+611900")) assertTrue(r, r in p)
+        for (r in listOf("+1900", "+449", "+6119")) assertTrue(r, r in p)
+        assertTrue(p.any { "+61190012345".startsWith(it) })                       // 1900 is covered by +61 19
+        assertFalse("+34 80 would block Spanish freephone 800", "+3480" in p)
         assertTrue(p.size >= 10)
         assertTrue(p.all { Regex("\\+[0-9]{2,8}").matches(it) })
     }
@@ -116,5 +118,25 @@ class SendLimiterTest {
     @Test fun callingCodeResourceCoversCommonCountries() {
         val m = SendLimiter.parseCallingCodes(res("country_calling_codes.txt"))
         assertEquals("61", m["AU"]); assertEquals("44", m["GB"]); assertEquals("1", m["US"]); assertEquals("64", m["NZ"]); assertFalse(m.containsKey("ZZ"))
+    }
+
+    @Test fun premiumResourceCoversTheReviewAdditionsWithoutBlockingFreephone() {
+        val l = SendLimiter(kv, SendLimiter.parsePrefixes(res("premium_prefixes.txt")), codes) { t }
+        for (n in listOf("+34901123456", "+34905123456", "+34907123456", "+34803123456", "+34806123456", "+34807123456",
+            "+491801234567", "+870773123456", "+31909123456", "+19005551234"))
+            assertEquals(n, LimitVerdict.Denied("premium"), l.reserve(n, 1, null))
+        for (n in listOf("+34800123456", "+34900123456", "+34612345678", "+4930123456", "+31201234567", "+61412345678"))
+            assertEquals(n, LimitVerdict.Allowed, l.reserve(n, 1, null))
+    }
+
+    @Test fun saveConfigReportsAFailedWrite() {
+        assertTrue(limiter().saveConfig(LimitConfig(perHour = 5)))
+        val failing = SendLimiter(object : com.a42r.smsgateway.data.KeyValueStore by kv { override fun put(key: String, value: String) = false }, listOf(), codes) { t }
+        assertFalse(failing.saveConfig(LimitConfig(perHour = 5)))
+    }
+
+    @Test fun unavailableStoreIsReported() {
+        assertTrue(limiter().available)
+        assertFalse(SendLimiter(object : com.a42r.smsgateway.data.KeyValueStore by kv { override val available = false }, listOf(), codes) { t }.available)
     }
 }

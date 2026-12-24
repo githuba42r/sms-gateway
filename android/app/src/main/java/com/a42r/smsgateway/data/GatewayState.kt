@@ -56,6 +56,20 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
         get() = kv.get("setup_auto_shown") == "1"
         set(v) { if (v) kv.put("setup_auto_shown", "1") else kv.remove("setup_auto_shown") }
 
+    /**
+     * An encrypted store ("pairing" | "limits") was reset because its data could not be decrypted any more. Kept here, in the
+     * plain non-secret state, so the notice survives even if the encrypted store itself is unusable. Cleared by [clear] (unpair)
+     * and, for the pairing, by a successful pairing.
+     */
+    fun noteStorageReset(store: String) { kv.put("storage_reset.$store", nowMs().toString()) }
+    fun storageResetMs(store: String): Long? = kv.get("storage_reset.$store")?.toLongOrNull()
+    fun clearStorageReset(store: String) { kv.remove("storage_reset.$store") }
+
+    /** SHA-256 (hex prefix) of the FCM token the server refused with a 4xx: the same token is not PUT again. Never the token itself. */
+    var rejectedTokenHash: String?
+        get() = kv.get("fcm_rejected_hash")
+        set(v) { if (v == null) kv.remove("fcm_rejected_hash") else kv.put("fcm_rejected_hash", v) }
+
     fun count(name: String) { synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) } }
     fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0
     fun counters(): Map<String, Int> = kv.keys().filter { it.startsWith("ctr.") }.associate { it.removePrefix("ctr.") to counter(it.removePrefix("ctr.")) }

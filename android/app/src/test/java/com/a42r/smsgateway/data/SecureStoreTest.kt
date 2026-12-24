@@ -8,55 +8,72 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.security.GeneralSecurityException
-import javax.crypto.AEADBadTagException
 import javax.xml.parsers.DocumentBuilderFactory
 
 class SecureStoreTest {
     private val fcm = FcmOptions("p", "a", "k", "s")
     private val pairing = Pairing("d", "auth", "push", "https://sms.example.com", "PEM", fcm, "tok")
 
-    /** A store whose backing medium is "encrypted with a lost key": operations throw until reset() is called. */
-    private class Bad(val failOn: Set<String> = setOf("get", "put", "remove", "keys")) : KeyValueStore {
-        private val m = LinkedHashMap<String, String>()
-        override fun get(key: String): String? { if ("get" in failOn) throw AEADBadTagException("bad tag"); return m[key] }
-        override fun put(key: String, value: String): Boolean { if ("put" in failOn) throw GeneralSecurityException("x"); m[key] = value; return true }
-        override fun remove(key: String): Boolean { m.remove(key); return true }
-        override fun keys(): Set<String> { if ("keys" in failOn) throw AEADBadTagException("bad tag"); return m.keys.toSet() }
+    /** Records writes and lets a test fail them. */
+    private class Rec(val inner: KeyValueStore = MemoryKv()) : KeyValueStore by inner {
+        val puts = mutableListOf<String>(); val removes = mutableListOf<String>(); var failPuts = false
+        var onPut: () -> Unit = {}
+        override fun put(key: String, value: String): Boolean { onPut(); puts += key; return if (failPuts) false else inner.put(key, value) }
+        override fun remove(key: String): Boolean { removes += key; return inner.remove(key) }
     }
 
-    @Test fun createFailureIsRecoveredByResetAndRecreate() {
-        var creates = 0; var resets = 0
-        val kv = RecoveringKv(create = { creates++; if (creates == 1) throw java.security.KeyStoreException("master key gone") else MemoryKv() }, reset = { resets++ })
-        assertNull(kv.get("device_id"))
-        assertEquals(1, resets); assertEquals(1, kv.recoveries)
-        assertTrue(kv.put("a", "b")); assertEquals("b", kv.get("a"))
+    @Test fun saveIsOneWriteWithoutClearingFirst() {
+        val kv = Rec(); val store = EncryptedPairingStore(kv)
+        store.save(pairing)
+        assertEquals(listOf("pairing"), kv.puts); assertTrue(kv.removes.none { it == "pairing" })
+        kv.puts.clear()
+        store.save(pairing.copy(deviceId = "d2"))
+        assertEquals(listOf("pairing"), kv.puts)
+        assertEquals("d2", store.load()!!.deviceId)
     }
 
-    @Test fun readFailureResetsAndReturnsEmptyAndLaterWritesWork() {
-        var n = 0
-        val kv = RecoveringKv(create = { if (n++ == 0) Bad() else MemoryKv() }, reset = {})
-        assertNull(kv.get("x"))
-        assertTrue(kv.put("x", "y")); assertEquals("y", kv.get("x"))
+    @Test fun failedSaveLeavesTheOldPairingIntact() {
+        val kv = Rec(); val store = EncryptedPairingStore(kv); store.save(pairing)
+        kv.failPuts = true
+        assertTrue(runCatching { store.save(pairing.copy(deviceAuth = "new")) }.isFailure)
+        assertEquals(pairing, store.load())
     }
 
-    @Test fun writeFailureRecoversAndRetriesOnce() {
-        var n = 0
-        val kv = RecoveringKv(create = { if (n++ == 0) Bad(setOf("put")) else MemoryKv() }, reset = {})
-        assertTrue(kv.put("x", "y")); assertEquals("y", kv.get("x"))
+    @Test fun aConcurrentReaderNeverSeesUnpairedDuringASave() {
+        val kv = Rec(); val store = EncryptedPairingStore(kv); store.save(pairing)
+        val seen = mutableListOf<Pairing?>()
+        kv.onPut = { seen += store.load() }
+        store.save(pairing.copy(fcmToken = "tok2"))
+        assertTrue(seen.isNotEmpty()); assertTrue(seen.all { it != null })
     }
 
-    @Test fun persistentFailureNeverThrowsAndReportsBroken() {
-        val kv = RecoveringKv(create = { throw GeneralSecurityException("nope") }, reset = { throw IllegalStateException("reset failed too") })
-        assertNull(kv.get("x")); assertFalse(kv.put("x", "y")); assertTrue(kv.keys().isEmpty()); assertFalse(kv.remove("x"))
+    @Test fun updateFcmTokenWritesOneKeyAndOnlyForTheSameDevice() {
+        val kv = Rec(); val store = EncryptedPairingStore(kv); store.save(pairing); kv.puts.clear()
+        assertTrue(store.updateFcmToken("d", "tok9"))
+        assertEquals(listOf("pairing"), kv.puts)
+        assertEquals("tok9", store.load()!!.fcmToken); assertEquals(pairing.copy(fcmToken = "tok9"), store.load())
+        assertFalse(store.updateFcmToken("other-device", "tokX"))
+        assertEquals("tok9", store.load()!!.fcmToken)
+        kv.failPuts = true
+        assertFalse(store.updateFcmToken("d", "tokY")); assertEquals("tok9", store.load()!!.fcmToken)
     }
 
-    @Test fun pairingStoreBecomesUnpairedAndExplainsAfterRecovery() {
-        var n = 0
-        val store = EncryptedPairingStore(RecoveringKv(create = { if (n++ == 0) Bad() else MemoryKv() }, reset = {},
-            onRecovered = { it.put("last_error", EncryptedPairingStore.RESET_MESSAGE) }))
-        assertNull(store.load())
-        assertEquals(EncryptedPairingStore.RESET_MESSAGE, store.lastError)
+    @Test fun legacyMultiKeyPairingStillLoadsAndIsRewrittenAsOneBlob() {
+        val kv = MemoryKv()
+        mapOf("device_auth" to "auth", "push_key" to "push", "server_url" to "https://sms.example.com", "server_pk" to "PEM",
+            "fcm_project" to "p", "fcm_app" to "a", "fcm_key" to "k", "fcm_sender" to "s", "fcm_token" to "tok", "device_id" to "d")
+            .forEach { (k, v) -> kv.put(k, v) }
+        val store = EncryptedPairingStore(kv)
+        assertEquals(pairing, store.load())
+        assertTrue(store.updateFcmToken("d", "tok2"))
+        assertEquals(pairing.copy(fcmToken = "tok2"), store.load())
+        assertNull(kv.get("device_id"))                         // legacy keys dropped once the blob is written
+    }
+
+    @Test fun storageAvailabilityIsExposed() {
+        val down = object : KeyValueStore by MemoryKv() { override val available = false }
+        assertFalse(EncryptedPairingStore(down).available)
+        assertTrue(EncryptedPairingStore(MemoryKv()).available)
     }
 
     @Test fun pairingRoundTripIncludingRegisteredFcmToken() {

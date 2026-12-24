@@ -5,7 +5,10 @@ import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.device.DeviceSigner
 import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
+import com.a42r.smsgateway.data.JobLedger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** One pairing per install; pairing again wipes the old key, token and stored state first (only after the user confirmed). */
 class PairingRepository(
@@ -20,7 +23,13 @@ class PairingRepository(
     /** Build-time default Firebase options (empty = none). The payload's `fcm` block overrides it. */
     private val defaultFcm: FcmOptions? = null,
     private val playServices: () -> Boolean = { true },
+    /** Forgotten on every wipe: pending reports and queued work belong to the old pairing and must never reach a new server. */
+    private val ledger: JobLedger? = null,
+    private val cancelWork: () -> Unit = {},
 ) {
+    /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
+    private val mutex = Mutex()
+
     fun current(): Pairing? = store.load()
 
     /** The Firebase options that would be used for [payload]: its own `fcm` block, else the build default, else none. */
@@ -30,8 +39,13 @@ class PairingRepository(
      * [code] (8-char one-time code) replaces the QR token as the proof when given.
      * Call only after the user confirmed the server host (see [PairingSession]).
      */
-    suspend fun pair(payload: PairingPayload, code: String? = null): Result<Pairing> {
+    suspend fun pair(payload: PairingPayload, code: String? = null): Result<Pairing> = mutex.withLock { pairLocked(payload, code) }
+
+    private suspend fun pairLocked(payload: PairingPayload, code: String?): Result<Pairing> {
         try {
+            // Unreadable-for-now storage is not "unpaired": wiping or registering now could orphan a device that is still paired.
+            if (!store.available) throw PairingFailure(PairingError.StorageUnavailable,
+                "Secure storage on this phone is not available right now (it may still be starting up). Wait a minute and try again.")
             if (payload.expires != null && payload.expires <= nowSeconds()) throw PairingFailure(PairingError.Expired, "Pairing code has expired")
             val proof = code?.trim()?.takeIf { it.isNotEmpty() } ?: payload.token
                 ?: throw PairingFailure(PairingError.InvalidPayload, "No pairing token or code")
@@ -79,9 +93,12 @@ class PairingRepository(
     }
 
     /** Local wipe; the server-side unpair happens from the web UI. */
-    suspend fun unpair() { wipe() }
+    suspend fun unpair() = mutex.withLock { wipe() }
 
+    /** Every wipe path (unpair, re-pair, a failed pairing) forgets the old pairing's work and pending reports too. */
     private suspend fun wipe() {
+        runCatching { cancelWork() }
+        runCatching { ledger?.clear() }
         // After a process restart the named app may not be live yet; bring it up so its token can be deleted.
         store.load()?.fcm?.let { runCatching { firebase.ensure(it) } }
         runCatching { firebase.release() }
@@ -90,6 +107,6 @@ class PairingRepository(
     }
 
     private companion object {
-        val NO_WIPE = setOf(PairingError.InvalidPayload, PairingError.Expired, PairingError.NoFcmOptions, PairingError.NoPlayServices, PairingError.InvalidServerUrl)
+        val NO_WIPE = setOf(PairingError.StorageUnavailable, PairingError.InvalidPayload, PairingError.Expired, PairingError.NoFcmOptions, PairingError.NoPlayServices, PairingError.InvalidServerUrl)
     }
 }

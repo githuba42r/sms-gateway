@@ -84,4 +84,38 @@ class FcmTokenSyncTest {
     @Test fun onNewTokenTriggersSyncToo() = runTest {
         assertEquals(TokenSyncResult.Synced, sync.onNewToken("ignored-the-sdk-token-is-reread"))
     }
+
+    @Test fun storeWriteFailureAfter2xxNeverThrowsAndRetries() = runTest {
+        val failing = object : com.a42r.smsgateway.data.PairingStore by store {
+            override fun updateFcmToken(deviceId: String, token: String): Boolean = throw IllegalStateException("disk full")
+        }
+        val s = FcmTokenSync(FirebaseBootstrap(gateway), failing, api, state)
+        assertEquals(TokenSyncResult.RetryLater, s.sync())
+        assertEquals("OLDTOKEN-0123456789012345", store.current!!.fcmToken)
+    }
+
+    @Test fun tokenIsStoredThroughTheSingleKeyUpdateNotAFullSave() = runTest {
+        var saves = 0; var updates = 0
+        val counting = object : com.a42r.smsgateway.data.PairingStore by store {
+            override fun save(pairing: Pairing) { saves++; store.save(pairing) }
+            override fun updateFcmToken(deviceId: String, token: String): Boolean { updates++; return store.updateFcmToken(deviceId, token) }
+        }
+        assertEquals(TokenSyncResult.Synced, FcmTokenSync(FirebaseBootstrap(gateway), counting, api, state).sync())
+        assertEquals(0, saves); assertEquals(1, updates)
+    }
+
+    @Test fun insecureServerIsNotRetried() = runTest {
+        api.tokenThrow = com.a42r.smsgateway.net.InsecureServerException()
+        assertEquals(TokenSyncResult.Insecure, sync.sync())
+    }
+
+    @Test fun aRejectedTokenIsNotPutAgainOnEveryRun() = runTest {
+        api.tokenResult = TokenUpdateOutcome.Rejected(422)
+        assertEquals(TokenSyncResult.Rejected, sync.sync())
+        assertEquals(TokenSyncResult.Rejected, sync.sync()); assertEquals(TokenSyncResult.Rejected, sync.sync())
+        assertEquals(1, api.tokenCalls.size)
+        gateway.token = "ROTATED-0123456789012345678"            // a new token is tried again
+        api.tokenResult = TokenUpdateOutcome.Ok
+        assertEquals(TokenSyncResult.Synced, sync.sync()); assertEquals(2, api.tokenCalls.size)
+    }
 }

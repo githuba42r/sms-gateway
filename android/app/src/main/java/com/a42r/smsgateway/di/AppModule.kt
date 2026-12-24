@@ -52,9 +52,13 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
-    // Lazy and self-healing: creating the encrypted store cannot throw; a broken keystore resets it (unpaired) on first use.
-    @Provides @Singleton fun store(@ApplicationContext c: Context): PairingStore =
-        EncryptedPairingStore(encryptedKv(c, "gw_pairing") { it.put("last_error", EncryptedPairingStore.RESET_MESSAGE) })
+    // Lazy and self-healing: creating the encrypted store cannot throw. Each store has its OWN master key, so a pairing reset never
+    // touches the limits and vice versa. A reset (definitive corruption only) is noted in the plain state for the UI; a pairing
+    // reset also drops pending reports and queued work (they belong to a pairing that no longer exists).
+    @Provides @Singleton fun store(@ApplicationContext c: Context, state: GatewayState, ledger: JobLedger): PairingStore =
+        EncryptedPairingStore(encryptedKv(c, "gw_pairing") {
+            runCatching { state.noteStorageReset("pairing") }; runCatching { ledger.clear() }; runCatching { WorkScheduler.cancelAll(c) }
+        })
     @Provides @Singleton fun signer(): DeviceSigner = AndroidKeystoreSigner()
     @Provides @Singleton fun gateway(@ApplicationContext c: Context): FirebaseGateway = AndroidFirebaseGateway(c)
     @Provides @Singleton fun bootstrap(g: FirebaseGateway) = FirebaseBootstrap(g)
@@ -63,8 +67,8 @@ object AppModule {
     @Provides @Singleton fun gatewayState(@ApplicationContext c: Context) = GatewayState(PrefsKv(c, "gw_state"))
     @Provides @Singleton fun ledger(@ApplicationContext c: Context) = JobLedger(PrefsKv(c, "gw_jobs"))
     /** Counters and settings live in the encrypted, self-healing store; the premium list and country codes are resources. */
-    @Provides @Singleton fun limiter(@ApplicationContext c: Context) = SendLimiter(
-        encryptedKv(c, "gw_limits"),
+    @Provides @Singleton fun limiter(@ApplicationContext c: Context, state: GatewayState) = SendLimiter(
+        encryptedKv(c, "gw_limits") { runCatching { state.noteStorageReset("limits") } },
         SendLimiter.parsePrefixes(c.resources.openRawResource(R.raw.premium_prefixes).bufferedReader().use { it.readText() }),
         SendLimiter.parseCallingCodes(c.resources.openRawResource(R.raw.country_calling_codes).bufferedReader().use { it.readText() }),
     )
@@ -91,11 +95,12 @@ object AppModule {
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     @Provides @Singleton
-    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader) =
+    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger) =
         PairingRepository(api, signer, boot, store, sims,
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
-            playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS })
+            playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
+            ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) })
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

@@ -3,6 +3,7 @@ package com.a42r.smsgateway.pairing
 import com.a42r.smsgateway.data.Pairing
 import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -164,5 +165,59 @@ class PairingRepositoryTest {
         }
         assertTrue(ok)
         assertTrue(req.devicePubkey.startsWith("-----BEGIN PUBLIC KEY-----\n"))
+    }
+
+    // ---- wipe also forgets queued work and pending reports (every path: unpair, re-pair, failed pair) ----
+    private val ledger = com.a42r.smsgateway.data.JobLedger(com.a42r.smsgateway.memKv())
+    private var cancels = 0
+    private fun wiringRepo() = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 },
+        ledger = ledger, cancelWork = { cancels++ })
+
+    @Test fun unpairClearsLedgerAndCancelsWork() = runTest {
+        val r = wiringRepo(); r.pair(payload); ledger.fail("j1", "x"); cancels = 0
+        r.unpair()
+        assertEquals(0, ledger.size()); assertEquals(1, cancels)
+    }
+
+    @Test fun rePairToAnotherServerFlushesNothingOfTheOldOne() = runTest {
+        store.current = Pairing("old", "a", "b", "https://old.example.com", "pem", fcm)
+        ledger.fail("old-job", "x")
+        assertTrue(wiringRepo().pair(payload).isSuccess)
+        assertTrue(ledger.pendingReports().isEmpty()); assertTrue(cancels >= 1)
+    }
+
+    @Test fun failedPairAlsoClearsTheLedger() = runTest {
+        api.response = Result.failure(PairingFailure(PairingError.CodeUsedOrExpired, "410"))
+        ledger.fail("j", "x")
+        wiringRepo().pair(payload)
+        assertEquals(0, ledger.size())
+    }
+
+    @Test fun unavailableStorageRefusesToPairAndWipesNothing() = runTest {
+        store.current = Pairing("old", "a", "b", "https://x", "pem", fcm)
+        val down = object : com.a42r.smsgateway.data.PairingStore by store { override val available = false }
+        ledger.fail("j", "x")
+        val f = PairingRepository(api, signer, FirebaseBootstrap(gateway), down, sims, "n", "m", nowSeconds = { 1000 },
+            ledger = ledger, cancelWork = { cancels++ }).pair(payload).exceptionOrNull() as PairingFailure
+        assertEquals(PairingError.StorageUnavailable, f.error)
+        assertEquals("old", store.current?.deviceId); assertTrue(signer.log.isEmpty()); assertEquals(1, ledger.size()); assertEquals(0, cancels)
+        assertTrue(api.requests.isEmpty())
+    }
+
+    @Test fun concurrentPairCallsAreSerialised() = runTest {
+        var active = 0; var maxActive = 0
+        val slowApi = object : PairingApi by api {
+            override suspend fun register(serverUrl: String, request: RegisterRequest): RegisterResponse {
+                active++; maxActive = maxOf(maxActive, active)
+                kotlinx.coroutines.delay(100)
+                active--
+                return api.register(serverUrl, request)
+            }
+        }
+        val r = PairingRepository(slowApi, signer, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 })
+        val a = async { r.pair(payload) }; val b = async { r.pair(payload) }
+        a.await(); b.await()
+        assertEquals(1, maxActive)
+        assertEquals(2, api.requests.size)
     }
 }
