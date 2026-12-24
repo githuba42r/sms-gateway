@@ -1,0 +1,259 @@
+import json
+
+from smsgw.db.repos import Device
+
+from .conftest import auth
+
+HB = "/api/v1/device/heartbeat"
+
+
+def hb(client, dsign, **body):
+    raw = json.dumps(body).encode()
+    return client.post(HB, data=raw, headers=dsign(HB, raw))
+
+
+def mkdev(repos, account, did, **kw):
+    kw.setdefault("created_ts", 1000)
+    return repos.devices.create(Device(id=did, account_id=account.id, name=did, **kw))
+
+
+# ---- status ----
+def test_status_transitions(devsvc, repos, device, clock):
+    repos.devices.update_heartbeat(device.id, int(clock.t))
+    cur = lambda: repos.devices.get(device.id)  # noqa: E731
+    assert devsvc.status(cur(), clock.t) == "online"
+    assert devsvc.status(cur(), clock.t + 7200) == "online"          # exactly 2x default
+    assert devsvc.status(cur(), clock.t + 7201) == "stale"
+    repos.devices.update_heartbeat(device.id, int(clock.t), interval_s=600)
+    assert devsvc.status(cur(), clock.t + 1200) == "online"
+    assert devsvc.status(cur(), clock.t + 1201) == "stale"
+    repos.devices.update_status(device.id, "unreachable")
+    assert devsvc.status(cur(), clock.t) == "unreachable"
+    repos.devices.update_status(device.id, "unregistered")
+    assert devsvc.status(cur(), clock.t) == "unregistered"
+    repos.devices.update_status(device.id, "revoked")
+    assert devsvc.status(cur(), clock.t) == "revoked"
+
+
+def test_never_heartbeated_is_stale(devsvc, repos, account, clock):
+    d = mkdev(repos, account, "fresh")
+    assert devsvc.status(d, clock.t) == "stale"
+
+
+# ---- heartbeat ----
+def test_heartbeat_updates_fields_and_returns_interval(client, dsign, repos, device, clock):
+    clock.t += 50
+    r = hb(client, dsign, battery=77, network="wifi", app_version="1.2", unrestricted_battery=True,
+           interval_s=900)
+    assert r.status_code == 200
+    assert r.json == {"server_time": int(clock.t), "interval_s": 900}
+    d = repos.devices.get(device.id)
+    assert (d.battery, d.network, d.app_version, d.unrestricted_battery) == (77, "wifi", "1.2", True)
+    assert d.last_heartbeat_ts == int(clock.t) and d.heartbeat_interval_s == 900
+
+
+def test_heartbeat_default_interval(client, dsign, settings):
+    assert hb(client, dsign, battery=1).json["interval_s"] == settings.heartbeat_default_s
+
+
+def test_heartbeat_updates_sims(client, dsign, repos, device, services):
+    r = hb(client, dsign, sims=[{"subscription_id": 5, "number": "+61400000001", "label": "H2"},
+                                {"subscription_id": 9, "number": "+61400000002", "label": "New"}])
+    assert r.status_code == 200
+    sims = {s.subscription_id: s for s in repos.devices.list_sims(device.id)}
+    assert set(sims) == {5, 9}                     # sub 3 removed
+    assert sims[5].is_default and not sims[9].is_default   # default preserved for sub 5
+    assert sims[5].label == "H2"
+    assert services.crypto.decrypt(sims[9].number_enc, device.id.encode()) == b"+61400000002"
+    assert repos.devices.get(device.id).default_sim == 5
+
+
+def test_heartbeat_without_sims_keeps_sims(client, dsign, repos, device):
+    hb(client, dsign, battery=10)
+    assert len(repos.devices.list_sims(device.id)) == 2
+
+
+def test_heartbeat_validation(client, dsign):
+    for bad in ({"battery": 101}, {"battery": -1}, {"battery": True}, {"interval_s": 59},
+                {"interval_s": 86401}, {"network": 5}, {"unrestricted_battery": "yes"},
+                {"sims": "x"}, {"sims": [{"subscription_id": "a"}]}):
+        assert hb(client, dsign, **bad).status_code == 400, bad
+
+
+def test_heartbeat_clears_unreachable_and_offline_flag(client, dsign, repos, device):
+    repos.devices.update_status(device.id, "unreachable")
+    repos.devices.set_offline_notified(device.id, True)
+    assert hb(client, dsign, battery=50).status_code == 200
+    d = repos.devices.get(device.id)
+    assert d.status == "active" and d.offline_notified is False
+
+
+def test_heartbeat_requires_device_auth(client):
+    assert client.post(HB, json={}).status_code == 401
+
+
+# ---- device auth rejection ----
+def test_device_auth_rejects_revoked_and_unregistered(client, dsign, repos, device):
+    for st in ("revoked", "unregistered"):
+        repos.devices.update_status(device.id, st)
+        assert hb(client, dsign, battery=1).status_code == 401, st
+    repos.devices.update_status(device.id, "unreachable")
+    assert hb(client, dsign, battery=1).status_code == 200
+
+
+# ---- probe ----
+def test_probe_rings_ping_and_records(client, token, bell, repos, device, clock):
+    r = client.post(f"/api/v1/devices/{device.id}/probe", headers=auth(token))
+    assert r.status_code == 202
+    (did, typ, pid), = bell.rings
+    assert (did, typ) == (device.id, "ping") and pid.startswith("ping-")
+    assert repos.devices.get(device.id).probe_sent_ts == int(clock.t)
+
+
+def test_probe_503_when_not_configured(client, token, bell, device):
+    bell.is_configured = False
+    assert client.post(f"/api/v1/devices/{device.id}/probe", headers=auth(token)).status_code == 503
+
+
+def test_probe_owner_only_and_scope(client, services, repos, device, bell):
+    other = repos.accounts.create("bob", status="active", now=1)
+    tok = services.tokens.issue_token(other.id, {"send"}, None, "t")
+    assert client.post(f"/api/v1/devices/{device.id}/probe", headers=auth(tok)).status_code == 404
+    mine = services.tokens.issue_token(device.account_id, {"read"}, None, "t")
+    assert client.post(f"/api/v1/devices/{device.id}/probe", headers=auth(mine)).status_code == 403
+    assert bell.rings == []
+
+
+def test_probe_unanswered_becomes_unreachable(devsvc, repos, device, events, clock, bell):
+    devsvc.probe(repos.devices.get(device.id))
+    clock.t += 59
+    devsvc.sweep_probes(clock.t)
+    assert repos.devices.get(device.id).status == "active" and events.events == []
+    clock.t += 2
+    devsvc.sweep_probes(clock.t)
+    assert repos.devices.get(device.id).status == "unreachable"
+    assert events.events == [("device.offline", {"device_id": device.id,
+                                                  "account_id": device.account_id})]
+    devsvc.sweep_probes(clock.t + 100)            # no repeat
+    assert len(events.events) == 1
+
+
+def test_probe_answered_by_heartbeat_not_unreachable(client, dsign, devsvc, repos, device, events, clock):
+    devsvc.probe(repos.devices.get(device.id))
+    clock.t += 10
+    hb(client, dsign, battery=5)
+    clock.t += 100
+    devsvc.sweep_probes(clock.t)
+    assert repos.devices.get(device.id).status == "active" and events.events == []
+
+
+# ---- offline sweep ----
+def test_offline_event_fires_once(devsvc, repos, device, events, clock):
+    devsvc.sweep_offline(clock.t)
+    assert events.events == []                    # online
+    clock.t += 7201
+    devsvc.sweep_offline(clock.t)
+    devsvc.sweep_offline(clock.t + 500)
+    assert events.events == [("device.offline", {"device_id": device.id,
+                                                  "account_id": device.account_id})]
+    repos.devices.update_heartbeat(device.id, int(clock.t))   # back online re-arms
+    clock.t += 7201
+    devsvc.sweep_offline(clock.t)
+    assert len(events.events) == 2
+
+
+def test_offline_not_refired_after_probe_unreachable(devsvc, repos, device, events, clock):
+    devsvc.probe(repos.devices.get(device.id))
+    clock.t += 7300
+    devsvc.sweep_probes(clock.t)
+    devsvc.sweep_offline(clock.t)
+    assert len(events.events) == 1
+
+
+# ---- listing ----
+def test_list_devices_decrypts_sims(client, services, repos, device, account, clock):
+    sim_num = services.crypto.encrypt(b"+61411111111", device.id.encode())
+    from smsgw.db.repos import Sim
+    repos.devices.replace_sims(device.id, [Sim(device.id, 5, sim_num, "Home", True)])
+    repos.devices.set_default_sim(device.id, 5)
+    repos.accounts.set_default_device(account.id, device.id)
+    repos.devices.update_heartbeat(device.id, int(clock.t), battery=40)
+    tok = services.tokens.issue_token(account.id, {"read"}, None, "t")
+    r = client.get("/api/v1/devices", headers=auth(tok))
+    assert r.status_code == 200
+    d, = r.json["devices"]
+    assert d["id"] == device.id and d["status"] == "online" and d["battery"] == 40
+    assert d["default_sim"] == 5 and d["is_default"] is True
+    assert d["sims"] == [{"subscription_id": 5, "number": "+61411111111", "label": "Home",
+                          "is_default": True}]
+
+
+def test_list_needs_read_scope_and_restricted_token_isolation(client, services, repos, device, account):
+    mkdev(repos, account, "dev2")
+    send_only = services.tokens.issue_token(account.id, {"send"}, None, "t")
+    assert client.get("/api/v1/devices", headers=auth(send_only)).status_code == 403
+    restricted = services.tokens.issue_token(account.id, {"read", "send"}, "dev2", "t")
+    assert [d["id"] for d in client.get("/api/v1/devices", headers=auth(restricted)).json["devices"]] == ["dev2"]
+    assert client.patch(f"/api/v1/devices/{device.id}", json={"name": "x"},
+                        headers=auth(restricted)).status_code == 404
+    assert client.post(f"/api/v1/devices/{device.id}/probe", headers=auth(restricted)).status_code == 404
+    assert client.delete(f"/api/v1/devices/{device.id}", headers=auth(restricted)).status_code == 404
+    assert client.put("/api/v1/account/default-device", json={"device_id": "dev2"},
+                      headers=auth(restricted)).status_code == 403
+
+
+def test_list_only_own_devices(client, services, repos, device):
+    other = repos.accounts.create("bob", status="active", now=1)
+    mkdev(repos, other, "bobdev")
+    tok = services.tokens.issue_token(device.account_id, {"read"}, None, "t")
+    assert [d["id"] for d in client.get("/api/v1/devices", headers=auth(tok)).json["devices"]] == [device.id]
+
+
+# ---- patch ----
+def test_patch_name_and_default_sim(client, token, repos, device):
+    r = client.patch(f"/api/v1/devices/{device.id}", json={"name": "Renamed", "default_sim": 3},
+                     headers=auth(token))
+    assert r.status_code == 200
+    d = repos.devices.get(device.id)
+    assert d.name == "Renamed" and d.default_sim == 3
+    assert {s.subscription_id: s.is_default for s in repos.devices.list_sims(device.id)} == {3: True, 5: False}
+    assert client.patch(f"/api/v1/devices/{device.id}", json={"default_sim": None},
+                        headers=auth(token)).status_code == 200
+    assert repos.devices.get(device.id).default_sim is None
+
+
+def test_patch_rejects_unknown_sim_and_bad_name(client, token, device):
+    for body in ({"default_sim": 99}, {"name": ""}, {"name": 5}, {"default_sim": "3"}):
+        assert client.patch(f"/api/v1/devices/{device.id}", json=body,
+                            headers=auth(token)).status_code == 400, body
+
+
+def test_patch_default_flag(client, token, repos, device, account):
+    assert client.patch(f"/api/v1/devices/{device.id}", json={"default": True},
+                        headers=auth(token)).status_code == 200
+    assert repos.accounts.get(account.id).default_device_id == device.id
+
+
+# ---- default device ----
+def test_default_device_must_belong_to_account(client, token, repos, device, account):
+    other = repos.accounts.create("bob", status="active", now=1)
+    mkdev(repos, other, "bobdev")
+    assert client.put("/api/v1/account/default-device", json={"device_id": "bobdev"},
+                      headers=auth(token)).status_code == 404
+    assert repos.accounts.get(account.id).default_device_id is None
+    assert client.put("/api/v1/account/default-device", json={"device_id": device.id},
+                      headers=auth(token)).status_code == 200
+    assert repos.accounts.get(account.id).default_device_id == device.id
+    assert client.put("/api/v1/account/default-device", json={"device_id": None},
+                      headers=auth(token)).status_code == 200
+    assert repos.accounts.get(account.id).default_device_id is None
+
+
+# ---- unpair ----
+def test_unpair_revokes_and_keeps_history(client, token, dsign, repos, device, account):
+    repos.accounts.set_default_device(account.id, device.id)
+    assert client.delete(f"/api/v1/devices/{device.id}", headers=auth(token)).status_code == 200
+    d = repos.devices.get(device.id)
+    assert d is not None and d.status == "revoked" and d.fcm_token is None
+    assert repos.accounts.get(account.id).default_device_id is None
+    assert hb(client, dsign, battery=1).status_code == 401

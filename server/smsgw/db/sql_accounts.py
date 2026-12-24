@@ -95,10 +95,15 @@ class SqlDeviceRepo(Base):
 
     def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
                          app_version=None, unrestricted_battery=None):
-        vals = {"last_heartbeat_ts": ts, "heartbeat_interval_s": interval_s, "battery": battery,
+        # a heartbeat also re-arms the one-shot offline notification
+        vals = {"last_heartbeat_ts": ts, "offline_notified": False, "heartbeat_interval_s": interval_s, "battery": battery,
                 "network": network, "app_version": app_version,
                 "unrestricted_battery": unrestricted_battery}
         self._set(device_id, **{k: v for k, v in vals.items() if v is not None})
+
+    def rename(self, device_id, name): self._set(device_id, name=name)
+    def record_probe(self, device_id, ts): self._set(device_id, probe_sent_ts=ts)
+    def set_offline_notified(self, device_id, notified): self._set(device_id, offline_notified=notified)
 
     def replace_sims(self, device_id, sims):
         with self.engine.begin() as c:
@@ -112,7 +117,8 @@ class SqlDeviceRepo(Base):
     def set_default_sim(self, device_id, subscription_id):
         with self.engine.begin() as c:
             c.execute(update(s.sims).where(s.sims.c.device_id == device_id)
-                      .values(is_default=(s.sims.c.subscription_id == subscription_id)))
+                      .values(is_default=(s.sims.c.subscription_id == subscription_id)
+                              if subscription_id is not None else False))
             c.execute(update(s.devices).where(s.devices.c.id == device_id).values(default_sim=subscription_id))
 
     def delete(self, device_id):

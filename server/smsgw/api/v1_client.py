@@ -5,6 +5,7 @@ from typing import Optional
 
 from flask import Blueprint, Response, g, jsonify, request
 
+from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..tokens import TokenService
@@ -12,7 +13,8 @@ from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
 def make_client_blueprint(services: Services, jobs: JobService,
-                          messages: MessageService | None = None) -> Blueprint:
+                          messages: MessageService | None = None,
+                          devsvc: DeviceService | None = None) -> Blueprint:
     bp = Blueprint("v1_client", __name__)
 
     @bp.before_request
@@ -57,6 +59,9 @@ def make_client_blueprint(services: Services, jobs: JobService,
                        segments={"total": job.segments_total, "sent": job.segments_sent,
                                  "delivered": job.segments_delivered, "failed": job.segments_failed},
                        created_ts=job.created_ts, updated_ts=job.updated_ts)
+
+    if devsvc is not None:
+        _register_devices(bp, services, devsvc, _allowed)
 
     if messages is None:
         return bp
@@ -130,3 +135,75 @@ def make_client_blueprint(services: Services, jobs: JobService,
         return jsonify(error="push_failed"), 502
 
     return bp
+
+
+def _register_devices(bp: Blueprint, services: Services, devsvc: DeviceService, allowed) -> None:
+    def _need(scope: str) -> None:
+        if g.auth_via == "token" and scope not in g.api_token.scopes:
+            abort_json(403, f"token lacks {scope} scope")
+
+    def _mine(device_id: str):
+        d = services.repos.devices.get(device_id)
+        if d is None or d.account_id != g.account.id or not allowed(("send",), d.id):
+            abort_json(404, "not_found")
+        return d
+
+    @bp.get("/api/v1/devices")
+    def list_devices():
+        _need("read")
+        restrict = g.api_token.device_id if g.auth_via == "token" else None
+        devs = [d for d in services.repos.devices.list_for_account(g.account.id)
+                if restrict is None or d.id == restrict]
+        return jsonify(devices=[devsvc.view(d, g.account.default_device_id) for d in devs])
+
+    @bp.post("/api/v1/devices/<device_id>/probe")
+    def probe(device_id):
+        _need("send")
+        d = _mine(device_id)
+        if not devsvc.push_configured():
+            return jsonify(error="push_unavailable"), 503
+        res = devsvc.probe(d)
+        if res.status == "ok":
+            return jsonify(status="probing"), 202
+        if res.status == "not_configured":
+            return jsonify(error="push_unavailable"), 503
+        if res.status in ("invalid", "unregistered"):
+            return jsonify(error="device_not_pushable", detail=res.detail or res.status), 409
+        return jsonify(error="push_failed"), 502
+
+    @bp.patch("/api/v1/devices/<device_id>")
+    def patch_device(device_id):
+        _need("send")
+        d = _mine(device_id)
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict):
+            abort_json(400, "JSON object body required")
+        if "default" in b and g.auth_via == "token" and g.api_token.device_id:
+            abort_json(403, "token_device_restricted")
+        try:
+            devsvc.update(d, b)
+        except DeviceError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        return jsonify(devsvc.view(services.repos.devices.get(d.id),
+                                   services.repos.accounts.get(g.account.id).default_device_id))
+
+    @bp.put("/api/v1/account/default-device")
+    def default_device():
+        _need("send")
+        if g.auth_via == "token" and g.api_token.device_id:
+            abort_json(403, "token_device_restricted")
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict) or "device_id" not in b or not (
+                b["device_id"] is None or isinstance(b["device_id"], str)):
+            abort_json(400, "{device_id: string|null} required")
+        try:
+            devsvc.set_default_device(g.account.id, b["device_id"])
+        except DeviceError as e:
+            return jsonify(error=e.code), e.status
+        return jsonify(default_device_id=b["device_id"])
+
+    @bp.delete("/api/v1/devices/<device_id>")
+    def unpair(device_id):
+        _need("send")
+        devsvc.unpair(_mine(device_id))
+        return jsonify(ok=True)

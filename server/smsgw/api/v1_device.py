@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, g, jsonify, request
 
 from ..deviceauth import require_device
+from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
@@ -12,7 +13,8 @@ from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
 def make_device_blueprint(services: Services, jobs: JobService | None = None,
-                          messages: MessageService | None = None) -> Blueprint:
+                          messages: MessageService | None = None,
+                          devsvc: DeviceService | None = None) -> Blueprint:
     bp = Blueprint("v1_device", __name__)
 
     @bp.post("/api/v1/devices/pair")
@@ -87,5 +89,19 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
         @mauth
         def sync_cursor():
             return jsonify(max_ts_ms=messages.sync_cursor(g.device))
+
+    if devsvc is not None:
+        dauth = require_device(services.device_auth, services.now)
+
+        @bp.post("/api/v1/device/heartbeat")
+        @dauth
+        def heartbeat():
+            b = request.get_json(silent=True)
+            if not isinstance(b, dict):
+                return jsonify(error="JSON object body required"), 400
+            try:
+                return jsonify(devsvc.heartbeat(g.device, b))
+            except DeviceError as e:
+                return jsonify(error=e.code, detail=e.detail), e.status
 
     return bp

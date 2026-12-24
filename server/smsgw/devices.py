@@ -1,0 +1,204 @@
+"""Device liveness (heartbeat, probe, offline detection) and device management."""
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
+
+from .db.repos import Device, Sim
+from .fcm import FcmResult
+from .pairing import MAX_SIMS
+
+log = logging.getLogger(__name__)
+
+PROBE_TIMEOUT_S = 60
+MIN_INTERVAL_S, MAX_INTERVAL_S = 60, 86400
+_STORED_TERMINAL = ("revoked", "unregistered", "unreachable")
+
+
+class DeviceError(Exception):
+    def __init__(self, code: str, detail: str | None = None, status: int = 400):
+        super().__init__(code)
+        self.code, self.detail, self.status = code, detail, status
+
+
+def _int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+class DeviceService:
+    def __init__(self, repos, crypto, settings, events, bell, now: Callable[[], float]):
+        self._r, self._crypto, self._settings = repos, crypto, settings
+        self._events, self._bell, self._now = events, bell, now
+
+    # ---- status ----
+    def _interval(self, device: Device) -> int:
+        return device.heartbeat_interval_s or self._settings.heartbeat_default_s
+
+    def status(self, device: Device, now: float) -> str:
+        if device.status in _STORED_TERMINAL:
+            return device.status
+        hb = device.last_heartbeat_ts
+        if hb is not None and now - hb <= 2 * self._interval(device):
+            return "online"
+        return "stale"
+
+    # ---- heartbeat ----
+    def heartbeat(self, device: Device, body: dict) -> dict:
+        battery, network = body.get("battery"), body.get("network")
+        app_version, unres = body.get("app_version"), body.get("unrestricted_battery")
+        interval = body.get("interval_s")
+        if battery is not None and not (_int(battery) and 0 <= battery <= 100):
+            raise DeviceError("bad_request", "battery must be an integer 0..100")
+        for name, v in (("network", network), ("app_version", app_version)):
+            if v is not None and not (isinstance(v, str) and len(v) <= 32):
+                raise DeviceError("bad_request", f"{name} must be a string up to 32 chars")
+        if unres is not None and not isinstance(unres, bool):
+            raise DeviceError("bad_request", "unrestricted_battery must be boolean")
+        if interval is not None and not (_int(interval) and MIN_INTERVAL_S <= interval <= MAX_INTERVAL_S):
+            raise DeviceError("bad_request", f"interval_s must be {MIN_INTERVAL_S}..{MAX_INTERVAL_S}")
+        sims = self._parse_sims(body["sims"]) if "sims" in body else None
+
+        ts = int(self._now())
+        self._r.devices.update_heartbeat(device.id, ts, interval_s=interval, battery=battery,
+                                         network=network, app_version=app_version,
+                                         unrestricted_battery=unres)
+        if device.status != "active":
+            self._r.devices.update_status(device.id, "active")
+        if sims is not None:
+            self._replace_sims(device, sims)
+        return {"server_time": ts, "interval_s": interval or self._interval(device)}
+
+    @staticmethod
+    def _parse_sims(raw: Any) -> list[tuple[int, str, Optional[str]]]:
+        if not isinstance(raw, list) or len(raw) > MAX_SIMS:
+            raise DeviceError("bad_request", "invalid sims")
+        out, seen = [], set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise DeviceError("bad_request", "invalid sims")
+            sid, num, label = item.get("subscription_id"), item.get("number") or "", item.get("label")
+            if not _int(sid) or sid in seen:
+                raise DeviceError("bad_request", "invalid sim subscription_id")
+            if not isinstance(num, str) or len(num) > 64 or not (label is None or isinstance(label, str)):
+                raise DeviceError("bad_request", "invalid sim")
+            seen.add(sid)
+            out.append((sid, num.strip(), label[:150] if label else None))
+        return out
+
+    def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]]) -> None:
+        aad = device.id.encode()
+        keep = device.default_sim if any(s[0] == device.default_sim for s in sims) else None
+        if keep is None and sims:
+            keep = sims[0][0]
+        rows = [Sim(device_id=device.id, subscription_id=sid,
+                    number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
+                    label=label, is_default=(sid == keep))
+                for sid, num, label in sims]
+        self._r.devices.replace_sims(device.id, rows)
+        if keep is not None and keep != device.default_sim:
+            self._r.devices.set_default_sim(device.id, keep)
+
+    # ---- probe / sweeps ----
+    def push_configured(self) -> bool:
+        return self._bell.configured()
+
+    def probe(self, device: Device) -> FcmResult:
+        res = self._bell.ring(device, "ping", f"ping-{uuid.uuid4().hex}")
+        if res.status == "ok":
+            self._r.devices.record_probe(device.id, int(self._now()))
+        return res
+
+    def _offline(self, device: Device) -> None:
+        self._r.devices.set_offline_notified(device.id, True)
+        try:
+            self._events.on_event("device.offline",
+                                  {"device_id": device.id, "account_id": device.account_id})
+        except Exception as e:  # noqa: BLE001
+            log.error("devices: event sink failed: %s", e.__class__.__name__)
+
+    def sweep_probes(self, now: float) -> int:
+        n = 0
+        for d in self._r.devices.list_by_status("active"):
+            p = d.probe_sent_ts
+            if p is None or now - p <= PROBE_TIMEOUT_S:
+                continue
+            if d.last_heartbeat_ts is not None and d.last_heartbeat_ts > p:
+                continue
+            self._r.devices.update_status(d.id, "unreachable")
+            if not d.offline_notified:
+                self._offline(d)
+            n += 1
+        return n
+
+    def sweep_offline(self, now: float) -> int:
+        n = 0
+        for d in self._r.devices.list_by_status("active"):
+            if d.offline_notified:
+                continue
+            ref = d.last_heartbeat_ts if d.last_heartbeat_ts is not None else d.created_ts
+            if now - ref > 2 * self._interval(d):
+                self._offline(d)
+                n += 1
+        return n
+
+    # ---- views / management ----
+    def view(self, device: Device, default_device_id: Optional[str]) -> dict:
+        aad = device.id.encode()
+        sims = []
+        for s in self._r.devices.list_sims(device.id):
+            try:
+                num = self._crypto.decrypt(s.number_enc, aad).decode() if s.number_enc else None
+            except Exception:  # noqa: BLE001
+                num = None
+            sims.append({"subscription_id": s.subscription_id, "number": num, "label": s.label,
+                         "is_default": s.is_default})
+        return {"id": device.id, "name": device.name,
+                "status": self.status(device, self._now()),
+                "last_heartbeat_ts": device.last_heartbeat_ts, "battery": device.battery,
+                "network": device.network, "app_version": device.app_version,
+                "unrestricted_battery": device.unrestricted_battery,
+                "default_sim": device.default_sim, "is_default": device.id == default_device_id,
+                "sims": sims}
+
+    def update(self, device: Device, body: dict) -> None:
+        if "name" in body:
+            n = body["name"]
+            if not isinstance(n, str) or not n.strip() or len(n.strip()) > 150:
+                raise DeviceError("bad_request", "name must be 1..150 chars")
+        if "default_sim" in body:
+            ds = body["default_sim"]
+            if ds is not None and not (_int(ds) and any(
+                    s.subscription_id == ds for s in self._r.devices.list_sims(device.id))):
+                raise DeviceError("bad_request", "default_sim must be an existing subscription id or null")
+        if "default" in body and not isinstance(body["default"], bool):
+            raise DeviceError("bad_request", "default must be boolean")
+        if "name" in body:
+            self._r.devices.rename(device.id, body["name"].strip())
+        if "default_sim" in body:
+            self._r.devices.set_default_sim(device.id, body["default_sim"])
+        if "default" in body:
+            self.set_default_device(device.account_id, device.id if body["default"] else None,
+                                    only_if=None if body["default"] else device.id)
+
+    def set_default_device(self, account_id: str, device_id: Optional[str],
+                           only_if: Optional[str] = None) -> None:
+        if device_id is not None:
+            d = self._r.devices.get(device_id)
+            if d is None or d.account_id != account_id:
+                raise DeviceError("not_found", status=404)
+        if only_if is not None:
+            acct = self._r.accounts.get(account_id)
+            if acct is None or acct.default_device_id != only_if:
+                return
+        self._r.accounts.set_default_device(account_id, device_id)
+
+    def unpair(self, device: Device) -> None:
+        self._r.devices.update_status(device.id, "revoked")
+        self._r.devices.update_fcm_token(device.id, None)
+        self.set_default_device(device.account_id, None, only_if=device.id)
+        now = int(self._now())
+        for job in self._r.jobs.list_queued_for_device(device.id):
+            self._r.jobs.set_state(job.id, "failed", now, expect="queued",
+                                   failure_reason="device_revoked")

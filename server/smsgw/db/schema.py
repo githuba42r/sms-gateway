@@ -11,7 +11,7 @@ Conventions
 * Enumerations are stored as short strings:
     accounts.role   admin | user
     accounts.status pending | active | disabled
-    devices.status  pending | active | disabled
+    devices.status  pending | active | unreachable | unregistered | revoked | disabled
     jobs.state      queued | leased | sent | delivered | failed | expired | unknown
     messages.direction in | out
 """
@@ -57,6 +57,8 @@ devices = Table(
     Column("app_version", String(32)),
     Column("unrestricted_battery", Boolean),
     Column("default_sim", Integer),  # subscription id of the default SIM
+    Column("probe_sent_ts", BigInteger),  # last liveness probe (doorbell ping) sent
+    Column("offline_notified", Boolean, nullable=False, server_default=false()),
     Column("created_ts", BigInteger, nullable=False),
 )
 
