@@ -1,0 +1,35 @@
+# PostgreSQL deployment. Copy .env.example to .env, set PUBLIC_URL and POSTGRES_PASSWORD, then:
+#   docker compose -f docker-compose.postgres.example.yml up -d --build
+# Run exactly ONE smsgw container; do not use `--scale`.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smsgw
+      POSTGRES_USER: smsgw
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smsgw -d smsgw"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  smsgw:
+    build: .
+    image: smsgw:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://smsgw:${POSTGRES_PASSWORD}@db:5432/smsgw
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - smsgw-data:/data          # master.key and server.pem (the database lives in pgdata)
+volumes:
+  smsgw-data:
+  pgdata:

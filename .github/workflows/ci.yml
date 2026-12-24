@@ -40,6 +40,42 @@ jobs:
       - run: pytest
         working-directory: server
 
+  docs:
+    # docs/api.md must list every registered /api/v1 route (also part of the pytest run above).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e 'server[dev]'
+      - run: pytest tests/test_api_docs.py -v
+        working-directory: server
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          push: false
+          load: true
+          tags: smsgw:ci
+      - name: Smoke test
+        run: |
+          docker run -d --name smsgw-ci -e PUBLIC_URL=http://localhost:8080 -p 8080:8080 smsgw:ci
+          for i in $(seq 1 30); do curl -fsS http://localhost:8080/healthz && exit 0; sleep 1; done
+          docker logs smsgw-ci; exit 1
+      - name: Validate compose files
+        working-directory: server
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.example.yml config -q
+          POSTGRES_PASSWORD=ci docker compose -f docker-compose.postgres.example.yml config -q
+
   android:
     runs-on: ubuntu-latest
     steps:

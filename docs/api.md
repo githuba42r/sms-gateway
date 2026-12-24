@@ -1,0 +1,526 @@
+# SMS Gateway HTTP API
+
+Reference for every `/api/v1` endpoint, the device protocol (signing, doorbell, manifest) and the webhook format.
+Self-hosting is covered in [self-hosting.md](self-hosting.md).
+
+`server/tests/test_api_docs.py` fails if a route registered under `/api/v1` has no `### \`METHOD /path\`` heading in
+this file (and if a heading names a route that no longer exists). Keep the headings in that exact form.
+
+Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | [Messages](#messages) | [Devices](#devices) |
+[Webhooks](#webhooks) | [API tokens](#api-tokens) | [Account security](#account-security) | [Admin](#admin) |
+[Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) | [Webhook format](#webhook-format-and-verification)
+
+## Conventions
+
+- Base URL: the server's `PUBLIC_URL`. All bodies and responses are `application/json` unless stated.
+- Timestamps: `*_ts` fields are Unix seconds; `ts_ms` is Unix milliseconds. IDs are opaque strings.
+- Errors are JSON `{"error": "<code or message>"}`, sometimes with `"detail"`. Framework-level 400/401/403/404/405/413
+  also return JSON.
+- **429**: `{"error":"rate_limited"}` with a `Retry-After` header (seconds). Limits are per server process and are listed
+  per endpoint below.
+- Phone numbers are normalised to E.164 using `DEFAULT_REGION`. API responses never return outbound numbers unmasked
+  except where a field is named `address`, `to` or `sim_number` for the account that owns them. `to_masked` keeps the
+  leading `+` and the last three digits (`+*********678`).
+
+### Authentication kinds
+
+| Kind | How | CSRF |
+|---|---|---|
+| **public** | none | none |
+| **session** | cookie set by `POST /api/v1/auth/login` (HttpOnly, SameSite=Lax, Secure when `PUBLIC_URL` is https, 7 days) | `X-CSRF-Token` header on every POST/PUT/PATCH/DELETE |
+| **token** | `Authorization: Bearer smsgw_...` (an [API token](#api-tokens)) | not needed |
+| **device** | signed request, see [Device protocol](#device-protocol) | not applicable |
+| **link token** | one-time token in the JSON body (from an emailed link) | not needed (the token is the credential) |
+
+Endpoints marked **session or token** accept either; with a token the scope must match (`send` or `read`) and, if the
+token is bound to one device, only that device's data is visible. Endpoints marked **session** never accept tokens.
+Missing or invalid credentials return `401 {"error":"authentication required"}`; a missing/wrong CSRF token on a session
+write returns `403 {"error":"invalid CSRF token"}`. An account must be `active`.
+
+## Auth and session
+
+### `POST /setup`
+
+First run only (not under `/api/v1`, listed for completeness). Creates the first administrator. **public**. Returns
+`404` once any administrator exists. Body `{"username","password"}` (password 8-1024 chars; username may not start with
+`firebase:`). `201` with the account (`id, username, role, status, created_ts`); `400` policy error; `409 username taken`.
+
+### `GET /api/v1/auth/csrf`
+
+**session.** `200 {"csrf_token": "..."}`; `401` without a session.
+
+### `POST /api/v1/auth/login`
+
+**public.** Rate limit 20/min per client IP (shared with the TOTP step).
+
+- Local: `{"username","password"}`. Wrong credentials and locked accounts answer the same `401 {"error":"invalid credentials"}`
+  (5 failures lock the account for 15 minutes).
+- Google/Firebase (`IDENTITY_PROVIDER=firebase`): `{"id_token":"<Firebase ID token>"}`. `403 {"error":"pending_approval"}` or
+  `403 {"error":"signup_disabled"}` for unknown/unapproved users.
+
+Success: `200 {"account": {id, username, role, status, created_ts}, "csrf_token": "..."}` plus the session cookie.
+When the account has TOTP enabled, the password step returns **no cookie**:
+`200 {"totp_required": true, "challenge": "<token, valid 5 min>", "email_recovery": <bool, SMTP configured>}`;
+finish with [`POST /api/v1/auth/login/totp`](#post-apiv1authlogintotp).
+
+### `POST /api/v1/auth/login/totp`
+
+**public.** Rate limit shared with login. Body `{"challenge", "code"}` or `{"challenge", "recovery_code"}`.
+`200` as a normal login (plus `recovery_codes_remaining` when a recovery code was used); `401 {"error":"invalid credentials"}`
+or a challenge error (`invalid_challenge`, expired).
+
+### `POST /api/v1/auth/login/totp/email-recovery`
+
+**public** (needs the half-login `challenge`). Body `{"challenge"}`. Always `202 {"ok":true,"message":...}` for a valid
+challenge, whether or not a verified email or SMTP exists (a link valid 30 minutes is sent only if both do).
+`401` for an invalid challenge. Limits: 10/h per IP, 3/h per account.
+
+### `POST /api/v1/auth/logout`
+
+`200 {"ok": true}`. Clears the cookie session.
+
+### `POST /api/v1/auth/signup`
+
+**public.** Needs `SIGNUP_ENABLED=true` (else `403 {"error":"signup disabled"}`). Rate limit 5/hour per IP.
+Body `{"username","password","email"}`. `201 {"status": "unverified"|"pending"|"active", "message": "..."}`; the answer is
+identical when the email is already in use (no enumeration). `400` invalid input; `409 setup_required` (no admin yet) or
+`409 username taken`. With SMTP configured a 24 h verification link is emailed first (status `unverified`); then the account
+is `pending` (admin approval) or `active` per `SIGNUP_REQUIRES_APPROVAL`.
+
+### `POST /api/v1/auth/invite/accept`
+
+**link token.** Rate limit 30/min per IP. Body `{"token","password"}`. `200 {"account": {...}, "csrf_token"}` and a signed-in
+session. `400 {"error":"invalid_password"}` (policy; the token stays valid) or `400 {"error":"invalid_or_expired"}`.
+Invitations last 7 days.
+
+### `POST /api/v1/auth/verify-email`
+
+**link token.** Rate limit 30/min per IP. Body `{"token"}`. `200` with the result of the verification (signup or email
+change); `400 invalid_or_expired`.
+
+### `POST /api/v1/auth/totp/recover`
+
+**link token.** Rate limit 30/min per IP. Body `{"token"}` from the emailed recovery link. Disables TOTP and signs in:
+`200 {"account", "csrf_token", "next": "/account/security?setup=1"}`; `400 invalid_or_expired` (also when the password
+changed or TOTP was already off).
+
+## Messages
+
+### `POST /api/v1/messages`
+
+Send an SMS. **session or token** (scope `send`). Rate limit `SEND_RATE_PER_MIN` (default 60) per account per minute.
+
+Headers: optional `Idempotency-Key` (1-128 chars; for several recipients the key is applied as `key#0`, `key#1`, ...).
+Body:
+
+```json
+{"to": "+61412345678", "text": "hello", "device_id": "optional", "sim": 1}
+```
+
+`to` is a string or a list of up to 20 numbers; `text` 1-1600 chars; `device_id` defaults to the token's device, the
+account default device, or the first online device; `sim` is a subscription id (default: the device's default SIM).
+
+`202 {"jobs": [{"id", "to_masked", "state": "queued"}]}` (`200` when everything was an idempotent replay).
+
+Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_device` (no usable device);
+`422` with `error` in `bad_number`, `empty_text`, `text_too_long`, `too_many_recipients`, `bad_sim`, `bad_idempotency_key`;
+`503 push_unavailable` (Firebase not configured, see self-hosting).
+
+Job states: `queued` -> `leased` (phone pulled it) -> `sent` -> `delivered`, or `failed`; `expired` (queued past
+`JOB_TTL_S`); `unknown` (lease ran out with no report; **never re-sent**, a late report from the phone corrects it).
+
+### `GET /api/v1/messages/{job_id}`
+
+Status of a send job. **session or token** (scope `read` or `send`).
+
+`200 {"id","state","to_masked","device_id","sim_subscription_id","failure_reason","segments":{"total","sent","delivered","failed"},"created_ts","updated_ts"}`.
+`404 not_found` for jobs of other accounts or outside a device-bound token's device.
+
+### `GET /api/v1/messages`
+
+List stored messages (inbound and outbound), oldest first. **session or token** (scope `read`).
+
+Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50).
+`200 {"messages": [{"id","device_id","direction":"in"|"out","address","body","sim_subscription_id","ts_ms"}], "next_cursor": "..."|null}`.
+Pass `next_cursor` as `after` for the next page. Errors: `400` (`bad_cursor`, non-integer `limit`, bad address),
+`403 token_device_restricted` / `token lacks read scope`.
+
+### `GET /api/v1/conversations`
+
+**session or token** (scope `read`). `200 {"conversations": [{"address","last_ts_ms","count"}], "truncated": bool}`
+(newest first, at most 100).
+
+### `GET /api/v1/search`
+
+**session or token** (scope `read`). Query `q` (1-200 chars; matches body or address, case-insensitive) over the last 90 days
+(at most 5000 rows scanned, 100 results). `200 {"results": [message...], "window_days": 90, "truncated": bool, "skipped": int}`.
+`400` when `q` is missing or too long.
+
+## Devices
+
+A device view is `{"id","name","status","last_heartbeat_ts","battery","network","app_version","unrestricted_battery","default_sim","is_default","sims":[{"subscription_id","number","label","is_default"}]}`.
+`status` is `online` (heartbeat within 2x its interval), `stale`, `unreachable` (a probe went unanswered), `unregistered`
+(FCM says the token is gone) or `revoked` (unpaired).
+
+### `GET /api/v1/devices`
+
+**session or token** (scope `read`). `200 {"devices": [view...]}` (only the bound device for a device-bound token).
+
+### `POST /api/v1/devices/pair`
+
+Issue a pairing QR. **session** only. Rate limit 10/min per account. `200 {"token","code","payload_json","expires"}`:
+`payload_json` is the string to encode in the QR, `code` is the 8-character one-time code typed instead of scanning
+(alphabet without `I L O 0 1`), both valid 15 minutes and single use. The QR payload is
+`{"v":1,"server_url","pk":"<server public key PEM>","token","expires","fcm":{"projectId","applicationId","apiKey","gcmSenderId"}?}`.
+The phone then calls [`POST /api/v1/device/register`](#post-apiv1deviceregister).
+
+### `PATCH /api/v1/devices/{device_id}`
+
+**session or token** (scope `send`). Body any of `{"name": 1-150 chars, "default_sim": subscription_id|null, "default": bool}`
+(`default` is refused for a device-bound token). `200` device view; `400 bad_request`; `404 not_found`.
+
+### `DELETE /api/v1/devices/{device_id}`
+
+Unpair. **session or token** (scope `send`). Marks the device `revoked`, drops its FCM token and fails its queued jobs
+(`device_revoked`). `200 {"ok": true}`; `404 not_found`.
+
+### `POST /api/v1/devices/{device_id}/probe`
+
+Ask the phone to check in (FCM `ping`). **session or token** (scope `send`). `202 {"status":"probing"}`; if the phone does
+not heartbeat within 60 s it becomes `unreachable` and a `device.offline` webhook fires. `409 device_not_pushable`,
+`502 push_failed`, `503 push_unavailable`, `404 not_found`.
+
+### `POST /api/v1/devices/{device_id}/resync`
+
+Ask the phone to upload SMS it has not synced (FCM `sync`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
+errors as for probe.
+
+### `PUT /api/v1/account/default-device`
+
+**session or token** (scope `send`; refused for device-bound tokens). Body `{"device_id": "<id>"|null}`.
+`200 {"default_device_id": ...}`; `400`; `404 not_found`.
+
+## Webhooks
+
+Up to 20 per account. Delivery format and signature: [Webhook format](#webhook-format-and-verification).
+A webhook view is `{"id","url","events":[...],"device_id","sim_number","template","enabled"}`.
+
+### `POST /api/v1/webhooks`
+
+**session or token** (scope `send`). Body:
+
+```json
+{"url": "https://hooks.example.com/x", "events": ["message.received", "message.delivered"],
+ "device_id": null, "sim_number": null, "template": null, "enabled": true}
+```
+
+`events` is a non-empty subset of `message.received`, `message.sent`, `message.delivered`, `message.failed`,
+`device.offline`. `device_id` / `sim_number` narrow which device or SIM number it fires for. `template` is an optional JSON
+string with `{{from}} {{to}} {{text}} {{device}} {{event}} {{sim}}` placeholders (substituted into string values only).
+`https` is required and private/loopback targets are refused unless `ALLOW_PRIVATE_WEBHOOKS=true`.
+`201` webhook view plus `"secret": "whsec_..."` (**shown only here**). Errors: `409 too_many_webhooks`;
+`422` `bad_url`, `bad_events`, `bad_template`, `bad_device`, `bad_sim_number`, `bad_enabled`; `403 token_device_restricted`.
+
+### `GET /api/v1/webhooks`
+
+**session or token** (scope `read`). `200 {"webhooks": [view...]}`.
+
+### `PATCH /api/v1/webhooks/{webhook_id}`
+
+**session or token** (scope `send`). Any of `url, events, template, enabled, device_id, sim_number`. `200` view; `404 not_found`;
+`422` as for create. The secret cannot be changed or re-read: delete and recreate to rotate it.
+
+### `DELETE /api/v1/webhooks/{webhook_id}`
+
+**session or token** (scope `send`). `200 {"ok": true}`; `404 not_found`.
+
+### `GET /api/v1/webhooks/{webhook_id}/deliveries`
+
+**session or token** (scope `read`). Query `limit` (1-200, default 50). `200 {"deliveries": [{"id","event","status":"pending"|"delivered"|"failed","attempt","response_status","response_prefix","next_attempt_ts","created_ts"}]}`.
+Deliveries are pruned after 14 days / 200 per webhook.
+
+### `POST /api/v1/webhooks/{webhook_id}/test`
+
+Queue a `webhook.test` delivery. **session or token** (scope `send`). `202 {"delivery_id"}`; sent by the scheduler within about 15 s.
+
+## API tokens
+
+Tokens are for scripts and integrations. Scopes: `send`, `read`. A token may be bound to one device.
+
+### `POST /api/v1/tokens`
+
+**session** only. Body `{"label": "<=100 chars", "scopes": ["send","read"], "device_id": null}`.
+`201 {"id","label","scopes","device_id","revoked","created_ts","token":"smsgw_..."}`; the token is **shown only here**.
+`422 bad_label | bad_request | invalid` (unknown scope, device not yours).
+
+### `GET /api/v1/tokens`
+
+**session** only. `200 {"tokens": [{id,label,scopes,device_id,revoked,created_ts}]}`.
+
+### `DELETE /api/v1/tokens/{token_id}`
+
+**session** only. `200 {"ok": true}`; `404 not_found`.
+
+## Account security
+
+Local (password) accounts only; Google-linked accounts get `404 not_applicable`. All **session**, rate limit 30/min per account.
+Re-authenticating calls need `{"password", "code"}` or `{"password", "recovery_code"}` and share the login lockout (wrong
+answers return `403 {"error":"invalid_credentials"}`).
+
+### `GET /api/v1/account/security`
+
+`200` TOTP status (`totp_enabled`, recovery codes remaining, ...).
+
+### `POST /api/v1/account/totp/begin`
+
+Starts enrolment. `200 {"secret","otpauth_uri"}` (nothing is active until confirmed); `409 already_enabled`.
+
+### `POST /api/v1/account/totp/confirm`
+
+Body `{"code"}`. `200 {"recovery_codes": [...]}` (**shown once**); `422 invalid_code`; `409 no_pending_enrolment | enrolment_changed`.
+
+### `POST /api/v1/account/totp/disable`
+
+Body: password plus code or recovery code. `200 {"ok": true}`; `403 invalid_credentials`; `409 not_enabled`.
+
+### `POST /api/v1/account/totp/recovery-codes`
+
+Regenerate recovery codes (old ones stop working). Body as for disable. `200 {"recovery_codes": [...]}`; `409 conflict`.
+
+### `GET /api/v1/account/email`
+
+`200 {"email","email_verified","can_verify": <SMTP configured>}`.
+
+### `POST /api/v1/account/email`
+
+Change or add the email. Body `{"new_email","password","code"?|"recovery_code"?}` (code required when TOTP is on).
+`202 {"ok":true,"message":...}` regardless of whether the address is already used; a verification link is mailed and nothing
+changes until it is opened. `409 smtp_not_configured`; `403 invalid_credentials`; `422 invalid`. 5/hour per account.
+
+## Admin
+
+All **session** with the `admin` role (`401` without a session, `403 {"error":"admin only"}` otherwise).
+
+### `GET /api/v1/admin/accounts`
+
+Query `status` (`pending` or any status). `200 {"accounts": [{id,username,role,status,created_ts}]}`.
+
+### `POST /api/v1/admin/accounts/{account_id}/approve`
+
+`200 {"ok": true}`; `404`; `409 invalid_state` (invited accounts are activated by their invitation).
+
+### `POST /api/v1/admin/accounts/{account_id}/reject`
+
+Never-active accounts become `rejected`; active ones become `disabled` (their data is kept). `200 {"ok": true}`; `404`;
+`409` (last active admin, or invited account: revoke the invitation instead).
+
+### `GET /api/v1/admin/users`
+
+`200 {"users": [...], "smtp_configured": bool}`.
+
+### `POST /api/v1/admin/users`
+
+Invite a user. Body `{"username","email","role":"user"|"admin"}`. Rate limit 30/hour per admin.
+`201 {"id","emailed": bool, "invite_link"?}`; `invite_link` appears only when no email could be sent (copy it to the user;
+it is never stored). `422 invalid`; `409 email_taken | username taken`.
+
+### `POST /api/v1/admin/users/{account_id}/resend-invite`
+
+For not-yet-accepted invitations only; earlier links stop working. `200` as for create; `404`; `409 not_invited`.
+
+### `DELETE /api/v1/admin/users/{account_id}/invite`
+
+Revoke (deletes the still-`invited` account). `200 {"ok": true}`; `404`; `409 not_invited`.
+
+### `POST /api/v1/admin/users/{account_id}/disable-totp`
+
+Remove a user's two-factor authentication (lost authenticator). `200 {"ok":true,"was_enabled":bool}`; `404`. Audit-logged.
+
+### `GET /api/v1/admin/email`
+
+Effective outgoing-email settings (password never returned). `200` description object.
+
+### `PUT /api/v1/admin/email`
+
+Body `{"host","port"?,"security":"starttls"|"ssl"|"none","user"?,"password"?,"from"}`. These settings override the `SMTP_*`
+environment as a whole; omit `password` to keep the current one, send `""` to clear it. `200` description; `422 invalid`
+(including credentials without TLS to a non-local host unless `SMTP_ALLOW_INSECURE_AUTH=true`).
+
+### `DELETE /api/v1/admin/email`
+
+Remove the override and fall back to the environment. `200` description.
+
+### `POST /api/v1/admin/email/test`
+
+Body `{"to"}`. Sends synchronously. Rate limit 5 per 10 minutes. `200 {"ok":true}`; `409 smtp_not_configured`;
+`502 {"error":"smtp_failed","detail":"<exception type>"}`; `422 invalid`.
+
+### `GET /api/v1/admin/fcm`
+
+Push (Firebase) status: `200 {"configured","source":"db"|"file"|null,"project_id","client_options":{projectId,applicationId,apiKey,gcmSenderId}|null}`.
+
+### `PUT /api/v1/admin/fcm`
+
+Body `{"service_account": <JSON object or JSON string>, "client_options": {projectId, applicationId, apiKey, gcmSenderId}}`
+(either or both). The service account is validated by minting a token, then stored encrypted. `200` status;
+`422 invalid_service_account | invalid_client_options | nothing_to_update`.
+
+### `DELETE /api/v1/admin/fcm`
+
+Remove the stored service account and client options. `200` status (`source: "file"` if `FCM_SERVICE_ACCOUNT` still points at a file).
+
+## Device protocol
+
+For implementers of the Android app or other clients that act as a phone. A device first pairs, then makes **signed**
+requests.
+
+### `POST /api/v1/device/register`
+
+Complete pairing. **public** (the one-time token or code is the proof). Rate limits: 10/min per IP and 10 per 15 min per
+token/code. Body:
+
+```json
+{"token": "<from the QR>"  /* or "code": "ABCD2345" */,
+ "fcm_token": "<FCM registration token>", "name": "Pixel 8",
+ "device_pubkey": "<PEM or base64 SPKI DER; EC P-256 or RSA >= 2048>",
+ "signature": "<base64 signature of the string `fcm_token|proof`>",
+ "sims": [{"subscription_id": 1, "number": "+61412345678", "label": "SIM 1"}]}
+```
+
+`proof` in the signed string is the exact `token` (or `code`) value sent. The signature is ECDSA-SHA256 (DER, for EC keys)
+or RSASSA-PKCS1-v1_5-SHA256, made with the private key that matches `device_pubkey`.
+`201 {"device_id","device_auth":"smsgwd_...","push_key_b64":"<32 bytes>"}`; `device_auth` and `push_key_b64` are shown
+once and must be stored by the phone. Errors: `400` (bad field or signature), `404` unknown token, `410` used or expired.
+
+### Signing device requests
+
+Every other `/api/v1/device/*` call carries:
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <device_auth>` |
+| `X-Device-Timestamp` | Unix seconds (integer); must be within 300 s of server time |
+| `X-Device-Signature` | base64 signature (same algorithm as registration) of the string below |
+
+Signed string (UTF-8):
+
+```
+METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
+```
+
+`METHOD` upper case; `PATH` is the request path including the query string exactly as sent (`/api/v1/device/jobs/pull`,
+or `/path?x=1`); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
+`TIMESTAMP` is the header value. Failure of any check is `401 {"error":"device authentication failed"}` (unknown device,
+revoked/unregistered/disabled/pending device, stale clock, bad signature).
+
+### `POST /api/v1/device/jobs/pull`
+
+Lease the next queued send job for this device. **device.** Send an empty body. `204` when nothing is queued. Otherwise
+`200` with the manifest as the body and `X-Manifest-Signature: <base64 RSASSA-PKCS1-v1_5-SHA256 over the exact body bytes>`,
+verifiable with the server public key (`pk`) from the pairing QR. Verify before sending. The manifest is compact JSON with
+sorted keys:
+
+```json
+{"challenge":"<random b64>","job_id":"...","lease_expires":1798080000,"sim_subscription_id":1,"text":"hello","to":"+61412345678"}
+```
+
+The lease lasts `LEASE_S` (default 120 s); a job not reported in time becomes `unknown` and is never offered again.
+
+### `POST /api/v1/device/jobs/{job_id}/report`
+
+Report progress. **device.** Body `{"state":"sent"|"delivered"|"failed", "segments":{"total","sent","delivered","failed"}?, "reason"?}`.
+Segment counts roll up (`failed` if any segment failed, `delivered` when all delivered, `sent` when all sent; partial
+progress keeps the state). `200 {"id","state"}`. Repeats are idempotent. Late reports on `unknown`/`expired` jobs are
+accepted and set the truth. `400` body not a JSON object; `422 bad_state | bad_segments`; `403 not_leasing_device`, `404 not_found`,
+`409 invalid_transition`.
+
+### `POST /api/v1/device/messages`
+
+Upload SMS (received, and sent from the phone's own app). **device.** Body
+`{"messages":[{"device_msg_id":"<stable id, 1-128 chars>","direction":"in"|"out","address":"+61...","body":"...","sim_subscription_id":1,"ts_ms":1798070000000}]}`
+(max 100 per call, bodies up to 5000 chars; all-or-nothing). Inbound addresses that are not valid numbers (alphanumeric
+sender ids, short codes) are accepted as-is (up to 64 chars); outbound addresses must be E.164. Re-uploading the same
+`device_msg_id` is a duplicate, not an error. `200 {"stored","duplicates","acked":["<device_msg_id>"...]}`;
+`400 bad_request`; `422` with `bad_device_msg_id | bad_direction | bad_body | bad_ts | bad_sim | bad_address | too_many_messages`
+(`detail` names the offending index). New inbound messages fire `message.received` webhooks.
+
+### `GET /api/v1/device/sync-cursor`
+
+**device.** `200 {"max_ts_ms": <latest message timestamp already stored for this device, or null>}`; the phone uploads only
+newer SMS when answering a `sync` doorbell.
+
+### `POST /api/v1/device/heartbeat`
+
+**device.** Body (all optional): `{"battery": 0-100, "network": "wifi", "app_version": "1.0.0", "unrestricted_battery": true,
+"interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
+the device's SIM list. `200 {"server_time", "interval_s"}`. An `unreachable` device returns to `active`. `400 bad_request`.
+A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
+
+## Doorbell (FCM push)
+
+The server wakes the phone with an FCM **data** message of exactly two keys, `p` and `i`, both base64. Nothing readable
+travels through Google.
+
+- Cipher: AES-256-GCM with the 32-byte `push_key` from registration, no associated data.
+- `i`: the 12-byte IV, `HMAC-SHA256(push_key, push_id)[:12]`. Because the IV is derived from the `push_id` carried inside,
+  a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
+- `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
+  JSON, then zero padding to 512 bytes (padding must be all zeros).
+- JSON: `{"v":1,"type":"send"|"sync"|"ping","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
+  `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
+  (probe). Unknown `type` values must be ignored (`v` is the format version).
+
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json`.
+
+## Webhook format and verification
+
+For each matching event the server `POST`s JSON to the webhook URL (timeout 10 s) with headers:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/json` |
+| `X-Signature` | `sha256=<hex HMAC-SHA256 of the raw request body, keyed with the webhook secret (whsec_...)>` |
+| `X-Webhook-Event` | event name (`message.received`, ..., or `webhook.test`) |
+| `X-Webhook-Delivery` | delivery id, identical on every retry of the same delivery (use it to deduplicate) |
+| `User-Agent` | `smsgateway-webhook/1` |
+
+Default body (a webhook with a `template` receives the rendered template instead):
+
+```json
+{"id": "<delivery id>", "event": "message.received", "created_ts": 1798070000,
+ "device": {"id": "...", "name": "Pixel 8"},
+ "sim": {"subscription_id": 1, "number": "+61412345678"},
+ "message": {"direction": "in", "from": "+61400000001", "to": "+61412345678", "text": "hi",
+             "ts_ms": 1798070000000, "id": "..."}}
+```
+
+`device.offline` has no `message`. For outbound events (`message.sent|delivered|failed`) `message.from` is the SIM number
+and `message.to` the recipient; `ts_ms` is the job's last update time (second resolution).
+
+Delivery succeeds on any 2xx. Otherwise it is retried: 6 attempts, waiting 10 s, 1 min, 5 min, 15 min, 30 min between them,
+then `failed`. Delivery is at-least-once, so handle duplicates by `X-Webhook-Delivery`. There is **no timestamp in the signature**: a captured
+request could be replayed to your endpoint; deduplicate on the delivery id if that matters.
+
+Always verify against the **raw body bytes**, not re-serialised JSON, and compare in constant time.
+
+Python:
+
+```python
+import hashlib, hmac
+
+def verify(secret: str, raw_body: bytes, header: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header or "")
+```
+
+Node:
+
+```js
+const crypto = require("crypto");
+
+function verify(secret, rawBody /* Buffer */, header) {
+  const expected = Buffer.from("sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex"));
+  const got = Buffer.from(header || "");
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected);
+}
+```
