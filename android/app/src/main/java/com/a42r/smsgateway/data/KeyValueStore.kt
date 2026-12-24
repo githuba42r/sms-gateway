@@ -2,19 +2,19 @@ package com.a42r.smsgateway.data
 
 import android.content.Context
 
-/** Tiny synchronous key/value seam so state logic is JVM-testable. `put`/`remove` must be durable on return. */
+/** Tiny synchronous key/value seam so state logic is JVM-testable. `put`/`remove` return false when the write was not made durable. */
 interface KeyValueStore {
     fun get(key: String): String?
-    fun put(key: String, value: String)
-    fun remove(key: String)
+    fun put(key: String, value: String): Boolean
+    fun remove(key: String): Boolean
     fun keys(): Set<String>
 }
 
 class MemoryKv : KeyValueStore {
     private val m = LinkedHashMap<String, String>()
     @Synchronized override fun get(key: String) = m[key]
-    @Synchronized override fun put(key: String, value: String) { m[key] = value }
-    @Synchronized override fun remove(key: String) { m.remove(key) }
+    @Synchronized override fun put(key: String, value: String): Boolean { m[key] = value; return true }
+    @Synchronized override fun remove(key: String): Boolean { m.remove(key); return true }
     @Synchronized override fun keys(): Set<String> = m.keys.toSet()
 }
 
@@ -22,7 +22,7 @@ class MemoryKv : KeyValueStore {
 class PrefsKv(context: Context, name: String) : KeyValueStore {
     private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     override fun get(key: String): String? = prefs.getString(key, null)
-    override fun put(key: String, value: String) { prefs.edit().putString(key, value).commit() }
-    override fun remove(key: String) { prefs.edit().remove(key).commit() }
+    override fun put(key: String, value: String): Boolean = prefs.edit().putString(key, value).commit()
+    override fun remove(key: String): Boolean = prefs.edit().remove(key).commit()
     override fun keys(): Set<String> = prefs.all.keys.toSet()
 }

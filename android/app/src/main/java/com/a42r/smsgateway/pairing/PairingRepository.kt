@@ -3,10 +3,11 @@ package com.a42r.smsgateway.pairing
 import com.a42r.smsgateway.data.Pairing
 import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.device.DeviceSigner
+import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
 import kotlinx.coroutines.CancellationException
 
-/** One pairing per install; pairing again wipes the old key, token and stored state first. */
+/** One pairing per install; pairing again wipes the old key, token and stored state first (only after the user confirmed). */
 class PairingRepository(
     private val api: PairingApi,
     private val signer: DeviceSigner,
@@ -16,17 +17,26 @@ class PairingRepository(
     private val deviceName: String,
     private val model: String,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Build-time default Firebase options (empty = none). The payload's `fcm` block overrides it. */
+    private val defaultFcm: FcmOptions? = null,
+    private val playServices: () -> Boolean = { true },
 ) {
     fun current(): Pairing? = store.load()
 
+    /** The Firebase options that would be used for [payload]: its own `fcm` block, else the build default, else none. */
+    fun effectiveFcm(payload: PairingPayload): FcmOptions? = payload.fcm ?: defaultFcm
+
     /**
-     * [code] (8-char one-time code) replaces the QR token as the proof when given;
-     * the payload still supplies server URL, server key and FCM options.
+     * [code] (8-char one-time code) replaces the QR token as the proof when given.
+     * Call only after the user confirmed the server host (see [PairingSession]).
      */
     suspend fun pair(payload: PairingPayload, code: String? = null): Result<Pairing> {
         try {
-            if (payload.expires <= nowSeconds()) throw PairingFailure(PairingError.Expired, "Pairing code has expired")
-            val fcm = payload.fcm ?: throw PairingFailure(PairingError.NoFcmOptions, "This server has not set up push (no FCM options in the pairing code)")
+            if (payload.expires != null && payload.expires <= nowSeconds()) throw PairingFailure(PairingError.Expired, "Pairing code has expired")
+            val proof = code?.trim()?.takeIf { it.isNotEmpty() } ?: payload.token
+                ?: throw PairingFailure(PairingError.InvalidPayload, "No pairing token or code")
+            val fcm = effectiveFcm(payload) ?: throw PairingFailure(PairingError.NoFcmOptions, "This server has not set up push (no FCM options in the pairing code)")
+            if (!playServices()) throw PairingFailure(PairingError.NoPlayServices, "Google Play services is missing or out of date, so push notifications cannot work on this phone")
             wipe()
             val pubPem = try { signer.generate() } catch (e: Exception) {
                 throw PairingFailure(PairingError.KeyFailed, "Could not create the device key", e)
@@ -36,28 +46,35 @@ class PairingRepository(
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 throw PairingFailure(PairingError.FcmFailed, "Could not get an FCM token: ${e.message}", e)
             }
-            val proof = code?.trim()?.takeIf { it.isNotEmpty() } ?: payload.token
+            val usesCode = !code.isNullOrBlank()
             val req = RegisterRequest(
-                token = if (code.isNullOrBlank()) proof else null,
-                code = if (code.isNullOrBlank()) null else proof,
+                token = if (usesCode) null else proof, code = if (usesCode) proof else null,
                 fcmToken = fcmToken, devicePubkey = pubPem,
                 signature = signer.sign("$fcmToken|$proof".toByteArray()),
                 name = deviceName, sims = sims.read(), model = model,
             )
             val r = api.register(payload.serverUrl, req)
-            val pairing = Pairing(r.deviceId, r.deviceAuth, r.pushKeyB64, payload.serverUrl, payload.serverPublicKeyPem, fcm)
-            store.save(pairing)
+            val pairing = Pairing(r.deviceId, r.deviceAuth, r.pushKeyB64, payload.serverUrl, payload.serverPublicKeyPem, fcm, fcmToken)
+            saveOrExplain(pairing)
             store.lastError = null
             return Result.success(pairing)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val f = e as? PairingFailure ?: PairingFailure(PairingError.Server, e.message ?: "Pairing failed", e)
-            if (f.error != PairingError.InvalidPayload && f.error != PairingError.Expired && f.error != PairingError.NoFcmOptions) {
-                runCatching { wipe() }       // nothing half-paired stays behind
-            }
-            store.lastError = f.message
+            if (f.error !in NO_WIPE) runCatching { wipe() }       // nothing half-paired stays behind
+            runCatching { store.lastError = f.message }
             return Result.failure(f)
+        }
+    }
+
+    /** The server already created the device: if we cannot keep the credentials, name it so the user can delete it. */
+    private fun saveOrExplain(p: Pairing) {
+        try { store.save(p); return } catch (e: Exception) { /* retry once */ }
+        try { store.save(p) } catch (e: Exception) {
+            throw PairingFailure(PairingError.SaveFailed,
+                "The server registered this phone as device ${p.deviceId} but the phone could not store the pairing. " +
+                    "Delete device ${p.deviceId} in the server's web UI (Devices), then pair again.", e)
         }
     }
 
@@ -70,5 +87,9 @@ class PairingRepository(
         runCatching { firebase.release() }
         signer.delete()
         store.clear()
+    }
+
+    private companion object {
+        val NO_WIPE = setOf(PairingError.InvalidPayload, PairingError.Expired, PairingError.NoFcmOptions, PairingError.NoPlayServices, PairingError.InvalidServerUrl)
     }
 }

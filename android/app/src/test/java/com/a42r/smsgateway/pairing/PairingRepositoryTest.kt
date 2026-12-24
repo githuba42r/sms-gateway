@@ -44,7 +44,7 @@ class PairingRepositoryTest {
 
     @Test fun persistsRegistration() = runTest {
         val p = repo().pair(payload).getOrThrow()
-        assertEquals(Pairing("dev1", "smsgwd_x", "cHVzaA==", "https://sms.example.com", "SERVERPEM", fcm), p)
+        assertEquals(Pairing("dev1", "smsgwd_x", "cHVzaA==", "https://sms.example.com", "SERVERPEM", fcm, fcmToken = "FCMTOKEN"), p)
         assertEquals(p, store.current)
         assertEquals("proj-a", gateway.options?.projectId)
     }
@@ -95,5 +95,74 @@ class PairingRepositoryTest {
         repo.unpair()
         assertNull(store.current); assertFalse(signer.exists)
         assertEquals(listOf("deleteToken", "deleteApp"), gateway.log.takeLast(2))
+    }
+
+    @Test fun missingFcmBlockFallsBackToBuildDefault() = runTest {
+        val d = FcmOptions("default-proj", "1:9:android:d", "kd", "9")
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 }, defaultFcm = d).pair(payload.copy(fcm = null))
+        assertTrue(r.isSuccess); assertEquals(d, store.current?.fcm); assertEquals("default-proj", gateway.options?.projectId)
+    }
+
+    @Test fun payloadFcmOverridesBuildDefault() = runTest {
+        val d = FcmOptions("default-proj", "1:9:android:d", "kd", "9")
+        PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 }, defaultFcm = d).pair(payload)
+        assertEquals("proj-a", store.current?.fcm?.projectId)
+    }
+
+    @Test fun noPlayServicesFailsBeforeAnyWipe() = runTest {
+        store.current = Pairing("old", "a", "b", "https://x", "pem", fcm)
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 }, playServices = { false }).pair(payload)
+        assertEquals(PairingError.NoPlayServices, (r.exceptionOrNull() as PairingFailure).error)
+        assertEquals("old", store.current?.deviceId); assertTrue(signer.log.isEmpty())
+    }
+
+    @Test fun rateLimitedKeepsRetryAfter() = runTest {
+        api.response = Result.failure(PairingFailure(PairingError.RateLimited, "429", retryAfterS = 30))
+        val f = repo().pair(payload).exceptionOrNull() as PairingFailure
+        assertEquals(PairingError.RateLimited, f.error); assertEquals(30, f.retryAfterS)
+    }
+
+    @Test fun codeFlowWithoutTokenWorks() = runTest {
+        val r = repo().pair(payload.copy(token = null, expires = null), code = "ABCD2345")
+        assertTrue(r.isSuccess)
+        assertEquals("ABCD2345", api.requests.single().second.code)
+    }
+
+    @Test fun payloadWithoutTokenAndWithoutCodeIsInvalid() = runTest {
+        val f = repo().pair(payload.copy(token = null, expires = null)).exceptionOrNull() as PairingFailure
+        assertEquals(PairingError.InvalidPayload, f.error)
+    }
+
+    @Test fun saveFailureIsRetriedOnceThenNamesTheOrphanDevice() = runTest {
+        val flaky = object : com.a42r.smsgateway.data.PairingStore by store {
+            var fails = 2
+            override fun save(pairing: Pairing) { if (fails-- > 0) throw IllegalStateException("disk") else store.save(pairing) }
+        }
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), flaky, sims, "n", "m", nowSeconds = { 1000 }).pair(payload)
+        val f = r.exceptionOrNull() as PairingFailure
+        assertEquals(PairingError.SaveFailed, f.error)
+        assertTrue(f.message!!.contains("dev1")); assertTrue(f.message!!.contains("web UI"))
+    }
+
+    @Test fun saveFailureOnceIsRecoveredByRetry() = runTest {
+        val flaky = object : com.a42r.smsgateway.data.PairingStore by store {
+            var fails = 1
+            override fun save(pairing: Pairing) { if (fails-- > 0) throw IllegalStateException("disk") else store.save(pairing) }
+        }
+        val r = PairingRepository(api, signer, FirebaseBootstrap(gateway), flaky, sims, "n", "m", nowSeconds = { 1000 }).pair(payload)
+        assertTrue(r.isSuccess); assertEquals("dev1", store.current?.deviceId)
+    }
+
+    @Test fun softwareEcSignatureOverFcmTokenPipeProofVerifiesAgainstExportedSpkiPem() = runTest {
+        val sw = com.a42r.smsgateway.JcaTestSigner()
+        PairingRepository(api, sw, FirebaseBootstrap(gateway), store, sims, "n", "m", nowSeconds = { 1000 }).pair(payload)
+        val req = api.requests.single().second
+        val der = java.util.Base64.getMimeDecoder().decode(req.devicePubkey.lines().filter { !it.startsWith("-----") }.joinToString(""))
+        val pub = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(der))
+        val ok = java.security.Signature.getInstance("SHA256withECDSA").run {
+            initVerify(pub); update("FCMTOKEN|tok123".toByteArray()); verify(java.util.Base64.getDecoder().decode(req.signature))
+        }
+        assertTrue(ok)
+        assertTrue(req.devicePubkey.startsWith("-----BEGIN PUBLIC KEY-----\n"))
     }
 }

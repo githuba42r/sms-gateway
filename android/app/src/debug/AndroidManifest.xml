@@ -3,6 +3,7 @@
     <application>
         <!-- DEBUG BUILDS ONLY. Feeds a locally generated doorbell through DoorbellProcessor with an in-memory pairing.
              It cannot send: its actions only log. -->
-        <receiver android:name="com.a42r.smsgateway.debug.DebugDoorbellReceiver" android:exported="true" />
+        <receiver android:name="com.a42r.smsgateway.debug.DebugDoorbellReceiver" android:exported="true" android:permission="android.permission.DUMP" />
+        <receiver android:name="com.a42r.smsgateway.debug.DebugFcmProbeReceiver" android:exported="true" android:permission="android.permission.DUMP" />
     </application>
 </manifest>

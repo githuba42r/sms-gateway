@@ -12,6 +12,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -27,14 +28,26 @@ data class RegisterResponse(val deviceId: String, val deviceAuth: String, val pu
 
 interface PairingApi {
     suspend fun register(serverUrl: String, request: RegisterRequest): RegisterResponse
+
+    /** `GET <serverUrl>/api/v1/device/bootstrap` (public, TLS only): the raw JSON body {v, server_url, pk, fcm?}. */
+    suspend fun bootstrap(serverUrl: String): String
 }
 
 class OkHttpPairingApi(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build(),
+    private val client: OkHttpClient = defaultClient(),
+    private val allowInsecure: Boolean = false,      // tests only (MockWebServer)
 ) : PairingApi {
 
+    private fun baseOf(serverUrl: String): String {
+        if (!allowInsecure) ServerUrl.parse(serverUrl)          // https, no userinfo/query/fragment/path
+        else if (!serverUrl.startsWith("http")) throw PairingFailure(PairingError.InvalidServerUrl, "bad url")
+        return serverUrl.trimEnd('/')
+    }
+
+    private fun Response.retryAfter(): Int? = header("Retry-After")?.trim()?.toIntOrNull()?.coerceIn(0, 86_400)
+
     override suspend fun register(serverUrl: String, request: RegisterRequest): RegisterResponse = withContext(Dispatchers.IO) {
+        val base = baseOf(serverUrl)
         val body = JsonObject(buildMap {
             request.token?.let { put("token", JsonPrimitive(it)) }
             request.code?.let { put("code", JsonPrimitive(it)) }
@@ -51,7 +64,7 @@ class OkHttpPairingApi(
                 })
             }))
         }).toString().toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url(serverUrl.trimEnd('/') + "/api/v1/device/register").post(body).build()
+        val req = Request.Builder().url("$base/api/v1/device/register").post(body).build()
         try {
             client.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
@@ -67,11 +80,42 @@ class OkHttpPairingApi(
                     404 -> throw PairingFailure(PairingError.UnknownCode, serverMsg ?: "Unknown pairing code")
                     410 -> throw PairingFailure(PairingError.CodeUsedOrExpired, serverMsg ?: "Pairing code used or expired")
                     400 -> throw PairingFailure(PairingError.BadSignature, serverMsg ?: "Server rejected the request")
+                    429 -> throw PairingFailure(PairingError.RateLimited, "Too many attempts", retryAfterS = resp.retryAfter())
                     else -> throw PairingFailure(PairingError.Server, "Server error ${resp.code}")
                 }
             }
         } catch (e: IOException) {
             throw PairingFailure(PairingError.Network, "Cannot reach the server", e)
         }
+    }
+
+    override suspend fun bootstrap(serverUrl: String): String = withContext(Dispatchers.IO) {
+        val base = baseOf(serverUrl)
+        val req = Request.Builder().url("$base/api/v1/device/bootstrap").get().build()
+        try {
+            client.newCall(req).execute().use { resp ->
+                when (resp.code) {
+                    200 -> {
+                        val src = resp.body!!.source()
+                        src.request(MAX_BODY + 1)
+                        if (src.buffer.size > MAX_BODY) throw PairingFailure(PairingError.Server, "The server's answer is too large")
+                        src.readUtf8()
+                    }
+                    429 -> throw PairingFailure(PairingError.RateLimited, "Too many attempts", retryAfterS = resp.retryAfter())
+                    404 -> throw PairingFailure(PairingError.Server, "This server does not support pairing by code (no bootstrap endpoint)")
+                    503 -> throw PairingFailure(PairingError.Server, "The server is not ready yet (no signing key)")
+                    else -> throw PairingFailure(PairingError.Server, "Server error ${resp.code}")
+                }
+            }
+        } catch (e: IOException) {
+            throw PairingFailure(PairingError.Network, "Cannot reach the server", e)
+        }
+    }
+
+    companion object {
+        private const val MAX_BODY = 64 * 1024L
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
     }
 }

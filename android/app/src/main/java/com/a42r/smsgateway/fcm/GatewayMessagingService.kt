@@ -2,11 +2,10 @@ package com.a42r.smsgateway.fcm
 
 import android.util.Log
 import com.a42r.smsgateway.doorbell.DoorbellProcessor
+import com.a42r.smsgateway.work.WorkScheduler
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
 /**
@@ -16,7 +15,6 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class GatewayMessagingService : FirebaseMessagingService() {
     @Inject lateinit var processor: DoorbellProcessor
-    @Inject lateinit var tokens: TokenRefreshHandler
 
     override fun onMessageReceived(message: RemoteMessage) {
         // Never log the payload, only the key names.
@@ -24,9 +22,10 @@ class GatewayMessagingService : FirebaseMessagingService() {
         try { processor.process(message.data) } catch (e: Exception) { Log.w(TAG, "doorbell handling failed: ${e.javaClass.simpleName}") }
     }
 
+    /** Never fires for the named app (verified), kept as a bonus: the token sync re-reads the SDK token itself. */
     override fun onNewToken(token: String) {
-        Log.i(TAG, "FCM onNewToken ${token.take(8)}…")
-        runBlocking(Dispatchers.IO) { tokens.onNewToken(token) }
+        Log.i(TAG, "FCM onNewToken")
+        try { WorkScheduler.enqueueTokenSync(applicationContext) } catch (e: Exception) { Log.w(TAG, "token sync not scheduled: ${e.javaClass.simpleName}") }
     }
 
     private companion object { const val TAG = "GwFcm" }

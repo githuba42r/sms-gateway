@@ -18,6 +18,8 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result {
         val ep = EntryPointAccessors.fromApplication(applicationContext, GatewayEntryPoint::class.java)
+        // Firebase gives no onNewToken for the named app: re-check the token on every worker run (bounded, best effort).
+        try { kotlinx.coroutines.withTimeoutOrNull(8_000) { ep.tokenSync().sync() } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
         val r = ep.runner().run()
         if (ep.ledger().pendingReports().isNotEmpty()) WorkScheduler.scheduleReport(applicationContext)
         return when (r) {

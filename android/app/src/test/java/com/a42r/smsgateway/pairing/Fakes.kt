@@ -39,6 +39,12 @@ class FakeGateway : FirebaseGateway {
 class FakeApi : PairingApi {
     var response: Result<RegisterResponse> = Result.success(RegisterResponse("dev1", "smsgwd_x", "cHVzaA=="))
     val requests = mutableListOf<Pair<String, RegisterRequest>>()
+    var bootstrapBody: String = ""
+    var bootstrapError: Throwable? = null
+    val bootstrapCalls = mutableListOf<String>()
+    override suspend fun bootstrap(serverUrl: String): String {
+        bootstrapCalls += serverUrl; bootstrapError?.let { throw it }; return bootstrapBody
+    }
     override suspend fun register(serverUrl: String, request: RegisterRequest): RegisterResponse {
         requests += serverUrl to request
         return response.getOrThrow()

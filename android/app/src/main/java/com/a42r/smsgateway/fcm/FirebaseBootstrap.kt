@@ -1,6 +1,9 @@
 package com.a42r.smsgateway.fcm
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** Public client options of the server's Firebase project (QR `fcm` block). No secrets. */
 @Serializable
@@ -9,7 +12,17 @@ data class FcmOptions(
     val applicationId: String,
     val apiKey: String,
     val gcmSenderId: String,
-)
+) {
+    companion object {
+        /** Parses the build-time default (`BuildConfig.DEFAULT_FCM_JSON`); blank or incomplete means "no default". */
+        fun fromJson(json: String): FcmOptions? {
+            if (json.isBlank()) return null
+            val o = try { Json.parseToJsonElement(json) as? kotlinx.serialization.json.JsonObject } catch (e: Exception) { null } ?: return null
+            fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+            return FcmOptions(s("projectId") ?: return null, s("applicationId") ?: return null, s("apiKey") ?: return null, s("gcmSenderId") ?: return null)
+        }
+    }
+}
 
 /** Thin seam over the Firebase SDK so the bootstrap logic is unit-testable on the JVM. */
 interface FirebaseGateway {
@@ -24,21 +37,28 @@ interface FirebaseGateway {
 /**
  * Keeps exactly one named FirebaseApp ("gw") alive, initialised from the server-supplied
  * options. Changing options deletes the old token and app before re-initialising.
+ * All operations are serialised: they read the live options and then suspend, so two callers could otherwise both
+ * re-initialise ("FirebaseApp name gw already exists").
  */
 class FirebaseBootstrap(private val gateway: FirebaseGateway) {
-    suspend fun ensure(options: FcmOptions) {
+    private val mutex = Mutex()
+
+    suspend fun ensure(options: FcmOptions) = mutex.withLock {
         val current = gateway.currentOptions()
-        if (current == options) return
-        if (current != null) release()
+        if (current == options) return@withLock
+        if (current != null) releaseLocked()
         gateway.initialize(options)
     }
 
-    suspend fun token(): String = gateway.fetchToken()
+    suspend fun token(): String = mutex.withLock { gateway.fetchToken() }
 
     /** Drop the FCM token (best effort) and the named app. No-op when no app is live. */
-    suspend fun release() {
+    suspend fun release() = mutex.withLock { releaseLocked() }
+
+    private suspend fun releaseLocked() {
         if (gateway.currentOptions() == null) return
-        try { gateway.deleteToken() } catch (_: Exception) { /* offline: the app deletion still invalidates locally */ }
+        try { gateway.deleteToken() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { /* offline: the app deletion still invalidates locally */ }
         gateway.deleteApp()
     }
 

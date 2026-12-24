@@ -30,7 +30,7 @@ object TestServerKey {
 /** Real ECDSA signer over a fresh JCA key pair, so tests can verify what the app sent. */
 class JcaTestSigner : DeviceSigner {
     val pair: KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-    override fun generate() = "PEM"
+    override fun generate() = com.a42r.smsgateway.device.Pem.publicKey(pair.public.encoded)
     override fun sign(data: ByteArray): String =
         Base64.getEncoder().encodeToString(Signature.getInstance("SHA256withECDSA").apply { initSign(pair.private); update(data) }.sign())
     fun verify(data: ByteArray, sigB64: String) =

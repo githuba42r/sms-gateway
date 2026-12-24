@@ -32,6 +32,12 @@ class FakeApi : GatewayApi {
         if (n is Throwable) throw n
         return n as SignedJob?
     }
+    val tokenCalls = mutableListOf<String>()
+    var tokenResult: com.a42r.smsgateway.net.TokenUpdateOutcome = com.a42r.smsgateway.net.TokenUpdateOutcome.Ok
+    var tokenThrow: Throwable? = null
+    override suspend fun updateFcmToken(token: String): com.a42r.smsgateway.net.TokenUpdateOutcome {
+        tokenCalls += token; tokenThrow?.let { throw it }; return tokenResult
+    }
     override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome {
         reports += listOf(jobId, state, segments, reason); return reportResult
     }

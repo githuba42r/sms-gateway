@@ -48,7 +48,18 @@ class GatewayIoException(why: String, cause: Throwable? = null) : Exception(why,
 class NotPairedException : Exception("not_paired")
 class InsecureServerException : Exception("server_url_not_https")
 
+sealed interface TokenUpdateOutcome {
+    object Ok : TokenUpdateOutcome
+    /** Definitive refusal (400/422...): do not retry the same token. */
+    data class Rejected(val http: Int) : TokenUpdateOutcome
+    /** 429 / 5xx / network: retry later. */
+    object RetryLater : TokenUpdateOutcome
+}
+
 interface GatewayApi {
+    /** `PUT /api/v1/device/fcm-token`. 401 throws [PairingInvalidException]. Idempotent on the server. */
+    suspend fun updateFcmToken(token: String): TokenUpdateOutcome
+
     /** null = 204, nothing queued. */
     suspend fun pullJob(): SignedJob?
     suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome
@@ -65,7 +76,7 @@ class OkHttpGatewayApi(
 
     override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
         val pairing = store.load() ?: throw NotPairedException()
-        val resp = call(pairing.serverUrl, pairing.deviceAuth, PULL_PATH, ByteArray(0))
+        val resp = call(pairing.serverUrl, pairing.deviceAuth, "POST", PULL_PATH, ByteArray(0))
         resp.use {
             when (it.code) {
                 204 -> null
@@ -91,7 +102,7 @@ class OkHttpGatewayApi(
                 "delivered" to JsonPrimitive(s.delivered), "failed" to JsonPrimitive(s.failed)))) }
             reason?.let { put("reason", JsonPrimitive(it.take(200))) }
         }).toString().toByteArray()
-        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "/api/v1/device/jobs/$jobId/report", body) }
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", "/api/v1/device/jobs/$jobId/report", body) }
         catch (e: GatewayIoException) { return@withContext ReportOutcome.RetryLater }
         resp.use {
             when (it.code) {
@@ -103,15 +114,30 @@ class OkHttpGatewayApi(
         }
     }
 
+    override suspend fun updateFcmToken(token: String): TokenUpdateOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val body = JsonObject(mapOf("fcm_token" to JsonPrimitive(token))).toString().toByteArray()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "PUT", TOKEN_PATH, body) }
+        catch (e: GatewayIoException) { return@withContext TokenUpdateOutcome.RetryLater }
+        resp.use {
+            when {
+                it.code == 401 -> { markInvalid(); throw PairingInvalidException() }
+                it.isSuccessful -> TokenUpdateOutcome.Ok
+                it.code == 429 || it.code >= 500 -> TokenUpdateOutcome.RetryLater
+                else -> TokenUpdateOutcome.Rejected(it.code)
+            }
+        }
+    }
+
     private fun markInvalid() { state.pairingInvalid = true; state.count("pairing_invalid") }
 
-    private fun call(serverUrl: String, deviceAuth: String, path: String, body: ByteArray): okhttp3.Response {
+    private fun call(serverUrl: String, deviceAuth: String, method: String, path: String, body: ByteArray): okhttp3.Response {
         val base = serverUrl.trimEnd('/')
         if (!base.startsWith("https://") && !allowInsecure) throw InsecureServerException()
-        val headers = try { DeviceAuthHeaders.build(deviceAuth, signer, "POST", path, body, now()) }
+        val headers = try { DeviceAuthHeaders.build(deviceAuth, signer, method, path, body, now()) }
         catch (e: Exception) { throw GatewayIoException("sign_failed", e) }
         val req = Request.Builder().url(base + path)
-            .post(body.toRequestBody("application/json".toMediaType()))
+            .method(method, body.toRequestBody("application/json".toMediaType()))
             .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         return try { client.newCall(req).execute() } catch (e: IOException) { throw GatewayIoException("io", e) }
     }
@@ -135,6 +161,7 @@ class OkHttpGatewayApi(
 
     companion object {
         const val PULL_PATH = "/api/v1/device/jobs/pull"
+        const val TOKEN_PATH = "/api/v1/device/fcm-token"
         private const val MAX_BODY = 64 * 1024L
         private const val TAG = "GwApi"
         private val JOB_ID = Regex("[A-Za-z0-9_-]{1,64}")

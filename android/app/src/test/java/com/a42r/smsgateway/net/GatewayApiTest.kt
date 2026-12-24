@@ -150,4 +150,28 @@ class GatewayApiTest {
         server.shutdown()
         assertEquals(ReportOutcome.RetryLater, api.report("job-1", "sent", null, null))
     }
+
+    // ---- PUT /api/v1/device/fcm-token ----
+    @Test fun fcmTokenPutIsSignedWithPutMethodAndBody() = runTest {
+        server.enqueue(MockResponse().setBody("""{"ok":true,"status":"online"}"""))
+        assertEquals(TokenUpdateOutcome.Ok, api.updateFcmToken("NEWTOKEN-0123456789012345"))
+        val r = server.takeRequest()
+        assertEquals("PUT", r.method); assertEquals("/api/v1/device/fcm-token", r.path)
+        val bytes = r.body.readByteArray()
+        assertEquals("""{"fcm_token":"NEWTOKEN-0123456789012345"}""", String(bytes))
+        val msg = DeviceAuthHeaders.message("PUT", "/api/v1/device/fcm-token", bytes, now)
+        assertTrue(signer.verify(msg.toByteArray(), r.getHeader("X-Device-Signature")!!))
+        assertEquals("application/json", r.getHeader("Content-Type")!!.substringBefore(";"))
+    }
+
+    @Test fun fcmTokenStatusMapping() = runTest {
+        server.enqueue(MockResponse().setResponseCode(422).setBody("{}"))
+        assertEquals(TokenUpdateOutcome.Rejected(422), api.updateFcmToken("t"))
+        server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "5"))
+        assertEquals(TokenUpdateOutcome.RetryLater, api.updateFcmToken("t"))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(TokenUpdateOutcome.RetryLater, api.updateFcmToken("t"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        try { api.updateFcmToken("t"); fail() } catch (e: PairingInvalidException) { assertTrue(state.pairingInvalid) }
+    }
 }

@@ -46,8 +46,28 @@ class PairingPayloadTest {
 
     @Test fun unsupportedVersionRejected() = assertEquals(PairingError.InvalidPayload, errorOf(base.replace(""""v":1""", """"v":2""")))
 
-    @Test fun cleartextServerRejected() =
-        assertEquals(PairingError.InvalidPayload, errorOf(base.replace("https://", "http://")))
+    private fun withUrl(u: String) = base.replace("https://sms.example.com", u)
+    private fun urlError(u: String) = errorOf(withUrl(u))
+
+    @Test fun cleartextServerRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("http://sms.example.com"))
+    @Test fun userinfoRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://evil.com@sms.example.com"))
+    @Test fun userinfoWithPasswordRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://u:p@sms.example.com"))
+    @Test fun queryRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://sms.example.com?x=1"))
+    @Test fun fragmentRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://sms.example.com/#x"))
+    @Test fun dotDotRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://sms.example.com/../x"))
+    @Test fun subPathRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://sms.example.com/sms"))
+    @Test fun emptyHostRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https:///"))
+    @Test fun malformedRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("https://exa mple.com"))
+    @Test fun otherSchemeRejected() = assertEquals(PairingError.InvalidServerUrl, urlError("ftp://sms.example.com"))
+    @Test fun portAllowedAndHostLowercased() {
+        assertEquals("https://sms.example.com:8443", PairingPayload.parse(withUrl("https://SMS.Example.com:8443/"), now).serverUrl)
+    }
+    @Test fun idnHostIsPunycode() {
+        val p = PairingPayload.parse(withUrl("https://b\u00fccher.example"), now)
+        assertEquals("https://xn--bcher-kva.example", p.serverUrl)
+        assertEquals("xn--bcher-kva.example", ServerUrl.hostLabel(p.serverUrl))
+    }
+    @Test fun hostLabelShowsNonDefaultPort() = assertEquals("sms.example.com:8443", ServerUrl.hostLabel("https://sms.example.com:8443"))
 
     @Test fun incompleteFcmBlockRejected() =
         assertEquals(PairingError.InvalidPayload, errorOf(base.dropLast(1) + ""","fcm":{"projectId":"p"}}"""))

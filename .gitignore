@@ -5,7 +5,9 @@
 *.keystore
 keystore.properties
 google-services.json
-data/
+# runtime data dirs only at the repo root / server (an unanchored `data/` also swallowed android/**/data/ source packages)
+/data/
+server/data/
 .venv/
 local.properties
 build/
@@ -16,5 +18,3 @@ server/data-dev/
 # public, fake-valued test fixture (must stay tracked)
 !server/tests/web/js/fixtures/google-services.sample.json
 
-# android source package (not runtime data)
-!android/app/src/main/java/com/a42r/smsgateway/data/

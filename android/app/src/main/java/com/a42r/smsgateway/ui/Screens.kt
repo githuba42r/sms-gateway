@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.systemBarsPadding
-import com.a42r.smsgateway.BuildConfig
 import com.a42r.smsgateway.R
 import com.a42r.smsgateway.data.Pairing
 import com.google.android.gms.common.GoogleApiAvailability
@@ -48,29 +45,19 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 private val PHONE_PERMS = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GatewayApp(vm: PairViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var devDialog by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            "SMS Gateway", style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { if (BuildConfig.DEBUG) devDialog = true }),
-        )
+        Text("SMS Gateway", style = MaterialTheme.typography.headlineMedium)
         if (state.pairing == null) PairScreen(state, vm) else PairedScreen(state.pairing!!, state, vm)
         state.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary) }
-        state.devResult?.let { Text(it, modifier = Modifier.testTag("dev_result")) }
         Spacer(Modifier.height(8.dp))
         Text("v" + stringResource(R.string.version_display), style = MaterialTheme.typography.labelSmall)
     }
-    if (devDialog) TextEntryDialog(
-        "Developer: FCM probe", "Paste JSON containing an fcm block. Initialises the Firebase app and logs a token; contacts no server.",
-        "JSON", onDismiss = { devDialog = false }, onOk = { devDialog = false; vm.devProbe(it) },
-    )
 }
 
 @Composable
@@ -98,7 +85,7 @@ fun PairScreen(state: UiState, vm: PairViewModel) {
     OutlinedButton(
         enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("manual"),
         onClick = { manual = true },
-    ) { Text("Enter code manually") }
+    ) { Text("Pair with host and code") }
     if (state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(Modifier.height(24.dp)); Text("Pairing…") }
     state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("error")) }
 
@@ -110,20 +97,35 @@ fun PairScreen(state: UiState, vm: PairViewModel) {
         dismissButton = { TextButton(onClick = { rationale = false; vm.noticeNoSimPermission(); afterPermissions?.invoke(); afterPermissions = null }) { Text("Not now") } },
     )
     if (manual) {
-        var json by remember { mutableStateOf("") }
+        var host by remember { mutableStateOf("") }
         var code by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { manual = false },
-            title = { Text("Enter pairing code") },
+            title = { Text("Pair with host and code") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A short code alone cannot tell the phone your server's address, key and push settings, so paste the pairing text shown below the QR code in the web UI.")
-                    OutlinedTextField(json, { json = it }, label = { Text("Pairing text (JSON)") }, modifier = Modifier.fillMaxWidth().testTag("json"))
-                    OutlinedTextField(code, { code = it.uppercase() }, singleLine = true, label = { Text("8-character code (optional)") }, modifier = Modifier.fillMaxWidth())
+                    Text("Enter your server's host name (for example sms.example.com) and the 8-character code from the web UI (Devices, Pair). The phone connects to the host over HTTPS and asks you to confirm it before pairing.")
+                    OutlinedTextField(host, { host = it.trim() }, singleLine = true, label = { Text("Server host") }, modifier = Modifier.fillMaxWidth().testTag("host"))
+                    OutlinedTextField(code, { code = it.uppercase().take(8) }, singleLine = true, label = { Text("8-character code") }, modifier = Modifier.fillMaxWidth().testTag("code"))
                 }
             },
-            confirmButton = { TextButton(onClick = { manual = false; withPhonePermissions { vm.pair(json, code.ifBlank { null }) } }) { Text("Pair") } },
+            confirmButton = { TextButton(onClick = { manual = false; withPhonePermissions { vm.manual(host, code) } }) { Text("Continue") } },
             dismissButton = { TextButton(onClick = { manual = false }) { Text("Cancel") } },
+        )
+    }
+    state.pending?.let { p ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelPending() },
+            title = { Text("Pair with this server?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row1("Server", p.host)
+                    Row1("Firebase project", p.projectId)
+                    Text("This server will be able to send SMS from this phone. Only continue if you recognise this server.", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.confirmPending() }, modifier = Modifier.testTag("confirm_pair")) { Text("Pair") } },
+            dismissButton = { TextButton(onClick = { vm.cancelPending() }, modifier = Modifier.testTag("cancel_pair")) { Text("Cancel") } },
         )
     }
 }
@@ -134,8 +136,8 @@ private fun scan(context: android.content.Context, vm: PairViewModel) {
     }
     val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
     GmsBarcodeScanning.getClient(context, options).startScan()
-        .addOnSuccessListener { b -> b.rawValue?.let { vm.pair(it) } ?: vm.reportError("The QR code was empty.") }
-        .addOnFailureListener { e -> vm.reportError("Scanner unavailable (${e.message}). Use Enter code manually.") }
+        .addOnSuccessListener { b -> b.rawValue?.let { vm.scanned(it) } ?: vm.reportError("The QR code was empty.") }
+        .addOnFailureListener { e -> vm.reportError("Scanner unavailable (${e.message}). Use Pair with host and code.") }
 }
 
 @Composable
@@ -147,7 +149,7 @@ fun PairedScreen(p: Pairing, state: UiState, vm: PairViewModel) {
     Row1("FCM project", p.fcm?.projectId ?: "(none)")
     Row1("FCM token", when (state.tokenPresent) { true -> "present"; false -> "missing"; null -> "checking…" })
     Row1("Last error", state.error ?: "none")
-    if (state.pairingInvalid) Text("The server no longer accepts this phone (401). Re-pair it.", color = MaterialTheme.colorScheme.error)
+    if (state.pairingInvalid) Text("The server rejected this phone (401). First check the phone's date and time are set automatically (a clock more than 5 minutes off is rejected). If the clock is right, the device was removed or blocked on the server: unpair and pair again.", color = MaterialTheme.colorScheme.error)
     Row1("Last doorbell", formatTime(state.lastDoorbellMs))
     Row1("Last job", (state.lastJobState ?: "none") + (state.lastJobMs?.let { " at " + formatTime(it) } ?: ""))
     SmsPermissionRow(state, vm)

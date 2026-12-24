@@ -7,8 +7,10 @@ import com.a42r.smsgateway.data.JobLedger
 import com.a42r.smsgateway.data.PrefsKv
 import com.a42r.smsgateway.doorbell.DoorbellProcessor
 import com.a42r.smsgateway.doorbell.WorkDoorbellActions
-import com.a42r.smsgateway.fcm.TokenRefreshHandler
-import com.a42r.smsgateway.fcm.UnsupportedTokenUploader
+import com.a42r.smsgateway.fcm.FcmOptions
+import com.a42r.smsgateway.fcm.FcmTokenSync
+import com.a42r.smsgateway.BuildConfig
+import com.a42r.smsgateway.pairing.PairingSession
 import com.a42r.smsgateway.net.GatewayApi
 import com.a42r.smsgateway.net.OkHttpGatewayApi
 import com.a42r.smsgateway.sms.AndroidSmsManagerGateway
@@ -17,6 +19,7 @@ import com.a42r.smsgateway.sms.SendRunner
 import com.a42r.smsgateway.sms.SmsManagerGateway
 import com.a42r.smsgateway.sms.SmsSender
 import com.a42r.smsgateway.data.EncryptedPairingStore
+import com.a42r.smsgateway.data.encryptedKv
 import com.a42r.smsgateway.data.PairingStore
 import com.a42r.smsgateway.device.AndroidKeystoreSigner
 import com.a42r.smsgateway.device.DeviceSigner
@@ -28,6 +31,8 @@ import com.a42r.smsgateway.pairing.OkHttpPairingApi
 import com.a42r.smsgateway.pairing.PairingApi
 import com.a42r.smsgateway.pairing.PairingRepository
 import com.a42r.smsgateway.pairing.SimReader
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -38,7 +43,9 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
-    @Provides @Singleton fun store(@ApplicationContext c: Context): PairingStore = EncryptedPairingStore(c)
+    // Lazy and self-healing: creating the encrypted store cannot throw; a broken keystore resets it (unpaired) on first use.
+    @Provides @Singleton fun store(@ApplicationContext c: Context): PairingStore =
+        EncryptedPairingStore(encryptedKv(c, "gw_pairing") { it.put("last_error", EncryptedPairingStore.RESET_MESSAGE) })
     @Provides @Singleton fun signer(): DeviceSigner = AndroidKeystoreSigner()
     @Provides @Singleton fun gateway(@ApplicationContext c: Context): FirebaseGateway = AndroidFirebaseGateway(c)
     @Provides @Singleton fun bootstrap(g: FirebaseGateway) = FirebaseBootstrap(g)
@@ -54,10 +61,14 @@ object AppModule {
         SendRunner(api, SmsSender(sms, ledger), ledger, reporter, state)
     @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState) =
         DoorbellProcessor(store, state, WorkDoorbellActions(c, state))
-    @Provides @Singleton fun tokens(state: GatewayState) = TokenRefreshHandler(state, UnsupportedTokenUploader())
+    @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     @Provides @Singleton
-    fun repository(api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader) =
+    fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader) =
         PairingRepository(api, signer, boot, store, sims,
-            deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL)
+            deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
+            defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
+            playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS })
+
+    @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

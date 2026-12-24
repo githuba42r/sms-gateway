@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -47,6 +48,13 @@ android {
     compileSdk = 36
 
     defaultConfig {
+        // Default Firebase client options (JSON {projectId, applicationId, apiKey, gcmSenderId}) come from the gitignored
+        // local.properties (`smsgw.defaultFcm=...`) or a Gradle property (-Psmsgw.defaultFcm=...). Never committed.
+        // Empty means "no default": pairing then needs the server's `fcm` block (NoFcmOptions otherwise).
+        val defaultFcm = (findProperty("smsgw.defaultFcm") as String?)
+            ?: Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+                .getProperty("smsgw.defaultFcm").orEmpty()
+        buildConfigField("String", "DEFAULT_FCM_JSON", "\"" + defaultFcm.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         applicationId = "com.a42r.smsgateway"
         minSdk = 26
         targetSdk = 36
@@ -69,7 +77,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystorePropertiesFile.exists()) signingConfig = signingConfigs.getByName("release")
         }
@@ -120,3 +128,28 @@ dependencies {
     testImplementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.androidx.ui.tooling)
 }
+
+// The release APK must not contain any debug-only probe code (src/debug). Scans every release APK's dex + manifest.
+val checkReleaseHasNoDebugCode by tasks.registering {
+    group = "verification"
+    description = "Fails if a release APK mentions the debug-only FCM / doorbell probes."
+    val apks = layout.buildDirectory.dir("outputs/apk/release")
+    doLast {
+        val needles = listOf("DebugDoorbellReceiver", "DebugFcmProbe", "DebugProbeEntryPoint", "GwProbe", "dev-fcm.json", "devProbe")
+        val files = apks.get().asFile.walkTopDown().filter { it.extension == "apk" }.toList()
+        check(files.isNotEmpty()) { "no release APK found in ${apks.get().asFile}" }
+        files.forEach { apk ->
+            ZipFile(apk).use { zip ->
+                zip.entries().asSequence().filter { it.name.endsWith(".dex") || it.name == "AndroidManifest.xml" }.forEach { e ->
+                    val bytes = zip.getInputStream(e).readBytes()
+                    val text8 = String(bytes, Charsets.ISO_8859_1); val text16 = String(bytes, Charsets.UTF_16LE)
+                    needles.forEach { n ->
+                        check(!text8.contains(n) && !text16.contains(n)) { "release APK ${apk.name} (${e.name}) contains debug-only reference '$n'" }
+                    }
+                }
+            }
+            println("checkReleaseHasNoDebugCode: ${apk.name} clean")
+        }
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(checkReleaseHasNoDebugCode) }

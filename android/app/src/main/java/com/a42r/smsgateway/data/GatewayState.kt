@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Non-secret operational state: recent doorbell push ids (de-dup, bounded), last doorbell/job status for the UI,
- * metric counters, the "pairing invalid" flag and an FCM token waiting to be uploaded.
+ * metric counters and the "pairing invalid" flag.
  * Nothing here is a key, token, number or message text.
  */
 class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long = { System.currentTimeMillis() }) {
@@ -36,11 +36,7 @@ class GatewayState(private val kv: KeyValueStore, private val nowMs: () -> Long 
         get() = kv.get("pairing_invalid") == "1"
         set(v) { if (v) kv.put("pairing_invalid", "1") else kv.remove("pairing_invalid") }
 
-    var pendingFcmToken: String?
-        get() = kv.get("pending_fcm_token")
-        set(v) { if (v == null) kv.remove("pending_fcm_token") else kv.put("pending_fcm_token", v) }
-
-    fun count(name: String) = synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) }
+    fun count(name: String) { synchronized(lock) { kv.put("ctr.$name", (counter(name) + 1).toString()) } }
     fun counter(name: String): Int = kv.get("ctr.$name")?.toIntOrNull() ?: 0
     fun counters(): Map<String, Int> = kv.keys().filter { it.startsWith("ctr.") }.associate { it.removePrefix("ctr.") to counter(it.removePrefix("ctr.")) }
 
