@@ -21,27 +21,16 @@
     return SG.iconButton({ icon: icon, label: label, kind: kind || "default", onclick: fn });
   }
 
-  function post(u, path, verb, msg, confirmText) {
-    return function () {
-      if (confirmText && !window.confirm(confirmText)) { return; }
-      SG.api(verb, path, {}).then(function (r) { done(r, msg); refresh(); });
-    };
-  }
-
+  // The buttons come from window.SGAdminLogic.actionSpecs (DOM-free, node-tested): every name uses the label the row shows.
   function actions(u) {
     var cell = SG.el("td", { class: "actions-col" }), row = SG.el("div", { class: "row-actions" });
-    var name = SG.clean(u.username), base = "/api/v1/admin/users/" + u.id;
-    var builders = {
-      "details": function () { return SG.iconButton({ href: "/admin/users/" + u.id, icon: "eye", label: "View details of " + name }); },
-      "approve": function () { return act("user-check", "Approve " + name, "primary", post(u, "/api/v1/admin/accounts/" + u.id + "/approve", "POST", "Account approved.")); },
-      "reject": function () { return act("user-x", "Reject " + name, "danger", post(u, "/api/v1/admin/accounts/" + u.id + "/reject", "POST", "Account rejected.", "Reject " + name + "?")); },
-      "resend": function () { return act("mail", "Resend the invitation to " + name, "default", post(u, base + "/resend-invite", "POST", "Invitation sent again; earlier links no longer work.")); },
-      "revoke": function () { return act("trash", "Revoke the invitation for " + name, "danger", post(u, base + "/invite", "DELETE", "Invitation revoked.", "Revoke the invitation for " + name + "? The account is removed.")); },
-      "block": function () { return act("ban", "Block " + name, "danger", post(u, base + "/block", "POST", "User blocked.", "Block " + name + "? Their sessions, API keys, devices and webhooks stop working immediately. Reversible.")); },
-      "unblock": function () { return act("check", "Unblock " + name, "default", post(u, base + "/unblock", "POST", "User unblocked.")); },
-      "disable-2fa": function () { return act("shield", "Turn off two-factor authentication for " + name, "danger", post(u, base + "/disable-totp", "POST", "Two-factor authentication disabled.", "Turn off two-factor authentication for " + name + "? This is logged.")); }
-    };
-    window.SGAdminLogic.userActions(u, me).forEach(function (id) { row.appendChild(builders[id]()); });
+    window.SGAdminLogic.actionSpecs(u, me, SG.clean).forEach(function (s) {
+      if (s.href) { row.appendChild(SG.iconButton({ href: s.href, icon: s.icon, label: s.label })); return; }
+      row.appendChild(act(s.icon, s.label, s.kind, function () {
+        if (s.confirm && !window.confirm(s.confirm)) { return; }
+        SG.api(s.verb, s.path, {}).then(function (r) { done(r, s.msg); refresh(); });
+      }));
+    });
     cell.appendChild(row);
     return cell;
   }

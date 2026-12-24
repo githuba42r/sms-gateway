@@ -14,7 +14,7 @@
 
   function paintIcon(icon, v, labelVisible) {
     var a = SS.iconAria(v, !!labelVisible);
-    icon.textContent = v.icon;
+    SG.clear(icon); icon.appendChild(SG.icon(v.icon));
     if (a.hidden) {
       icon.removeAttribute("role"); icon.removeAttribute("aria-label"); icon.setAttribute("aria-hidden", "true");
     } else {

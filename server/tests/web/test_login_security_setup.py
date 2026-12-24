@@ -41,7 +41,7 @@ def test_auth_page_content_covers_the_requirements(env):
             "/account/security", "10 recovery codes", "<strong>once</strong>", "emailed recovery link",
             "Secrets, codes and recovery codes are never shown",
             # 3 signup
-            "requires administrator approval" if False else "need administrator approval", "copy the one-time link", "Create invitation",
+            "requires administrator approval" if False else "need administrator approval", "copy the one-time link", "Create the invitation",
             # 4 google
             "Get started", "Sign-in method", "project support email", "Your apps", "firebaseConfig", "Authorized domains",
             "auth/unauthorized-domain", "Which key is which", "current_key", "same Firebase project", "messagingSenderId",

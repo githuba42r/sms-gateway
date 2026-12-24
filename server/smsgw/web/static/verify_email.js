@@ -6,7 +6,7 @@
 
   byId("verify-go").addEventListener("click", function (ev) {
     var btn = ev.currentTarget;
-    SG.setBusy(btn, true);
+    SG.setBusy(btn, true, "Confirming your email address");
     SG.api("POST", "/api/v1/auth/verify-email", { token: token }).then(function (res) {
       SG.setBusy(btn, false);
       if (!res.ok) {

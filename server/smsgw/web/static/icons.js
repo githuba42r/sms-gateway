@@ -8,7 +8,8 @@
   var ICON_NAMES = ["check", "x", "refresh", "trash", "copy", "upload", "download", "eye", "edit", "plus", "key", "send",
     "arrow-left", "arrow-right", "play", "unlink", "ban", "user-check", "user-x", "user-plus", "mail", "qr", "log-out", "log-in",
     "settings", "shield", "sun", "moon", "monitor", "external-link", "search", "filter", "info", "warning", "spinner", "google",
-    "save", "list", "chevron-left", "chevron-right", "lock"];
+    "save", "list", "chevron-left", "chevron-right", "lock", "shield-off", "pause", "zap", "activity", "unlock", "star", "eye-off",
+    "circle-check", "circle-x", "circle-dashed"];
   var KINDS = ["default", "primary", "danger", "danger-solid", "subtle"];
 
   function hasIcon(name) { return ICON_NAMES.indexOf(name) >= 0; }
@@ -42,21 +43,26 @@
   }
 
   // Busy state: the icon turns into the spinner and aria-busy is set; the words go to the page's aria-live status region.
-  function busySpec(busy, restoreIcon) {
-    return busy ? { icon: "spinner", ariaBusy: "true", disabled: true } : { icon: restoreIcon, ariaBusy: null, disabled: false };
+  function busySpec(busy, restoreIcon, message) {
+    return busy ? { icon: "spinner", ariaBusy: "true", disabled: true, announce: message || "" }
+                : { icon: restoreIcon, ariaBusy: null, disabled: false, announce: "" };
   }
 
-  // Where a tooltip of size tip {w,h} goes for a button `r`, so it stays inside `bounds` (the viewport, or the scrolling
-  // table wrapper that would clip it). Horizontal: centred when it fits, else start- or end-aligned to the button.
-  function tipPlacement(r, bounds, tip) {
-    var cx = (r.left + r.right) / 2, half = tip.w / 2, m = 8;
-    var h = "center";
-    if (cx - half < bounds.left + m) { h = "start"; } else if (cx + half > bounds.right - m) { h = "end"; }
-    var v = r.top - bounds.top >= tip.h + m ? "above" : (bounds.bottom - r.bottom >= tip.h + m ? "below" : "above");
-    return { h: h, v: v };
+  // Where the tooltip bubble goes (Task 35). The bubble is ONE element in <body> with position: fixed, so no scrolling table
+  // wrapper (.scroll{overflow-x:auto}) can clip it; it only has to stay inside the viewport `vp` {w,h}. r = the button's
+  // rect, tip = the bubble's size. Above the button when it fits, else below, else beside it (a tiny viewport); horizontally
+  // centred, clamped to the viewport edges. Returns the bubble's top-left in viewport coordinates and the side it chose.
+  function tipPosition(r, tip, vp) {
+    var gap = 6, m = 8, cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(v, Math.max(lo, hi))); }
+    if (r.top - m >= tip.h + gap) { return { side: "above", left: clamp(cx - tip.w / 2, m, vp.w - tip.w - m), top: r.top - gap - tip.h }; }
+    if (vp.h - r.bottom - m >= tip.h + gap) { return { side: "below", left: clamp(cx - tip.w / 2, m, vp.w - tip.w - m), top: r.bottom + gap }; }
+    var top = clamp(cy - tip.h / 2, 0, vp.h - tip.h);
+    if (vp.w - r.right - m >= tip.w + gap) { return { side: "right", left: r.right + gap, top: top }; }
+    return { side: "left", left: Math.max(0, r.left - gap - tip.w), top: top };
   }
 
   var api = { ICON_NAMES: ICON_NAMES, KINDS: KINDS, hasIcon: hasIcon, href: href, buttonSpec: buttonSpec, busySpec: busySpec,
-              tipPlacement: tipPlacement };
+              tipPosition: tipPosition };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGIcons = api; }
 })(this);

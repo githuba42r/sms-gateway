@@ -1,7 +1,12 @@
 {# The one self-hosted icon sprite (Task 33). Rendered once by base.html, aria-hidden; buttons reference a symbol with
-   <svg class="icon" aria-hidden="true"><use href="#i-NAME"/></svg>. Every glyph is an original 24x24 stroke drawing
-   (stroke = currentColor, no fills except dots), so colour follows the button's token in light and dark. No third-party
-   icon pack is vendored. Keep the list in step with static/icons.js (ICON_NAMES) - a test compares the two. #}
+   <svg class="icon" aria-hidden="true"><use href="#i-NAME"/></svg>. Every glyph is a 24x24 stroke drawing (stroke =
+   currentColor, no fills except dots), so colour follows the button's token in light and dark.
+   ATTRIBUTION (Task 35): this is NOT all original artwork. The paths of check, x, send, activity, zap, eye-off, shield and
+   the chevrons/arrows are identical or near-identical to the Feather / Lucide icon sets (Feather: MIT, (c) Cole Bemis; Lucide:
+   ISC, (c) Lucide Contributors, with the Feather-derived parts under MIT); the other glyphs were drawn in the same 24px stroke
+   style and may coincide with them in places. The licence texts are in static/vendor/LICENSE-icons.txt and are shipped with
+   the package. Keep the list in step with static/icons.js
+   (ICON_NAMES) - a test compares the two. #}
 <svg xmlns="http://www.w3.org/2000/svg" class="icon-sprite" aria-hidden="true" focusable="false">
 <defs>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
@@ -45,5 +50,15 @@
 <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
 <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="i-shield-off" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M4 4l16 16"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+<symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8l-5.8 3.1 1.1-6.5L2.6 9.8l6.5-.9z"/></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.7 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+<symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></symbol>
+<symbol id="i-circle-dashed" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3.5 3.5"/></symbol>
 </defs>
 </svg>

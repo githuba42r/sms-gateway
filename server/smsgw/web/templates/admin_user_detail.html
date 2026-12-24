@@ -12,8 +12,9 @@
 </section>
 <section class="card"><h2>Devices</h2>
 <p class="muted">Metadata only. Message content, SIM numbers, webhooks and API keys are never shown to administrators.</p>
-<div class="scroll"><table id="devices"><thead><tr><th>Name</th><th>Status</th><th>Last heartbeat</th><th>App</th><th>Battery</th><th>SIMs</th><th></th></tr></thead><tbody></tbody></table></div>
+<div class="scroll"><table id="devices"><thead><tr><th>Name</th><th>Status</th><th>Last heartbeat</th><th>App</th><th>Battery</th><th>SIMs</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div>
 <p id="devices-empty" class="muted" hidden>This user has no devices.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='admin_user_detail.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>
+<script src="{{ url_for('web.static', filename='admin_user_detail.js') }}"></script>{% endblock %}

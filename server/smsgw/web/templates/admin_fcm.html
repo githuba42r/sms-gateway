@@ -28,7 +28,7 @@
 <div id="opts-edit">
 <ol class="compact-list">
   <li>In the <a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase console</a> open the gear icon &rarr; <strong>Project settings</strong> &rarr; <strong>General</strong> &rarr; <strong>Your apps</strong> and select the Android app (none? <em>Add app</em> &rarr; Android, package <code>com.a42r.smsgateway</code>), then press its <strong><code>google-services.json</code></strong> button.</li>
-  <li>Back here, choose the file below &mdash; it loads at once &mdash; or paste its contents and press <em>Load</em>. Check the four values and press <em>Save client options</em>.</li>
+  <li>Back here, choose the file below &mdash; it loads at once &mdash; or paste its contents and press the <strong>upload button</strong> (an arrow into a tray) beside the paste box. Check the four values and press <strong>Save client options</strong>.</li>
 </ol>
 {% call more() %}
 <ol>
@@ -36,7 +36,7 @@
   <li>Click the <strong>gear icon</strong> (top left, next to <em>Project Overview</em>) &rarr; <strong>Project settings</strong> &rarr; the <strong>General</strong> tab.</li>
   <li>Scroll down to the <strong>Your apps</strong> card and select the Android app. <strong>No Android app listed?</strong> Press <em>Add app</em> &rarr; Android, enter the package name <code>com.a42r.smsgateway</code>, then skip the remaining wizard screens (Next, Next, Continue to console).</li>
   <li>In that app's card press the <strong><code>google-services.json</code></strong> button to download the file.</li>
-  <li>Your browser reads the file and fills the four fields; nothing else leaves your browser. (Pressing <em>Load</em> with the paste box empty simply re-reads the file you chose.)</li>
+  <li>Your browser reads the file and fills the four fields; nothing else leaves your browser. (Pressing the upload button with the paste box empty simply re-reads the file you chose.)</li>
 </ol>
 {% endcall %}
 <div id="gs-load">
@@ -53,7 +53,7 @@
   <label>apiKey <input name="apiKey" autocomplete="off"></label>
   <label>gcmSenderId <input name="gcmSenderId" autocomplete="off"></label>
   </div>
-  {{ icon_button("opts-submit", "save", "Save client options", kind="primary", type="submit") }}
+  {{ icon_button("opts-submit", "save", "Save client options", kind="primary", type="submit", text="Save client options") }}
 </form>
 </div>
 <div id="opts-view" hidden>
@@ -64,7 +64,7 @@
     <dt>gcmSenderId</dt><dd id="ov-gcmSenderId"></dd>
     <dt>apiKey</dt><dd id="ov-apiKey"></dd>
   </dl>
-  <p class="muted">These four values are public identifiers (they are also inside every phone app), so they are shown in full. They are read-only so they cannot be changed by accident. To change one: press <em>Reset client options</em>, confirm, then add <code>google-services.json</code> again.</p>
+  <p class="muted">These four values are public identifiers (they are also inside every phone app), so they are shown in full. They are read-only so they cannot be changed by accident. To change one: press the red <strong>trash-can button</strong> (<em>Reset client options</em>), confirm, then add <code>google-services.json</code> again.</p>
   {{ reset_panel("opts", "Reset client options…") }}
 </div>
 <p class="inline-status" id="opts-status" role="status" aria-live="polite"><span class="spinner" id="opts-spin" hidden></span><span id="opts-status-text"></span></p>
@@ -104,12 +104,12 @@
   <div id="sa-edit">
     <label>Paste the key JSON <textarea name="sa" id="sa-text" rows="5" spellcheck="false" autocomplete="off" placeholder='{"type": "service_account", ... }'></textarea></label>
     <label>or upload the file <input type="file" id="sa-file" accept="application/json,.json"></label>
-    {{ icon_button("sa-submit", "check", "Validate and store the service-account key", kind="primary", type="submit") }}
+    {{ icon_button("sa-submit", "circle-check", "Validate and store the service-account key", kind="primary", type="submit", text="Validate and store") }}
   </div>
   <div id="sa-done" hidden>
     <p class="inline-status error" id="sa-error" role="alert" hidden></p>
     <label>Service account <textarea id="sa-summary" rows="3" readonly spellcheck="false"></textarea></label>
-    <p class="muted">The key is stored encrypted and is never shown again. It is read-only so it cannot be changed by accident: to use a different key press <em>Reset service-account key</em>, confirm, then add the new file. Check it in step 3.</p>
+    <p class="muted">The key is stored encrypted and is never shown again. It is read-only so it cannot be changed by accident: to use a different key press the red <strong>trash-can button</strong> (<em>Reset service-account key</em>), confirm, then add the new file. Check it in step 3.</p>
     {{ reset_panel("sa", "Reset service-account key…") }}
   </div>
   <p class="inline-status" id="sa-status" role="status" aria-live="polite"><span class="spinner" id="sa-spin" hidden></span><span id="sa-status-text"></span></p>
@@ -123,10 +123,10 @@
 <p>Configured: <strong id="fcm-configured">...</strong> &middot; Project ID: <strong id="fcm-project">-</strong> <span class="muted" id="fcm-source"></span></p>
 <p class="status-line" id="overall-status" role="status" aria-live="polite">Not configured yet. Complete step 1 and step 2.</p>
 <div class="row">
-  {{ icon_button("sa-reinit", "refresh", "Re-initialise the push connection and check it with Google", kind="primary") }}
+  {{ icon_button("sa-reinit", "refresh", "Re-initialise the push connection and check it with Google", kind="primary", text="Re-initialise") }}
 </div>
 <p class="inline-status" id="verify-status" role="status" aria-live="polite"><span class="spinner" id="verify-spin" hidden></span><span id="verify-status-text"></span></p>
-<p class="done-when" id="step3-done" role="status" aria-live="polite">You're done when: &ldquo;Configured: yes&rdquo; shows above and <em>Re-initialise</em> ends with a &#10003;. Pairing a phone to try a real send (and the <em>Probe</em> button on Devices) comes later, with the Android app.</p>
+<p class="done-when" id="step3-done" role="status" aria-live="polite">You're done when: &ldquo;Configured: yes&rdquo; shows above and the <strong>Re-initialise</strong> button ends with a &#10003;. Pairing a phone to try a real send (and the pulse-line <strong>Probe</strong> button on Devices) comes later, with the Android app.</p>
 {% call more() %}
 <section id="advanced-steps">
 <h3>Advanced (usually skip)</h3>

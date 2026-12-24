@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f6f7f9">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
 <script src="{{ url_for('web.static', filename='theme-init.js') }}"></script>
 <title>{% block title %}SMS Gateway{% endblock %}</title>
 <link rel="stylesheet" href="{{ url_for('web.static', filename='app.css') }}">
@@ -29,13 +30,14 @@
   {% endif %}
   <div class="top-tools">
     {% if account %}<span class="who">{{ account.username }} {{ icon_link("/account/security", "shield", "Account security and two-factor authentication", kind="subtle") }} {{ icon_button("logout", "log-out", "Sign out", kind="subtle") }}</span>{% endif %}
-    {{ icon_button("theme-toggle", "monitor", "Switch to light theme", kind="subtle", extra_attrs={"data-theme-mode": "system"}) }}
+    {{ icon_button("theme-toggle", "monitor", "Theme: system — switch to light", kind="subtle", extra_attrs={"data-theme-mode": "system", "hidden": true}) }}
     <span id="theme-status" class="visually-hidden" role="status" aria-live="polite"></span>
   </div>
 </header>
 {% if account and is_admin and push_unconfigured() %}{% include "_push_banner.html" %}{% endif %}
 <main>
 <div id="flash" role="status" aria-live="polite"></div>
+<div id="sg-live" class="visually-hidden" role="status" aria-live="polite"></div>
 {% block content %}{% endblock %}
 </main>
 <script src="{{ url_for('web.static', filename='theme.js') }}"></script>

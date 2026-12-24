@@ -91,7 +91,7 @@
   if (btn && document.body.dataset.google === "1") {
     var google = window.SGGoogleLogin.create({
       api: SG.api, sdk: window.SGFirebase,
-      ui: { flash: function (m) { SG.flash(m); }, done: done, busy: function (b) { btn.disabled = !!b; SG.setBusy(btn, !!b); } }
+      ui: { flash: function (m) { SG.flash(m); }, done: done, busy: function (b) { btn.disabled = !!b; SG.setBusy(btn, !!b, "Signing in with Google: finish in the Google window"); } }
     });
     google.init();
     btn.addEventListener("click", function () { google.click(); });

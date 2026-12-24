@@ -52,7 +52,10 @@ input[type=checkbox] { width: auto; margin: 0 .3rem 0 0; }
 label.inline { display: inline-block; margin-right: 1rem; } fieldset { border: 1px solid var(--line); border-radius: 6px; margin: .5rem 0; }
 button { font: inherit; cursor: pointer; }   /* real buttons are .icon-btn (Task 33); tabs are the one plain button */
 .row { display: flex; gap: .75rem; flex-wrap: wrap; } .row > * { flex: 1 1 10rem; } .row > .icon-btn { flex: none; align-self: center; }
-.actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .6rem; }
+/* Task 35: pager = prev button, "Page 1 of 1 (2 users)" text, next button, all on one centre line */
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .6rem; }
+.pager .muted { line-height: 1.2; }
 .muted { color: var(--muted); font-size: .9rem; } .sep { text-align: center; color: var(--muted); }
 ul.plain { list-style: none; padding: 0; margin: .5rem 0 0; } ul.plain li { padding: .4rem 0; border-bottom: 1px solid var(--line); }
 .notice { border-left: 4px solid var(--warn); padding: .5rem .75rem; background: var(--bg); border-radius: 4px; }
@@ -116,7 +119,8 @@ fieldset { border: 1px solid var(--line); border-radius: .4rem; margin: .5rem 0;
 
 /* Task 27: setup status indicators (hub cards, settings tabs, Users chips) and the in-page Reset confirmation */
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.setup-icon { display: inline-block; min-width: 1.1em; text-align: center; font-weight: 700; }
+.setup-icon { display: inline-flex; vertical-align: middle; align-items: center; justify-content: center; min-width: 1.1em; font-weight: 700; }
+.setup-icon .icon { width: 1.15em; height: 1.15em; }
 .is-complete .setup-icon { color: var(--setup-ok); }
 .is-todo .setup-icon { color: var(--setup-bad); }
 .is-optional .setup-icon { color: var(--setup-opt); }
@@ -180,7 +184,7 @@ button:disabled { cursor: not-allowed; }
 .wizard-heading { margin: 0 0 .5rem; font-size: 1.15rem; }
 .wizard-heading:focus:not(:focus-visible) { outline: none; }   /* mouse focus only: keyboard users keep the ring above */
 .wizard-panel p.purpose { margin: .25rem 0 .75rem; }
-.wizard-pager { display: flex; justify-content: space-between; gap: .75rem; margin: 0 0 1rem; }
+.wizard-pager { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin: 0 0 1rem; }
 .wizard:not(.is-ready) .wizard-pager { display: none; }
 .wizard.is-ready .wizard-panel:not([hidden]) { animation: wizard-in .18s ease-out; }
 @keyframes wizard-in { from { opacity: .4; } to { opacity: 1; } }
@@ -232,17 +236,11 @@ dd { min-width: 0; overflow-wrap: anywhere; }
 .icon-btn:disabled { opacity: .5; cursor: not-allowed; }
 .icon-btn[aria-busy="true"] .icon { animation: sg-spin .8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .icon-btn[aria-busy="true"] .icon { animation-duration: 3s; } }
-/* CSS tooltip: hover and keyboard focus. data-tip carries the same text as aria-label/title. static/app.js adds
-   tip-start/tip-end/tip-below so the bubble stays on screen (375 px) and inside scrolling table wrappers. */
-.icon-btn::after { content: attr(data-tip); position: absolute; z-index: 60; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
-  width: max-content; max-width: min(14rem, calc(100vw - 2rem)); padding: .3rem .5rem; border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg);
-  font-size: .8rem; font-weight: 400; line-height: 1.3; text-align: center; white-space: normal; pointer-events: none; display: none; }   /* display:none, not hidden: an invisible bubble must not widen the page */
-.icon-btn:hover::after, .icon-btn:focus-visible::after { display: block; }
-.icon-btn.tip-start::after { left: 0; transform: none; text-align: left; }
-.icon-btn.tip-end::after { left: auto; right: 0; transform: none; text-align: right; }
-.icon-btn.tip-below::after { bottom: auto; top: calc(100% + 6px); }
-.icon-btn.tip-off::after { display: none; }   /* Escape dismisses the bubble until the pointer or focus leaves */
-.icon-btn.has-text::after { display: none; }                    /* a visible word needs no bubble */
+/* Tooltip (Task 35): one bubble in <body>, position: fixed, placed by static/app.js (I.tipPosition), so it is never clipped by a
+   scrolling table wrapper and never leaves the viewport. The text is the button's data-tip (= its accessible name). */
+.sg-tip { position: fixed; left: 0; top: 0; z-index: 100; width: max-content; max-width: min(14rem, calc(100vw - 1rem)); padding: .3rem .5rem;
+  border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg); font-size: .8rem; font-weight: 400; line-height: 1.3; text-align: center;
+  overflow-wrap: anywhere; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
 
 .top-tools { display: flex; align-items: center; gap: .25rem .5rem; margin-left: auto; }
 .top .who { display: inline-flex; align-items: center; gap: .5rem; }
@@ -256,3 +254,11 @@ td input[type=checkbox], th input[type=checkbox] { vertical-align: middle; margi
 td.actions-col, th.actions-col { width: 1%; white-space: nowrap; }
 #users td:first-child { overflow-wrap: anywhere; min-width: 9rem; }
 td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to four icon buttons per line, then wrap */
+
+/* Task 35: on a narrow screen the actions column sticks to the right edge of the scrolling table (two icons per line), so the
+   row's actions are reachable without scrolling sideways. */
+@media (max-width: 40rem) {
+  td.actions-col, th.actions-col { position: sticky; right: 0; background: var(--card); box-shadow: -8px 0 8px -8px rgba(0, 0, 0, .35); }
+  td.actions-col .row-actions { max-width: 6rem; }
+}
+.secret-erase { margin-top: .75rem; padding-top: .6rem; border-top: 1px dashed var(--border-strong); }

@@ -18,16 +18,20 @@ def _check_head(html):
     m = re.search(r'<script src="[^"]*theme-init\.js[^"]*"></script>', head)
     assert m, "theme-init.js must be a plain external script in <head>"
     assert "defer" not in m.group(0) and "async" not in m.group(0) and "module" not in m.group(0)
-    assert head.index("theme-init.js") < head.index("app.css") or True
+    assert head.index("theme-init.js") < head.index("app.css"), "the no-flash script must run before the stylesheet paints"
     assert '<meta name="color-scheme" content="light dark">' in head
-    assert '<meta name="theme-color"' in head
+    # two theme-color metas, one per prefers-color-scheme (Task 35); theme.js rewrites both when the user overrides
+    assert '<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">' in head
+    assert '<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">' in head
 
 
 def _check_toggle(html):
     m = re.search(r'<button[^>]*id="theme-toggle"[^>]*>', html)
     assert m, "theme toggle missing"
     tag = m.group(0)
-    assert 'aria-label="Switch to light theme"' in tag and 'title="Switch to light theme"' in tag
+    label = "Theme: system \u2014 switch to light"
+    assert f'aria-label="{label}"' in tag and f'title="{label}"' in tag and f'data-tip="{label}"' in tag
+    assert re.search(r"\shidden[\s>]", tag), "rendered hidden: theme.js un-hides it (no JavaScript, no toggle)"
     assert 'id="theme-status"' in html and 'aria-live="polite"' in html
     assert re.search(r'id="theme-toggle".*?<use href="#i-monitor"/>', html, re.S)
     assert "theme.js" in html
@@ -55,11 +59,21 @@ def test_toggle_on_authenticated_pages(env, user_client):
             _check_head(html); _check_toggle(html)
 
 
-def test_static_theme_scripts_are_served_and_csp_untouched(env):
+PRE_TASK_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+
+
+def test_static_theme_scripts_are_served(env):
     _, admin, _ = env
     for f in ("theme-init.js", "theme.js", "icons.js"):
         r = admin.get(f"/static/{f}")
         assert r.status_code == 200, f
+
+
+def test_csp_header_is_the_pre_task_policy_on_login_and_signup(env):
+    c = env[0].test_client()
+    for path in ("/login", "/signup"):
+        r = c.get(path)
+        assert r.headers["Content-Security-Policy"] == PRE_TASK_CSP, path
 
 
 def test_sprite_matches_icons_js_names():

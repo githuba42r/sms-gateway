@@ -11,7 +11,7 @@ def _page(env):
 
 def test_step1_wording_matches_the_file_loads_at_once_behaviour(env):
     html = _page(env)
-    assert "choose the file below &mdash; it loads at once &mdash; or paste its contents and press <em>Load</em>" in html
+    assert "choose the file below &mdash; it loads at once &mdash; or paste its contents and press the <strong>upload button</strong> (an arrow into a tray) beside the paste box" in html
     assert "and press <em>Load from google-services.json</em>" not in html
 
 

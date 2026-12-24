@@ -24,7 +24,7 @@
 <p>Status: <strong id="sec-state">...</strong> <span class="muted" id="sec-remaining"></span></p>
 <div id="enrol-start" hidden>
   <p>Use any authenticator app (Google Authenticator, Aegis, 1Password, ...). Sign-in will then need your password and a 6-digit code.</p>
-  {{ icon_button("enrol-begin", "shield", "Set up an authenticator app", kind="primary") }}
+  {{ icon_button("enrol-begin", "shield", "Set up an authenticator app", kind="primary", text="Set up") }}
 </div>
 <div id="enrol-box" hidden>
   <p>Scan this code with the authenticator app, or type the secret by hand.</p>
@@ -40,8 +40,8 @@
   <h3>Recovery codes</h3>
   <p>Save these now. Each works once if you lose your authenticator. They are shown only this time.</p>
   <pre id="codes" class="codes"></pre>
-  <div class="actions">{{ icon_button("codes-copy", "copy", "Copy the recovery codes") }}
-  {{ icon_button("codes-done", "check", "I have saved the recovery codes", kind="primary") }}</div>
+  <div class="actions">{{ icon_button("codes-copy", "copy", "Copy the recovery codes") }}</div>
+  <div class="secret-erase">{{ icon_button("codes-done", "eye-off", "I have saved them, clear the recovery codes from this page", kind="danger", text="I have saved them") }}</div>
 </div>
 </section>
 <section class="card" id="manage" hidden>
@@ -52,8 +52,8 @@
   <label>Code <input name="code" autocomplete="off" required></label>
   <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code (I lost my device)</label>
   <div class="actions">
-    {{ icon_button("regen-codes", "refresh", "Generate new recovery codes", type="submit", extra_attrs={"data-action": "regen"}) }}
-    {{ icon_button("disable-2fa", "shield", "Turn off two-factor authentication", kind="danger", type="submit", extra_attrs={"data-action": "disable"}) }}
+    {{ icon_button("regen-codes", "refresh", "Generate new recovery codes", type="submit", text="New recovery codes", extra_attrs={"data-action": "regen"}) }}
+    {{ icon_button("disable-2fa", "shield-off", "Turn off two-factor authentication", kind="danger", type="submit", text="Turn off two-factor", extra_attrs={"data-action": "disable"}) }}
   </div>
 </form>
 </section>

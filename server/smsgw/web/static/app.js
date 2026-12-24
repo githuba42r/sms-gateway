@@ -50,9 +50,12 @@
     return b;
   }
   // Busy state of an icon button: spinner icon + aria-busy (the words go to the page's aria-live status region).
-  function setBusy(btn, busy) {
+  // `message` (what is happening, e.g. "Confirming your email address") is written to the page's aria-live region #sg-live.
+  function announce(msg) { var r = document.getElementById("sg-live"); if (r) { r.textContent = msg || ""; } }
+  function setBusy(btn, busy, message) {
     var use = btn.querySelector("use");
     if (!use) { return; }
+    announce(I.busySpec(busy, "", message).announce);
     if (busy) {
       if (btn.getAttribute("aria-busy") === "true") { return; }
       btn.setAttribute("data-icon-restore", use.getAttribute("href"));
@@ -68,6 +71,7 @@
     var use = btn.querySelector("use");
     if (use) { use.setAttribute("href", I.href(name)); }
     if (label) { btn.setAttribute("aria-label", label); btn.setAttribute("title", label); btn.setAttribute("data-tip", label); }
+    refreshTip(btn);
   }
 
   // Show a result on the button for a moment (copy -> check), then restore its glyph and accessible name. The wording goes to
@@ -91,29 +95,55 @@
     btn.removeAttribute("data-icon-orig"); btn.removeAttribute("data-label-orig");
   }
 
-  // Tooltip bubbles are pure CSS (.icon-btn::after); this only picks the side so a bubble never leaves the viewport (375 px)
-  // or the scrolling table wrapper, and lets Escape dismiss it (WCAG 1.4.13).
-  function placeTip(btn) {
-    var r = btn.getBoundingClientRect(), box = btn.closest ? btn.closest(".scroll") : null;
-    var bounds = box ? box.getBoundingClientRect() : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
-    var label = btn.getAttribute("data-tip") || "", w = Math.min(224, window.innerWidth - 32, label.length * 7 + 16);
-    var lines = Math.max(1, Math.ceil((label.length * 7 + 16) / Math.max(w, 1)));
-    var p = I.tipPlacement(r, bounds, { w: w, h: lines * 18 + 14 });
-    btn.classList.toggle("tip-start", p.h === "start"); btn.classList.toggle("tip-end", p.h === "end");
-    btn.classList.toggle("tip-below", p.v === "below");
+  // Tooltip (Task 35): ONE bubble element in <body> (position: fixed, so a scrolling .scroll table wrapper cannot clip it), filled
+  // from the trigger's data-tip and placed by the DOM-free I.tipPosition so it stays inside the viewport. Shown on hover and on
+  // keyboard focus (:focus-visible), hidden on pointer/focus leave and Escape, repositioned on scroll and resize (WCAG 1.4.13: dismissible,
+  // hoverable, persistent). Positions are set through the CSSOM (element.style.left/top), which a strict style-src allows.
+  var tipEl = null, tipFor = null, tipDismissed = null;
+  function tipNode() {
+    if (!tipEl) {
+      tipEl = el("div", { class: "sg-tip", id: "sg-tip", "aria-hidden": "true", hidden: true });
+      tipEl.addEventListener("pointerleave", function (e) { if (!tipFor || e.relatedTarget !== tipFor) { hideTip(); } });
+      document.body.appendChild(tipEl);
+    }
+    return tipEl;
+  }
+  function hideTip() { if (tipEl) { tipEl.hidden = true; } tipFor = null; }
+  function showTip(btn) {
+    if (btn === tipDismissed) { return; }
+    var text = btn.getAttribute("data-tip");
+    if (!text || btn.classList.contains("has-text")) { hideTip(); return; }       // a visible word needs no bubble
+    var t = tipNode();
+    t.textContent = text; t.hidden = false; tipFor = btn;
+    t.style.left = "0px"; t.style.top = "0px";
+    var r = btn.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+    var p = I.tipPosition(r, { w: w, h: h }, { w: document.documentElement.clientWidth, h: document.documentElement.clientHeight });
+    t.style.left = Math.round(p.left) + "px"; t.style.top = Math.round(p.top) + "px";
+    t.setAttribute("data-side", p.side);
   }
   function tipTarget(e) { return e.target && e.target.closest ? e.target.closest(".icon-btn") : null; }
-  ["pointerover", "focusin"].forEach(function (t) {
-    document.addEventListener(t, function (e) { var b = tipTarget(e); if (b) { placeTip(b); } });
+  function focusVisible(n) { try { return n.matches(":focus-visible"); } catch (x) { return true; } }
+  document.addEventListener("pointerover", function (e) { var b = tipTarget(e); if (b && e.pointerType !== "touch") { showTip(b); } });
+  document.addEventListener("focusin", function (e) { var b = tipTarget(e); if (b && focusVisible(b)) { showTip(b); } });
+  document.addEventListener("pointerout", function (e) {
+    var b = tipTarget(e); if (!b) { return; }
+    if (tipDismissed === b) { tipDismissed = null; }
+    if (e.relatedTarget !== tipEl && document.activeElement !== b) { hideTip(); }
   });
-  ["pointerout", "focusout"].forEach(function (t) {
-    document.addEventListener(t, function (e) { var b = tipTarget(e); if (b) { b.classList.remove("tip-off"); } });
-  });
+  document.addEventListener("focusout", function (e) { var b = tipTarget(e); if (b) { if (tipDismissed === b) { tipDismissed = null; } hideTip(); } });
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") { return; }
-    var b = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains("icon-btn") ? document.activeElement : document.querySelector(".icon-btn:hover");
-    if (b) { b.classList.add("tip-off"); }
+    if (e.key === "Escape" && tipFor) { tipDismissed = tipFor; hideTip(); }
   });
+  // scrolling (also the scroll a keyboard focus causes) and resizing move the trigger: follow it, or hide when it left the screen
+  function followTip() {
+    if (!tipFor) { return; }
+    var r = tipFor.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > document.documentElement.clientHeight || r.right < 0 || r.left > document.documentElement.clientWidth) { hideTip(); } else { showTip(tipFor); }
+  }
+  window.addEventListener("scroll", followTip, true);
+  window.addEventListener("resize", followTip);
+  // The label of a button can change while its bubble is up (copy -> "Copied"): repaint it.
+  function refreshTip(btn) { if (tipFor === btn) { showTip(btn); } }
 
   function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } return node; }
 
@@ -201,6 +231,6 @@
     });
   }
 
-  window.SG = { icon: icon, iconButton: iconButton, tabButton: tabButton, setBusy: setBusy, flashIcon: flashIcon, resetIcon: resetIcon, setIcon: setIcon, el: el, clear: clear, api: api, flash: flash, errorText: errorText, fmtTime: fmtTime,
+  window.SG = { announce: announce, icon: icon, iconButton: iconButton, tabButton: tabButton, setBusy: setBusy, flashIcon: flashIcon, resetIcon: resetIcon, setIcon: setIcon, el: el, clear: clear, api: api, flash: flash, errorText: errorText, fmtTime: fmtTime,
                 poll: poll, copyText: copyText, wireSecret: wireSecret, clean: window.smsgwSanitize };
 })();

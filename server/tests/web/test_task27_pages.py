@@ -26,7 +26,7 @@ def test_fcm_page_has_views_and_no_window_confirm(env):
     view = html[html.index('id="opts-view"'):html.index('id="step1-done"')]
     assert not re.findall(r'<input(?![^>]*type="checkbox")', view) and "<textarea" not in view     # only the "I understand" tick
     assert "Reset client options" in html and "Reset service-account key" in html
-    assert "press <em>Reset client options</em>" in html            # (e) changing a value = Reset, then add again
+    assert "(<em>Reset client options</em>), confirm" in html and "trash-can button" in html            # (e) changing a value = Reset, then add again
     js = (STATIC / "admin_fcm.js").read_text() + (STATIC / "fcmlogic.js").read_text()
     assert not re.search(r"window\.confirm|(?<![\w.])confirm\(", js)
 

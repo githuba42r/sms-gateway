@@ -5,7 +5,8 @@
 (function (root) {
   "use strict";
 
-  var TICK = "✓", CROSS = "✗", DIAMOND = "◇";
+  // sprite icon names (templates/_icons.html): a different SHAPE per state, never colour alone
+  var TICK = "circle-check", CROSS = "circle-x", DIAMOND = "circle-dashed", UNKNOWN = "info";
 
   function view(item) {
     var kind = item && item.kind, state = item && item.state, v;
@@ -16,7 +17,7 @@
     } else if (state === "todo" && kind === "optional") {
       v = { cls: "is-optional", icon: DIAMOND, label: "Optional" };
     } else {
-      v = { cls: "is-unknown", icon: "?", label: "Unknown" };
+      v = { cls: "is-unknown", icon: UNKNOWN, label: "Unknown" };
     }
     v.aria = v.label;
     return v;

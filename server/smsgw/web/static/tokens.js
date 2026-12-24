@@ -1,22 +1,22 @@
 (function () {
   "use strict";
-  var SG = window.SG, devNames = {};
+  var SG = window.SG, RL = window.SGRowLabels, devNames = {};
 
   function load() {
     return SG.api("GET", "/api/v1/tokens").then(function (res) {
       var body = SG.clear(document.querySelector("#tokens tbody"));
       ((res.data && res.data.tokens) || []).forEach(function (t) {
         body.appendChild(SG.el("tr", {},
-          SG.el("td", { text: SG.clean(t.label || "(no label)") + (t.revoked ? " (revoked)" : "") }),
+          SG.el("td", { text: SG.clean(RL.tokenShownLabel(t)) + (t.revoked ? " (revoked)" : "") }),
           SG.el("td", { text: t.scopes.join(", ") }),
           SG.el("td", { text: t.device_id ? SG.clean(devNames[t.device_id] || t.device_id) : "any" }),
           SG.el("td", { text: SG.fmtTime(t.created_ts, false) }),
-          SG.el("td", {}, t.revoked ? null : SG.iconButton({ icon: "ban", label: "Revoke token " + SG.clean(t.label || "(no label)"), kind: "danger",
+          SG.el("td", { class: "actions-col" }, SG.el("div", { class: "row-actions" }, t.revoked ? null : SG.iconButton({ icon: "ban", label: RL.tokenRevokeLabel(t, SG.fmtTime, devNames, SG.clean), kind: "danger",
             onclick: function () {
               if (window.confirm("Revoke this token? Clients using it stop working immediately.")) {
                 SG.api("DELETE", "/api/v1/tokens/" + t.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } return load(); });
               }
-            } }))));
+            } })))));
       });
     });
   }

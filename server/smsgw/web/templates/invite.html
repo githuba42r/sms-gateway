@@ -13,8 +13,8 @@
   {{ icon_button("invite-submit", "check", "Set password and continue", kind="primary", type="submit", text="Set password and continue") }}
 </form>
 {% if google %}
-<p class="sep">or continue with Google</p>
-<p class="center">{{ icon_button("invite-google", "google", "Continue with Google") }}</p>
+<p class="sep" id="google-sep">or continue with Google</p>
+<p class="center">{{ icon_button("invite-google", "google", "Continue with Google", text="Google", extra_attrs={"aria-describedby": "google-sep"}) }}</p>
 <p class="muted">You can use ANY Google account (its email does not have to match the invited address). It becomes the sign-in for this invited account, and this invitation link is then used up.</p>
 {% endif %}
 </div>

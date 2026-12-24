@@ -17,18 +17,18 @@
   function deviceActions(d) {
     var cell = SG.el("td", { class: "actions-col" }), row = SG.el("div", { class: "row-actions" });
     cell.appendChild(row);
-    if (d.status === "blocked") {
-      row.appendChild(btn("check", "Unblock device " + SG.clean(d.name), "default", function () {
-        call("POST", "/api/v1/admin/devices/" + d.id + "/unblock", {}, "Device unblocked (failed jobs stay failed)."); }));
-    } else if (d.status !== "revoked" && d.status !== "unregistered") {
-      row.appendChild(btn("ban", "Block device " + SG.clean(d.name), "danger", function () {
-        if (!window.confirm("Block " + SG.clean(d.name) + "? It is rejected at once and its queued messages fail. Reversible.")) { return; }
-        call("POST", "/api/v1/admin/devices/" + d.id + "/block", {}, "Device blocked."); }));
-    }
-    row.appendChild(btn("trash", "Remove device " + SG.clean(d.name), "danger", function () {
-      var typed = window.prompt("Removing deletes the device and its messages and jobs. Type the device name (" + SG.clean(d.name) + ") to confirm:");
-      if (typed === null) { return; }
-      call("DELETE", "/api/v1/admin/devices/" + d.id, { confirm: typed }, "Device removed."); }));
+    window.SGAdminLogic.deviceActionSpecs(d, SG.clean).forEach(function (s) {
+      row.appendChild(btn(s.icon, s.label, s.kind, function () {
+        if (s.confirm && !window.confirm(s.confirm)) { return; }
+        var body = {};
+        if (s.id === "remove") {
+          var typed = window.prompt(s.prompt);
+          if (typed === null) { return; }
+          body = { confirm: typed };
+        }
+        call(s.verb, s.path, body, s.msg);
+      }));
+    });
     return cell;
   }
 
@@ -50,7 +50,7 @@
           call("POST", "/api/v1/admin/users/" + id + "/block", {}, "User blocked."); }));
       }
       if (u.status === "disabled") {
-        acts.appendChild(btn("check", "Unblock this user", "default", function () { call("POST", "/api/v1/admin/users/" + id + "/unblock", {}, "User unblocked."); }));
+        acts.appendChild(btn("unlock", "Unblock this user", "default", function () { call("POST", "/api/v1/admin/users/" + id + "/unblock", {}, "User unblocked."); }));
       }
       acts.appendChild(btn("trash", "Delete this user", "danger", function () {
         var typed = window.prompt("Deleting removes the account with its devices, messages, webhooks and API keys. This cannot be undone.\n\nType the username or email to confirm:");

@@ -46,7 +46,7 @@
 <p class="purpose"><strong>What it is for:</strong> a second check (a 6-digit code from an authenticator app) after the password. It is opt-in, per account. Google accounts rely on Google's own 2-step verification instead.</p>
 <ol class="compact-list">
   <li>Sign in as the account that wants it and open <a href="/account/security">Account security</a> (<code>/account/security</code>, the <em>Security</em> link at the top of every page).</li>
-  <li>Press <em>Set up an authenticator</em>, scan the QR code, type the 6-digit code and press <em>Activate</em>.</li>
+  <li>Press <strong>Set up</strong>, scan the QR code, type the 6-digit code and press <strong>Activate</strong>.</li>
   <li>Save the <strong>10 recovery codes</strong> shown next. They are displayed <strong>once</strong>; each works one time.</li>
 </ol>
 {% call more() %}
@@ -61,14 +61,14 @@
 <form id="signup-form">
   <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
   <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
-  {{ icon_button("policy-save", "save", "Save the signup policy", kind="primary", type="submit") }}
+  {{ icon_button("policy-save", "save", "Save signup policy", kind="primary", type="submit", text="Save signup policy") }}
 </form>
 {% call more() %}
 <ul>
-  <li><strong>Signup off:</strong> create accounts yourself with <em>Create / invite user</em> on <a href="/admin/users">Users</a> (username, email, role) and <em>Create invitation</em>. The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses <strong>Continue with Google</strong> and signs in with <strong>any</strong> Google account.</li>
-  <li><strong>Closed signup blocks anonymous signups only.</strong> An invitation link authorises exactly <em>one</em> claim, by a password or by any Google account (its email need not match the invited address). Accepted risk: anyone who obtains the unused link before the invitee can claim the account, the same trust as setting a password through the link. Revoke or <em>Resend</em> on Users to kill a link; the account owner is emailed (masked Google address) when a Google account accepts.</li>
-  <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; <em>Resend</em> replaces it.</li>
-  <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press <em>Approve</em>. Until then they cannot sign in.</li>
+  <li><strong>Signup off:</strong> create accounts yourself with the person-with-a-plus button (<em>Create or invite a user</em>) on <a href="/admin/users">Users</a> (username, email, role) and then the envelope button (<em>Create the invitation</em>). The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses the <strong>Google</strong> button and signs in with <strong>any</strong> Google account.</li>
+  <li><strong>Closed signup blocks anonymous signups only.</strong> An invitation link authorises exactly <em>one</em> claim, by a password or by any Google account (its email need not match the invited address). Accepted risk: anyone who obtains the unused link before the invitee can claim the account, the same trust as setting a password through the link. Revoke (trash-can) or resend (envelope) on Users to kill a link; the account owner is emailed (masked Google address) when a Google account accepts.</li>
+  <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; the envelope <em>Resend</em> button replaces it.</li>
+  <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press the person-with-a-tick <em>Approve</em> button. Until then they cannot sign in.</li>
 </ul>
 {% endcall %}
 <p class="done-when" id="done-signup" role="status" aria-live="polite">You're done when: this line states the policy you want.</p>
@@ -91,7 +91,7 @@
   <label>messagingSenderId (optional) <input name="messagingSenderId" autocomplete="off"></label>
   </div>
   <label class="inline"><input type="checkbox" name="firebase_enabled"> Enable Google sign-in (&ldquo;Firebase authentication&rdquo;)</label>
-  {{ icon_button("gconfig-save", "save", "Save the Google sign-in web configuration", kind="primary", type="submit") }}
+  {{ icon_button("gconfig-save", "save", "Save Google sign-in configuration", kind="primary", type="submit", text="Save Google sign-in") }}
 </form>
 <p class="done-when" id="done-gconfig" role="status" aria-live="polite">You're done when: &ldquo;Web config saved &mdash; project &lt;id&gt;&rdquo; shows here.</p>
 <p class="done-when" id="done-genabled" role="status" aria-live="polite">You're done when: &ldquo;Firebase authentication is on&rdquo; shows here (tick <em>Enable</em> and save).</p>
@@ -105,7 +105,7 @@
 <h3>How Google users get an account</h3>
 <ul>
   <li>A first-time Google user with <strong>no invitation</strong> is created as a new account under the signup policy of step 3 (closed signup: refused with &ldquo;signups are closed&rdquo;, naming their masked Google address; approval on: waits for you).</li>
-  <li>A Google account <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, either through the invitation link (<strong>Continue with Google</strong> on the invitation page, then <em>any</em> verified Google account on the login page, single use, 10-minute claim) or because the Google account&rsquo;s verified email equals the invited address.</li>
+  <li>A Google account <strong>never links automatically to an existing active local account</strong>. Only an account an administrator <em>invited</em> links, either through the invitation link (the <strong>Google</strong> button on the invitation page, then <em>any</em> verified Google account on the login page, single use, 10-minute claim) or because the Google account&rsquo;s verified email equals the invited address.</li>
   <li>The Firebase project must match the one saved here: a token from another project is rejected.</li>
 </ul>
 {% endcall %}

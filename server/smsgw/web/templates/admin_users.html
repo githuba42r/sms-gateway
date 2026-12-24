@@ -41,13 +41,13 @@
 <div id="secret-box" class="notice" hidden>
   <p>Outgoing email is not set up, so nothing was emailed. Copy this invitation link and send it to the person yourself. It is shown only this once.</p>
   <code id="secret"></code> {{ icon_button("copy-secret", "copy", "Copy to the clipboard") }}
-  {{ icon_button("done-secret", "check", "Done: clear the secret from this page") }}
+  <div class="secret-erase">{{ icon_button("done-secret", "eye-off", "Done, clear it from this page", kind="danger", text="Done, clear it") }}</div>
 </div>
 <p class="muted">An administrator account cannot register devices or send messages; whoever needs both needs two accounts. Lost password: run <code>python -m smsgw admin reset-password &lt;username&gt;</code> on the server.</p>
 </section>
 <section class="card"><div class="scroll"><table id="users"><thead><tr><th>User</th><th>Type</th><th>Role</th><th>Status</th><th>2FA</th><th>Devices</th><th>Last seen</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div>
 <p id="users-empty" class="muted" hidden>No users match.</p>
-<p class="actions">{{ icon_button("prev", "chevron-left", "Previous page") }} <span id="pageinfo" class="muted"></span> {{ icon_button("next", "chevron-right", "Next page") }}</p>
+<p class="pager">{{ icon_button("prev", "chevron-left", "Previous page") }} <span id="pageinfo" class="muted"></span> {{ icon_button("next", "chevron-right", "Next page") }}</p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>

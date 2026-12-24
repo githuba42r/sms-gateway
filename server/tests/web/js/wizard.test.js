@@ -115,7 +115,7 @@ test("view model: ordered steps, number, one aria-current=step, status icon and 
   assert.deepStrictEqual(v.map((x) => x.ariaCurrent), [null, null, null, "step", null]);
   assert.deepStrictEqual(v.map((x) => x.selected), [false, false, false, true, false]);
   assert.deepStrictEqual(v.map((x) => x.panelHidden), [true, true, true, false, true]);
-  assert.deepStrictEqual(v.map((x) => x.icon), ["✓", "✓", "✓", "◇", "◇"]);
+  assert.deepStrictEqual(v.map((x) => x.icon), ["circle-check", "circle-check", "circle-check", "circle-dashed", "circle-dashed"]);
   assert.deepStrictEqual(v.map((x) => x.cls), ["is-complete", "is-complete", "is-complete", "is-optional", "is-optional"]);
   assert.deepStrictEqual(v.map((x) => x.label), ["Complete", "Complete", "Complete", "Optional", "Optional"]);
   assert.strictEqual(v[3].title, "Google");
@@ -123,7 +123,7 @@ test("view model: ordered steps, number, one aria-current=step, status icon and 
 
 test("view model: required todo is a red cross; missing status degrades to unknown, never throws", () => {
   const v = W.stepViews(["a", "b"], 0, [st("required", "todo"), undefined]);
-  assert.deepStrictEqual([v[0].icon, v[0].cls, v[0].label], ["✗", "is-todo", "Needs setup"]);
+  assert.deepStrictEqual([v[0].icon, v[0].cls, v[0].label], ["circle-x", "is-todo", "Needs setup"]);
   assert.strictEqual(v[1].cls, "is-unknown");
 });
 

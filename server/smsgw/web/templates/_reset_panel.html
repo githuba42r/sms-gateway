@@ -12,8 +12,8 @@
     <p class="reset-consequence" id="{{ prefix }}-reset-consequence"></p>
     <label class="inline"><input type="checkbox" id="{{ prefix }}-reset-ack"> <span id="{{ prefix }}-reset-ack-text"></span></label>
     <div class="actions">
-      {{ icon_button(prefix ~ "-reset-confirm", "trash", "Confirm", kind="danger-solid", text="Confirm", extra_attrs={"disabled": true}) }}
-      {{ icon_button(prefix ~ "-reset-cancel", "x", "Cancel, keep everything as it is") }}
+      {{ icon_button(prefix ~ "-reset-confirm", "trash", "Confirm " ~ (open_label|replace("…", "")|trim|lower), kind="danger-solid", text="Confirm", extra_attrs={"disabled": true}) }}
+      {{ icon_button(prefix ~ "-reset-cancel", "x", "Cancel, do not " ~ (open_label|replace("…", "")|trim|lower)) }}
     </div>
   </div>
 </div>

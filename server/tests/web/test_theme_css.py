@@ -74,9 +74,15 @@ def test_icon_and_border_contrast_is_at_least_3_to_1(theme, tokens):
     assert not bad, f"{theme}: {bad}"
 
 
-def test_print_contrast_numbers_for_the_report(capsys):
-    for theme, t in (("light", LIGHT), ("dark", DARK)):
-        print(theme, {f"{a}/{b}": round(contrast(t['--' + a], t['--' + b]), 2) for a, b in TEXT_PAIRS + UI_PAIRS})
+@pytest.mark.parametrize("theme,tokens", [("light", LIGHT), ("dark", DARK)])
+def test_weakest_pair_in_each_theme_clears_its_threshold(theme, tokens):
+    """The numbers quoted in the report: the weakest text pair is >= 4.5 and the weakest icon/border pair >= 3 (and the
+    pair lists are not empty, so a refactor cannot make this vacuous)."""
+    assert len(TEXT_PAIRS) >= 20 and len(UI_PAIRS) >= 10
+    worst_text = min((contrast(tokens["--" + a], tokens["--" + b]), a, b) for a, b in TEXT_PAIRS)
+    worst_ui = min((contrast(tokens["--" + a], tokens["--" + b]), a, b) for a, b in UI_PAIRS)
+    assert worst_text[0] >= 4.5, (theme, worst_text)
+    assert worst_ui[0] >= 3.0, (theme, worst_ui)
 
 
 # ---- tables --------------------------------------------------------------------------------------------------------------
@@ -103,3 +109,26 @@ def test_actions_cell_is_one_centred_flex_row():
 def test_badges_and_checkboxes_in_cells_are_centred():
     assert re.search(r"td\s+\.badge[^{]*\{[^}]*vertical-align:\s*middle", CSS)
     assert re.search(r"td\s+input\[type=checkbox\][^{]*\{[^}]*vertical-align:\s*middle", CSS)
+
+
+# ---- Task 35: pager / toolbar rows and the mobile actions column ---------------------------------------------------------------
+def test_pager_and_action_rows_are_vertically_centred_flex_rows():
+    for sel in (r"\.pager", r"\.actions"):
+        body = _rule(sel)
+        for want in (r"display:\s*flex", r"align-items:\s*center", r"gap:\s*[\d.]+rem"):
+            assert re.search(want, body), (sel, want)
+    assert re.search(r"\.wizard-pager\s*\{[^}]*align-items:\s*center", CSS)
+    # the filter form keeps flex-end on purpose: its buttons line up with the INPUT, not with the label above it
+    assert re.search(r"\.inline-form\s*\{[^}]*align-items:\s*flex-end", CSS)
+
+
+def test_users_pager_markup_uses_the_pager_row():
+    html = (Path(__file__).resolve().parents[2] / "smsgw" / "web" / "templates" / "admin_users.html").read_text()
+    m = re.search(r'<(?:p|div) class="pager"[^>]*>.*?id="pageinfo".*?</(?:p|div)>', html, re.S)
+    assert m and 'icon_button("prev"' in m.group(0) and 'icon_button("next"' in m.group(0)
+
+
+def test_actions_column_is_sticky_on_narrow_screens():
+    m = re.search(r"@media \(max-width:\s*40rem\)\s*\{\s*td\.actions-col,\s*th\.actions-col\s*\{([^}]*)\}", CSS)
+    assert m, "no mobile rule for the actions column"
+    assert re.search(r"position:\s*sticky", m.group(1)) and re.search(r"right:\s*0", m.group(1)) and "background" in m.group(1)

@@ -65,14 +65,14 @@
             SG.el("span", { class: "badge " + (w.enabled ? "online" : "stale"), text: w.enabled ? "enabled" : "disabled" })),
       SG.el("div", { class: "muted", text: w.events.join(", ") }),
       SG.el("div", { class: "actions" },
-        btn("play", "Send a test event to " + SG.clean(w.url), "default", function () {
+        btn("zap", "Send a test event to " + SG.clean(w.url), "default", function () {
           SG.api("POST", "/api/v1/webhooks/" + w.id + "/test", {}).then(function (r) {
             if (r.ok) { SG.flash("Test event queued.", "ok"); showLog(w); } else { SG.flash(SG.errorText(r)); }
           });
         }),
         btn("list", "Show deliveries for " + SG.clean(w.url), "default", function () { showLog(w); }),
         btn("edit", "Edit the webhook " + SG.clean(w.url), "default", function () { setEditing(w); }),
-        btn(w.enabled ? "ban" : "check", (w.enabled ? "Disable the webhook " : "Enable the webhook ") + SG.clean(w.url), "default", function () {
+        btn(w.enabled ? "pause" : "play", (w.enabled ? "Disable the webhook " : "Enable the webhook ") + SG.clean(w.url), "default", function () {
           SG.api("PATCH", "/api/v1/webhooks/" + w.id, { enabled: !w.enabled }).then(function (r) {
             if (!r.ok) { SG.flash(SG.errorText(r)); }
             load();

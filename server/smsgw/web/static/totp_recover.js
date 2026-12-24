@@ -4,7 +4,7 @@
   var token = document.getElementById("link-box").getAttribute("data-token");
   document.getElementById("recover-go").addEventListener("click", function (ev) {
     var btn = ev.currentTarget;
-    btn.disabled = true; SG.setBusy(btn, true);
+    btn.disabled = true; SG.setBusy(btn, true, "Turning off two-factor authentication and signing you in");
     SG.api("POST", "/api/v1/auth/totp/recover", { token: token }).then(function (res) {
       if (!res.ok) {
         btn.disabled = false; SG.setBusy(btn, false);

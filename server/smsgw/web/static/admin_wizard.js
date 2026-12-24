@@ -50,7 +50,7 @@
           li.classList.add(v.cls);
           li.classList.toggle("is-current", v.selected);
           var icon = li.querySelector(".setup-icon");
-          if (icon) { icon.textContent = v.icon; icon.setAttribute("aria-hidden", "true"); }
+          if (icon) { window.SG.clear(icon); icon.appendChild(window.SG.icon(v.icon)); icon.setAttribute("aria-hidden", "true"); }
           var st = li.querySelector(".wizard-status");
           if (st) { st.textContent = v.label; }
         }

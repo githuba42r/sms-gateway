@@ -35,10 +35,10 @@
           var n = window.prompt("New device name", SG.clean(d.name));
           if (n && n.trim()) { call("PATCH", "/api/v1/devices/" + d.id, { name: n.trim() }, "Renamed."); }
         }),
-        d.is_default ? null : act("check", "Make " + SG.clean(d.name) + " the default device", "default", function () {
+        d.is_default ? null : act("star", "Make " + SG.clean(d.name) + " the default device", "default", function () {
           call("PUT", "/api/v1/account/default-device", { device_id: d.id }, "Default device set.");
         }),
-        act("play", "Probe " + SG.clean(d.name) + " (ask the phone to answer)", "default", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
+        act("activity", "Probe " + SG.clean(d.name) + " (ask the phone to answer)", "default", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
         act("refresh", "Resync " + SG.clean(d.name), "default", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
         act("unlink", "Unpair " + SG.clean(d.name), "danger", function () {
           if (window.confirm("Unpair " + SG.clean(d.name) + "? Queued messages for it will fail.")) {

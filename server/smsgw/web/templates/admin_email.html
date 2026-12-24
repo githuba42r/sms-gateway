@@ -31,7 +31,7 @@
   </div>
   <p class="muted" id="pw-state"></p>
   <label class="inline"><input type="checkbox" id="pw-clear"> Clear the stored password on save</label>
-  <div class="actions">{{ icon_button("mail-save", "save", "Save email settings", kind="primary", type="submit") }}
+  <div class="actions">{{ icon_button("mail-save", "save", "Save email settings", kind="primary", type="submit", text="Save email settings") }}
   {{ icon_button("mail-reset", "trash", "Remove saved email settings and use the environment instead", kind="danger") }}</div>
 </form>
 {% call more() %}
@@ -45,7 +45,7 @@
 <p class="purpose"><strong>What it is for:</strong> proving the settings work: the server sends one message to an address you choose.</p>
 <form id="test-form">
   <label>Send to <input name="to" type="email" autocomplete="off" required></label>
-  {{ icon_button("test-send", "send", "Send a test email", kind="primary", type="submit") }}
+  {{ icon_button("test-send", "send", "Send a test email", kind="primary", type="submit", text="Send a test email") }}
 </form>
 <p class="done-when" role="status" aria-live="polite">You're done when: the test email arrives in that mailbox (check the spam folder if it does not).</p>
 {% endcall %}

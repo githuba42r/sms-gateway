@@ -7,22 +7,22 @@ const item = (kind, state, extra) => Object.assign({ id: "push", title: "Push", 
 
 test("required + complete is green with a tick", () => {
   const v = S.view(item("required", "complete"));
-  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "✓", "Complete"]);
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "circle-check", "Complete"]);
 });
 
 test("required + todo is red with a cross", () => {
   const v = S.view(item("required", "todo"));
-  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-todo", "✗", "Needs setup"]);
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-todo", "circle-x", "Needs setup"]);
 });
 
 test("optional + todo is blue with a different icon", () => {
   const v = S.view(item("optional", "todo"));
-  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-optional", "◇", "Optional"]);
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-optional", "circle-dashed", "Optional"]);
 });
 
 test("optional + complete is green with a tick, labelled optional", () => {
   const v = S.view(item("optional", "complete"));
-  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "✓", "Complete (optional)"]);
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "circle-check", "Complete (optional)"]);
 });
 
 test("the three icon shapes and the four labels are all distinct (never colour only)", () => {
@@ -39,7 +39,7 @@ test("accessible name is the state label (the unused cardAria is gone)", () => {
 
 test("info items (admin, local sign-in) show as complete and never read optional or required", () => {
   const v = S.view(item("info", "complete"));
-  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "✓", "Complete"]);
+  assert.deepStrictEqual([v.cls, v.icon, v.label], ["is-complete", "circle-check", "Complete"]);
 });
 
 test("a visible label means the icon is hidden from assistive tech (no 'Complete Complete')", () => {
@@ -79,4 +79,15 @@ test("fresh server: informational items are excluded, '0 of 2 required steps com
     item("optional", "todo", { id: "authentication" }), item("info", "complete", { id: "local-signin" })];
   const s = S.summary(items);
   assert.deepStrictEqual([s.requiredDone, s.requiredTotal, s.text], [0, 2, "0 of 2 required steps complete"]);
+});
+
+// Task 35: the indicator glyphs are sprite icons (shape differs per state, so colour is never the only cue)
+test("every state has its own sprite icon, all in the sprite", () => {
+  const I = require(path.join(__dirname, "../../../smsgw/web/static/icons.js"));
+  const icons = [
+    S.view({ kind: "required", state: "complete" }).icon, S.view({ kind: "required", state: "todo" }).icon,
+    S.view({ kind: "optional", state: "todo" }).icon, S.view(null).icon,
+  ];
+  assert.strictEqual(new Set(icons).size, 4);
+  for (const n of icons) { assert.ok(I.hasIcon(n), n); }
 });

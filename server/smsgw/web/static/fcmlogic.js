@@ -32,7 +32,7 @@
       v.summary = s.configured ? "Service account loaded from the server's FCM_SERVICE_ACCOUNT file — project " + v.projectId
         : "The server's FCM_SERVICE_ACCOUNT file cannot be used";
     } else if (!s.configured) {
-      v.summary = "A service account is stored (encrypted) but cannot be used" + stored + ". Press Reset service-account key, confirm, then add the key again.";
+      v.summary = "A service account is stored (encrypted) but cannot be used" + stored + ". Press the red trash-can button (Reset service-account key), confirm, then add the key again.";
     } else {
       v.summary = "Service account stored (encrypted) — project " + v.projectId + stored;
     }

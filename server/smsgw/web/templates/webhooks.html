@@ -20,7 +20,7 @@
 <div id="secret-box" class="notice" hidden>
   <p>Signing secret. It is shown only once: copy it now.</p>
   <code id="secret"></code> {{ icon_button("copy-secret", "copy", "Copy to the clipboard") }}
-  {{ icon_button("done-secret", "check", "Done: clear the secret from this page") }}
+  <div class="secret-erase">{{ icon_button("done-secret", "eye-off", "Done, clear it from this page", kind="danger", text="Done, clear it") }}</div>
 </div>
 </section>
 <section class="card"><h2>Your webhooks</h2><div id="hooks"></div><p id="hooks-empty" class="muted" hidden>None yet.</p></section>

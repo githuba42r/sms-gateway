@@ -45,7 +45,7 @@
 </div>
 {% if google %}
 <p class="sep" id="google-sep">or sign in with Google</p>
-<p class="center">{{ icon_button("google-signin", "google", "Sign in with Google") }}</p>
+<p class="center">{{ icon_button("google-signin", "google", "Sign in with Google", text="Google", extra_attrs={"aria-describedby": "google-sep"}) }}</p>
 {% endif %}
 {% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
 </section>
