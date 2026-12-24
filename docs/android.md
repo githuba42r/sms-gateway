@@ -129,3 +129,69 @@ paired server on behalf of the old one. (Limit counters are kept.)
 3. Queue a message to a number starting `+1900...` (use a number you control only if you turn the premium block off; with it on it must fail `limit_exceeded` without any SMS leaving the phone).
 4. Force-stop the app in the middle of a send (large multi-part message): afterwards the job ends `unknown` on the server within about 2 minutes, and the phone does not resend it.
 5. Send to a number that is switched off or invalid at the carrier: the job ends `delivered` only with a real delivery report; a permanent-failure report shows `failed` with `delivery_failed`.
+
+## Heartbeat, probe, settings and setup checklist (Task 18)
+
+### Heartbeat and its interval
+
+The phone reports to the server with `POST /api/v1/device/heartbeat` (signed with the device key, like every device call). Each run
+does, in this order: (1) compares the live FCM token with the registered one and updates the server if it changed, (2) flushes pending
+job reports, (3) sends the heartbeat, (4) records the result for the Settings screen. The body carries `battery` (0 to 100, omitted if
+unreadable), `network` (`wifi`, `cellular`, `ethernet` or `none`), `app_version` (the version shown at the bottom of the app, for
+example `0.1.1-rc.12`), `unrestricted_battery`, `interval_s` and `sims`. The SIM list is sent only when the Phone permission is granted;
+without it `sims` is omitted so the server keeps the SIMs it already has. "Charging" is shown on the phone only.
+
+Schedule: periodic unique work `heartbeat` plus one-time expedited work `heartbeat-now` (on a doorbell `ping`, when the app starts, right
+after pairing and when you press **Send heartbeat now**). The interval is the **phone's** setting (Settings, "How often to check in":
+15 min, 30 min, 1 h (default), 3 h, 6 h, 24 h). Android's background scheduler cannot go below 15 minutes, so the setting is clamped
+to 900 to 86400 seconds; exact alarms are not used, so Android may run a check-in a little late while the phone is dozing. The
+interval the server replies with is ignored. Errors: network or 5xx retry with backoff (at most 6 attempts per run), 429 waits for
+the server's `Retry-After` (30 s to 1 h), 401 is shown as "The server rejected this phone" and is not retried (check the phone's date
+and time, then the Devices page), other 4xx are shown and not retried.
+
+### Ping (Probe)
+
+The Probe button on the web Devices page sends an FCM `ping`. The phone answers by running `heartbeat-now` immediately. Expect the
+status to turn **online** and Battery, Network and App version to fill in within about 15 seconds of pressing Probe (the server waits 60
+seconds before it calls the phone unreachable). If a probe is already being answered, one more heartbeat follows so a probe that
+arrives mid-run is never missed.
+
+### Setup checklist
+
+Paired screen, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
+Send SMS, Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
+"Unrestricted" (opens App info; go to Battery and choose Unrestricted; the app does not use the one-tap battery prompt), and guidance
+for **restricted settings**. A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
+screen says "All set".
+
+Restricted settings (sideloaded app, Android 13+): App info, three-dot menu (top right), **Allow restricted settings**, then allow the
+permission. On Android 15 the menu item can be missing or greyed out while Enhanced Confirmation is active for the app that installed
+this one (a browser or file manager); open that installer app's App info, allow restricted settings or turn Enhanced Confirmation off
+there, then return. If the menu item is missing on Android 13 or 14 the block is not active.
+
+### What the web Devices page fields mean
+
+- **Status**: `online` = a heartbeat arrived within 2x the phone's interval; `stale` = none for longer than that; `unreachable` = a
+  Probe got no heartbeat within 60 seconds; `unregistered` = Google says the push token is gone (the phone repairs it itself on its
+  next check-in); `revoked` = unpaired.
+- **Last heartbeat**: when the server last heard from the phone. **Battery / Network / App version**: from that heartbeat.
+- **Unrestricted battery**: yes only if battery optimisation is off for the app **and** the app is not background-restricted.
+- **SIMs**: the list from the last heartbeat; your choice of default SIM is kept while that SIM still exists.
+
+### Manual steps after installing this version
+
+1. Open the app, tap **Setup checklist** and grant what is listed (Send SMS, Phone access, Notifications, then set Battery to Unrestricted).
+2. Open Heartbeat settings and press **Send heartbeat now**: "Last heartbeat" should say OK within a few seconds.
+3. On the web Devices page press **Probe**: within about 15 seconds the status is online and Battery, Network and App version are filled in.
+
+### Troubleshooting: status stale or unreachable
+
+1. Open the app: Heartbeat settings, "Last heartbeat". "Could not reach the server" means no connection from the phone or a wrong server
+   URL; "rejected (401)" means the phone's clock is wrong (set date and time to automatic) or the device was removed on the server, in
+   which case unpair and pair again.
+2. Setup checklist: Battery must be Unrestricted, or Android may skip check-ins for hours. On some phones also remove the app from
+   "Sleeping apps" or "Deep sleeping apps".
+3. Press **Send heartbeat now**. If this works but the periodic ones do not, the OS is deferring them: lower the interval or fix the
+   battery setting.
+4. A phone that was force-stopped does not run anything (including push) until you open the app once.
+5. After an app update that reports "secure storage was reset", the phone is unpaired: pair it again.
