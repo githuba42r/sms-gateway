@@ -95,6 +95,35 @@ fails the build if a release APK or AAB mentions the debug-only probes (`DebugDo
 `DebugHeartbeatReceiver`, `GwProbe`). R8 minification is enabled for release with keep rules in
 `android/app/proguard-rules.pro`.
 
+## Navigation: main screen and settings pages (Task 44)
+
+Once paired, the app opens on a deliberately small **main screen**; everything else is behind the hamburger (**Menu**) in the
+top bar, which opens a drawer of settings pages. Each page is its own screen with a back arrow; Android Back also returns.
+The open page survives rotation and process death. Before pairing, the pairing screens (scan QR, host and code, confirm) are unchanged.
+
+**Main screen** shows only:
+- **Connection**: *Connected* (the last heartbeat succeeded and is not older than two intervals plus 15 minutes), *Not connected*
+  (no heartbeat yet, a network or server error, or too old) or *Pairing needs attention* (the server answered 401, or secure storage
+  is unavailable, or the pairing was reset).
+- **Last message**: direction (Sent), a short status (sending, sent to the network, delivered, failed) and the time, relative and
+  absolute; "No messages yet" if none.
+- **Last ping**: when the server last accepted a heartbeat (relative and absolute); "Never" if none. Failed attempts do not move it.
+- One compact red banner when something needs action (pairing invalid / check the clock, storage unavailable, pairing reset,
+  limits storage unavailable or reset). Only the most important one shows.
+
+**Menu pages** (the list is data in `ui/SettingsNav.kt`; a new page, such as Contacts in Task 42, is one entry there):
+1. **Setup checklist**: permissions and battery, as before.
+2. **Heartbeat and status**: interval, Send heartbeat now, last result, battery / network / charging, what the server was last told, reported SIMs.
+3. **Sending limits**: the phone-local limits, usage and last refused job.
+4. **Server and pairing**: host, account, server URL (read only), **Ping and verify**, and **Unpair** (with its confirmation).
+5. **About and diagnostics**: app version (with `-rc.N`), build type, privacy notes, where the docs are, last doorbell, last job, last error. No secrets.
+
+**Ping and verify** runs a push-token sync and a heartbeat right now and shows four checks, each Pass / Fail / Not checked with a hint:
+server reachable; this phone is still paired (the signed heartbeat is accepted); phone clock correct (compared with the server's
+`server_time`, within 5 minutes); push token in sync. A 401 is reported as "not paired" with the clock as the first thing to check,
+because clock skew also causes 401. The button never unpairs or wipes anything. The page shows no account name because the server does not
+send one to the phone (register returns only the device id and keys); showing it would need the server to add e.g. a masked `account` to the register and heartbeat responses.
+
 ## Receiving and sending (what the phone does, and what you will see)
 
 The doorbell is an encrypted FCM data message (sender id must equal the paired project's, otherwise it is dropped). A valid one is
@@ -126,7 +155,7 @@ run finds a marker of a **dead** run: the SMS may or may not have left, so the p
 expire sweep turns the lapsed lease into **`unknown`** within 120 s ("may or may not have been sent"). You decide whether to resend;
 the phone will not. Markers of the *current* process run belong to a live worker and are left alone.
 
-### Phone-local limits (Settings section of the app, paired screen)
+### Phone-local limits (Menu, Sending limits)
 
 Counted on the phone in its encrypted store; **the server cannot read or change them**. Defaults: 60 sends per hour and 300 per day
 (sliding windows, configurable 1 to 1000 and 1 to 5000), at most **12 SMS parts** per message (fixed; emoji and non-Latin text need
@@ -186,7 +215,7 @@ arrives mid-run is never missed.
 
 ### Setup checklist
 
-Paired screen, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
+Menu, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
 Send SMS, Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
 "Unrestricted" (opens App info; go to Battery and choose Unrestricted; the app does not use the one-tap battery prompt), and guidance
 for **restricted settings**. A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
@@ -209,12 +238,12 @@ there, then return. If the menu item is missing on Android 13 or 14 the block is
 ### Manual steps after installing this version
 
 1. Open the app, tap **Setup checklist** and grant what is listed (Send SMS, Phone access, Notifications, then set Battery to Unrestricted).
-2. Open Heartbeat settings and press **Send heartbeat now**: "Last heartbeat" should say OK within a few seconds.
+2. Open Menu, Heartbeat and status, and press **Send heartbeat now**: "Last heartbeat" should say OK within a few seconds.
 3. On the web Devices page press **Probe**: within about 15 seconds the status is online and Battery, Network and App version are filled in.
 
 ### Troubleshooting: status stale or unreachable
 
-1. Open the app: Heartbeat settings, "Last heartbeat". "Could not reach the server" means no connection from the phone or a wrong server
+1. Open the app: Menu, Heartbeat and status, "Last heartbeat" (or Server and pairing, **Ping and verify**). "Could not reach the server" means no connection from the phone or a wrong server
    URL; "rejected (401)" means the phone's clock is wrong (set date and time to automatic) or the device was removed on the server, in
    which case unpair and pair again.
 2. Setup checklist: Battery must be Unrestricted, or Android may skip check-ins for hours. On some phones also remove the app from

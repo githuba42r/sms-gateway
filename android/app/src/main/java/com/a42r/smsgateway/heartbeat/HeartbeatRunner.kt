@@ -49,7 +49,7 @@ class HeartbeatRunner(
 
         return when (out) {
             is HeartbeatOutcome.Ok -> {
-                store.saveSent(payload); record(HeartbeatResult.Kind.Ok, 200)
+                store.saveSent(payload); out.serverTime?.let { store.saveClockSkew(it * 1000 - now()) }; record(HeartbeatResult.Kind.Ok, 200)
                 Log.i(TAG, "heartbeat ok (server echoed interval ${out.serverIntervalS}, ignored)")
                 RunOutcome.Done
             }

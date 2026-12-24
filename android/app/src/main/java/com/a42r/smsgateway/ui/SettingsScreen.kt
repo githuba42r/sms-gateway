@@ -83,11 +83,10 @@ fun LocalStatusRows(ui: HeartbeatUi) {
 }
 
 @Composable
-fun SettingsScreen(ui: HeartbeatUi, serverUrl: String, onInterval: (Int) -> Unit, onSendNow: () -> Unit, onBack: () -> Unit) {
+fun HeartbeatSettingsBody(ui: HeartbeatUi, onInterval: (Int) -> Unit, onSendNow: () -> Unit) {
     var requested by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(onClick = onBack, modifier = Modifier.testTag("settings_back")) { Text(stringResource(R.string.back)) }
-        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleLarge)
+        LocalStatusRows(ui)
         Text(stringResource(R.string.settings_intro), style = MaterialTheme.typography.bodySmall)
 
         Text(stringResource(R.string.settings_interval_title), style = MaterialTheme.typography.titleMedium)
@@ -117,10 +116,13 @@ fun SettingsScreen(ui: HeartbeatUi, serverUrl: String, onInterval: (Int) -> Unit
             Text(stringResource(R.string.settings_sent_network, networkLabel(s.network)))
         }
 
-        Column {
-            Text(stringResource(R.string.settings_server), style = MaterialTheme.typography.labelMedium)
-            Text(serverUrl)
-        }
+    }
+}
+
+/** SIMs as last reported to the server (labels and last four digits only) and where to choose the default. */
+@Composable
+fun ReportedSims(ui: HeartbeatUi) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.settings_sims_title), style = MaterialTheme.typography.titleMedium)
         val sims = ui.sent?.sims.orEmpty()
         if (sims.isEmpty()) Text(stringResource(R.string.settings_sims_none), style = MaterialTheme.typography.bodySmall)

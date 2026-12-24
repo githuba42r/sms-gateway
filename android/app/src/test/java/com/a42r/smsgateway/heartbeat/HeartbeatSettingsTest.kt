@@ -67,3 +67,22 @@ class HeartbeatStoreTest {
 
     @Test fun nothingRecordedYet() { assertEquals(null, store.lastResult()); assertEquals(null, store.lastSent()); assertEquals(null, store.lastAttemptMs()) }
 }
+
+class HeartbeatStoreLastOkTest {
+    private val store = HeartbeatStore(MemoryKv())
+
+    @Test fun lastOkOnlyAdvancesOnSuccess() {
+        assertEquals(null, store.lastOkMs())
+        store.record(HeartbeatResult(1_000, HeartbeatResult.Kind.Ok, 200)); assertEquals(1_000L, store.lastOkMs())
+        store.record(HeartbeatResult(2_000, HeartbeatResult.Kind.Network, null)); assertEquals(1_000L, store.lastOkMs())
+        store.record(HeartbeatResult(3_000, HeartbeatResult.Kind.Ok, 200)); assertEquals(3_000L, store.lastOkMs())
+    }
+}
+
+class HeartbeatStoreSkewTest {
+    @Test fun clockSkewRoundTrips() {
+        val store = HeartbeatStore(MemoryKv())
+        assertEquals(null, store.clockSkewMs())
+        store.saveClockSkew(-4_200); assertEquals(-4_200L, store.clockSkewMs())
+    }
+}

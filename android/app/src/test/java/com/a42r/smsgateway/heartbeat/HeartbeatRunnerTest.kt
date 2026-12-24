@@ -26,6 +26,12 @@ class HeartbeatRunnerTest {
         api = api, collector = HeartbeatCollector(src, FakeSims()) { interval }, store = store, now = { 42_000L },
     )
 
+    @Test fun successRecordsTheServerClockSkew() = runTest {
+        api.heartbeatResult = HeartbeatOutcome.Ok(45L, 3600)          // server_time is in seconds; the phone says 42 s
+        runner.run(0)
+        assertEquals(3_000L, store.clockSkewMs())
+    }
+
     @Test fun successWritesLastResultAndSnapshot() = runTest {
         assertEquals(RunOutcome.Done, runner.run(0))
         val r = store.lastResult()!!

@@ -76,4 +76,105 @@
     <string name="step_restricted_body">Apps installed outside the Play Store are blocked from some permissions on Android 13 and newer. To lift the block: 1. Open App info for SMS Gateway. 2. Tap the three-dot menu at the top right. 3. Choose Allow restricted settings (Android asks for your screen lock). 4. Come back here and allow the permission. If the menu item is missing the block is not active. On Android 15 the menu item can stay greyed out or missing while Enhanced Confirmation is on for the installer; turn that off for the app you installed it with (for example Files or your browser) in its App info, then try again.</string>
     <string name="step_open_app_info">Open App info</string>
     <string name="step_denied_hint">Android will not show the permission dialog again. Open App info, Permissions, and allow it there.</string>
+
+    <!-- Main screen -->
+    <string name="menu">Menu</string>
+    <string name="menu_drawer_title">Settings</string>
+    <string name="conn_label">Connection</string>
+    <string name="conn_connected">Connected</string>
+    <string name="conn_not_connected">Not connected</string>
+    <string name="conn_attention">Pairing needs attention</string>
+    <string name="main_last_message">Last message</string>
+    <string name="main_no_messages">No messages yet</string>
+    <string name="main_last_ping">Last ping</string>
+    <string name="main_never">Never</string>
+    <string name="dir_sent">Sent</string>
+    <string name="dir_received">Received</string>
+    <string name="msg_sending">sending</string>
+    <string name="msg_sent">sent to the network</string>
+    <string name="msg_delivered">delivered</string>
+    <string name="msg_failed">failed</string>
+    <string name="msg_unknown">status unknown</string>
+    <string name="msg_line">%1$s, %2$s</string>
+    <string name="time_just_now">just now</string>
+    <plurals name="time_minutes_ago"><item quantity="one">%1$d minute ago</item><item quantity="other">%1$d minutes ago</item></plurals>
+    <plurals name="time_hours_ago"><item quantity="one">%1$d hour ago</item><item quantity="other">%1$d hours ago</item></plurals>
+    <plurals name="time_days_ago"><item quantity="one">%1$d day ago</item><item quantity="other">%1$d days ago</item></plurals>
+    <string name="time_with_relative">%1$s (%2$s)</string>
+    <string name="attn_invalid">The server rejected this phone (401). Check the phone\'s date and time are set automatically (a clock more than 5 minutes off is rejected). If the clock is right, the device was removed or blocked on the server: open Settings, Server and pairing, and pair again.</string>
+    <string name="attn_storage">Secure storage on this phone cannot be opened right now (the phone may still be starting up). Nothing was deleted. Wait a minute and reopen the app.</string>
+    <string name="attn_reset">This phone\'s pairing was reset on %1$s: its encrypted storage could not be read. Nothing on the server was changed. Remove the old device in the web UI (Devices) and pair again.</string>
+    <string name="attn_limits_unavailable">The sending limits storage cannot be opened right now, so every send is refused until it can. Nothing was deleted. See Settings, Sending limits.</string>
+    <string name="attn_limits_reset">Your sending limits were reset to the defaults on %1$s. Check them in Settings, Sending limits.</string>
+
+    <!-- Settings pages -->
+    <string name="page_setup">Setup checklist</string>
+    <string name="page_heartbeat">Heartbeat and status</string>
+    <string name="page_limits">Sending limits</string>
+    <string name="page_server">Server and pairing</string>
+    <string name="page_about">About and diagnostics</string>
+    <string name="page_opened">%1$s page</string>
+
+    <!-- Sending limits page -->
+    <string name="limits_reset">Your sending limits were reset to the defaults on %1$s because their encrypted storage could not be read. Check them and save again.</string>
+    <string name="limits_unavailable">The limits storage cannot be opened right now, so every send is refused until it can. Nothing was deleted.</string>
+    <string name="limits_intro">These limits protect you if the server is ever compromised. Only this phone can change them. Messages over a limit are not sent and are reported as failed (limit_exceeded). Max %1$d SMS parts per message (fixed).</string>
+    <string name="limits_used">Used</string>
+    <string name="limits_used_value">%1$d in the last hour, %2$d in the last 24 hours</string>
+    <string name="limits_per_hour">Max sends per hour</string>
+    <string name="limits_per_day">Max sends per day</string>
+    <string name="limits_premium">Block premium-rate and shared-cost numbers</string>
+    <string name="limits_country">Only numbers in my SIM\'s country</string>
+    <string name="limits_save">Save limits</string>
+    <string name="limits_last_refused">Last job refused by a limit: %1$s</string>
+    <string name="limits_last_refused_at">Last job refused by a limit: %1$s at %2$s</string>
+    <string name="limit_hour">hourly limit reached</string>
+    <string name="limit_day">daily limit reached</string>
+    <string name="limit_parts">message needs more than %1$d SMS parts</string>
+    <string name="limit_premium">premium-rate or shared-cost number</string>
+    <string name="limit_country">number is outside your SIM\'s country</string>
+    <string name="limit_country_unknown">SIM country unknown (the country limit is on)</string>
+
+    <!-- Server and pairing page -->
+    <string name="server_host">Host</string>
+    <string name="server_account">Account</string>
+    <string name="server_account_unknown">Not shared with the phone by the server</string>
+    <string name="server_url">Server URL (read only)</string>
+    <string name="verify_button">Ping and verify</string>
+    <string name="verify_running">Checking with the server…</string>
+    <string name="verify_title">Verification result</string>
+    <string name="verify_at">Checked %1$s</string>
+    <string name="verify_pass">Pass</string>
+    <string name="verify_fail">Fail</string>
+    <string name="verify_unknown">Not checked</string>
+    <string name="verify_reachable">Server reachable</string>
+    <string name="verify_registered">This phone is still paired</string>
+    <string name="verify_clock">Phone clock correct</string>
+    <string name="verify_push">Push token in sync</string>
+    <string name="verify_item">%1$s: %2$s</string>
+    <string name="hint_check_connection">The server did not answer. Check the phone\'s internet connection and that the server is running, then try again.</string>
+    <string name="hint_check_clock_repair">The server refused this phone (401). First make sure the phone\'s date and time are set automatically (a clock more than 5 minutes off is refused), then verify again. Nothing was changed on the phone. If it still fails, the device was removed or blocked on the server: unpair here and pair again.</string>
+    <string name="hint_try_again">The server answered with an error, so pairing could not be confirmed. Try again in a little while.</string>
+    <string name="hint_fix_clock">The phone\'s clock differs from the server\'s by more than 5 minutes. Turn on automatic date and time in the phone\'s settings.</string>
+    <string name="hint_push_retry">The push token could not be read or sent. Check Google Play services and the connection, then try again. Heartbeats still work without it.</string>
+    <string name="hint_push_rejected">The server refused this phone\'s push token. Pairing again on this phone gives a fresh one.</string>
+    <string name="hint_not_checked">Could not be checked this time because an earlier step failed.</string>
+    <string name="unpair">Unpair</string>
+    <string name="unpair_title">Unpair this phone?</string>
+    <string name="unpair_body">Removes the pairing, device key and push token from this phone. Also remove the device in the web UI.</string>
+    <string name="cancel">Cancel</string>
+
+    <!-- About and diagnostics page -->
+    <string name="about_version">App version</string>
+    <string name="about_build_type">Build type</string>
+    <string name="about_privacy_title">Privacy</string>
+    <string name="about_privacy_body">This phone sends text messages only when your own server asks it to, and tells that server its battery level, network type and SIM labels with the last four digits of each number. Message contents and full phone numbers are not stored in this app\'s status. Secrets (device key, push token, pairing data) are kept in encrypted storage and are never shown here.</string>
+    <string name="about_docs_title">Documentation</string>
+    <string name="about_docs_body">See docs/android.md in the SMS Gateway project for setup, troubleshooting and what each setting does.</string>
+    <string name="diag_title">Diagnostics</string>
+    <string name="diag_last_doorbell">Last doorbell</string>
+    <string name="diag_last_job">Last job</string>
+    <string name="diag_last_error">Last error</string>
+    <string name="diag_none">none</string>
+    <string name="diag_job_line">%1$s at %2$s</string>
 </resources>

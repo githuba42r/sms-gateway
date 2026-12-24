@@ -21,9 +21,10 @@ import javax.inject.Inject
 data class HeartbeatUi(
     val intervalS: Int, val last: HeartbeatResult?, val sent: SentSnapshot?, val local: LocalStatus,
     val batteryUnrestricted: Boolean,
+    val lastOkMs: Long? = null,
 )
 
-/** Heartbeat settings/status for the Paired and Settings screens, and the data the setup checklist needs from the system. */
+/** Heartbeat settings/status for the main screen and the settings pages, and the data the setup checklist needs from the system. */
 @HiltViewModel
 class HeartbeatViewModel @Inject constructor(
     private val settings: HeartbeatSettings,
@@ -37,7 +38,7 @@ class HeartbeatViewModel @Inject constructor(
     val ui: StateFlow<HeartbeatUi> = _ui.asStateFlow()
 
     private fun read() = HeartbeatUi(settings.intervalS, store.lastResult(), store.lastSent(), collector.local(),
-        sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted())
+        sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted(), store.lastOkMs())
 
     /** onResume and after the user acts. */
     fun refresh() { _ui.value = read() }

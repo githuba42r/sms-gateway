@@ -59,13 +59,21 @@ class HeartbeatStore(private val kv: KeyValueStore, private val nowMs: () -> Lon
     fun record(r: HeartbeatResult) {
         kv.put("hb_time", r.timeMs.toString()); kv.put("hb_kind", r.kind.name)
         if (r.http != null) kv.put("hb_http", r.http.toString()) else kv.remove("hb_http")
+        if (r.kind == HeartbeatResult.Kind.Ok) kv.put("hb_ok_time", r.timeMs.toString())
     }
+
+    /** Time of the last heartbeat the server accepted (the main screen's "last ping"); failures do not move it. */
+    fun lastOkMs(): Long? = kv.get("hb_ok_time")?.toLongOrNull()
 
     fun lastResult(): HeartbeatResult? {
         val t = kv.get("hb_time")?.toLongOrNull() ?: return null
         val k = runCatching { HeartbeatResult.Kind.valueOf(kv.get("hb_kind").orEmpty()) }.getOrNull() ?: return null
         return HeartbeatResult(t, k, kv.get("hb_http")?.toIntOrNull())
     }
+
+    /** Server clock minus phone clock at the last accepted heartbeat (server_time is whole seconds). */
+    fun saveClockSkew(ms: Long) = kv.put("hb_skew_ms", ms.toString())
+    fun clockSkewMs(): Long? = kv.get("hb_skew_ms")?.toLongOrNull()
 
     fun lastAttemptMs(): Long? = kv.get("hb_time")?.toLongOrNull()
 

@@ -47,7 +47,7 @@ internal fun openAppInfoSettings(c: Context) {
 
 /** Live status of every setup step with one action each. Task 17 appends rows through [Checklist.build]'s `extraRows`. */
 @Composable
-fun OnboardingScreen(hvm: HeartbeatViewModel, onBack: () -> Unit) {
+fun OnboardingScreen(hvm: HeartbeatViewModel) {
     val context = LocalContext.current
     val activity = context as? Activity
     val ui by hvm.ui.collectAsStateWithLifecycle()
@@ -74,8 +74,6 @@ fun OnboardingScreen(hvm: HeartbeatViewModel, onBack: () -> Unit) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("notifications"); tick++ }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        OutlinedButton(onClick = onBack, modifier = Modifier.testTag("setup_back")) { Text(stringResource(R.string.back)) }
-        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.titleLarge)
         Text(
             stringResource(if (checklist.allSet) R.string.setup_all_set else R.string.setup_todo),
             color = if (checklist.allSet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
