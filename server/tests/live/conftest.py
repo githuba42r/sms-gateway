@@ -42,7 +42,8 @@ class Sse:
         return True
 
     def events(self, name=None):
-        return [f for f in self.frames if f["event"] and (name is None or f["event"] == name)]
+        """Typed events; ``ping`` (Task 50 health beat) only when asked for by name."""
+        return [f for f in self.frames if f["event"] and (f["event"] == name if name else f["event"] != "ping")]
 
     def until(self, pred, timeout=3.0) -> bool:
         """Reads until pred(self) is true; False on timeout or end of stream."""

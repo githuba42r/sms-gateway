@@ -92,6 +92,7 @@ matter on day one:
 | `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
 | `SMTP_*` | unset | See the SMTP section. |
 | `WAITRESS_THREADS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ACCOUNT` | `32`, `16`, `6` | Live updates (see *Live updates* below). Every open browser tab holds one live-update stream, and each stream holds one server worker thread; beyond the caps a new stream gets `429` and that tab falls back to polling. `WAITRESS_THREADS` must be at least `SSE_MAX_STREAMS + 8` (checked at start) so ordinary requests always find a free thread. `SSE_MAX_STREAMS=0` switches live updates off. |
+| `SSE_KEEPALIVE_S`, `SSE_MAX_STREAM_S` | `10`, `1800` | Live updates: a `ping` event (and keepalive comment) every `SSE_KEEPALIVE_S` seconds while a stream is idle (1-25; pages count a stream silent for 30 s as down), and the longest a stream stays open before the server ends it and the browser reconnects and resumes (`0` = no limit). |
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
 claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows the **Google** button
@@ -145,13 +146,14 @@ is removed, contacts finish syncing, a message arrives or a send changes state. 
 text, numbers, contacts, codes or credentials); the page re-fetches through the normal API. The proxy needs, for that path only:
 
 - **nginx**: `location = /api/v1/events { proxy_pass ...; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_buffering off; proxy_cache off; gzip off; proxy_read_timeout 300s; }`
-  (any `proxy_read_timeout` of 120 s or more works: the app writes a keepalive comment every 15 s). The app also sends
-  `X-Accel-Buffering: no` and `Cache-Control: no-store, no-transform`.
+  (any `proxy_read_timeout` of 60 s or more works: the app writes a keepalive comment and a `ping` event every 10 s). The app
+  also sends `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-store, no-transform`.
 - **Caddy**: `reverse_proxy ... { flush_interval -1 }` for that path and no compression (`request_header @events -Accept-Encoding`
   in front of `encode`); see the full Caddyfile.
 - **Cloudflare** (proxied DNS): works as is. It does not buffer `text/event-stream`, `no-transform` keeps it from compressing the
-  stream, and its 100-second idle timeout never fires because of the 15-second keepalive. Do not put a Cloudflare Worker or a
-  cache rule on `/api/v1/events`.
+  stream, and its 100-second idle timeout never fires because of the 10-second keepalive. Do not put a Cloudflare Worker or a
+  cache rule on `/api/v1/events`. (Field report, Task 50: behind a Cloudflare Tunnel the stream did not stay up for every
+  browser; the page then keeps working through polling, see *If live updates do not arrive* below.)
 - **Apache** (`mod_proxy_http`): `<Location /api/v1/events> SetEnv no-gzip 1 </Location>` and `ProxyPass ... flushpackets=on`.
 
 Behaviour worth knowing:
@@ -162,13 +164,43 @@ Behaviour worth knowing:
 - **Reconnects.** Every event has an `id`; a reconnecting browser sends the last one and gets what it missed from a small
   in-memory buffer (200 events per account), or a `resync` event (it then reloads what it shows) when the gap cannot be filled.
 - **One process only.** Events are in-process: run ONE server process (the default) if you want every change to show at once.
-  With several processes behind a load balancer a tab only sees changes made through its own process; the pages keep a slow
-  60-second safety poll, so they still catch up.
+  With several processes behind a load balancer a tab only sees changes made through its own process; the pages keep a
+  safety poll (60 s while the stream is healthy, 15 s while it is not), so they still catch up.
 - **Authorisation.** A browser session or an API token with scope `read` (a device-bound token only sees its device). An
   account that is blocked, disabled or deleted, or a revoked token, ends its streams within 15 seconds. Administrators have no
   event stream (`403`).
 - **Strict CSP unchanged.** The stream is same-origin, so the existing policy (`default-src 'self'`, which `connect-src` falls
   back to) already allows it.
+- **Health and tuning.** The stream starts with one ~2 KB chunk (padding that gets it past proxies that buffer small
+  responses) ending in a `ping` event, and sends `ping` again every `SSE_KEEPALIVE_S` (default 10) seconds while idle. A page
+  that received nothing for 30 s counts the stream as down; after 35 s of silence it reconnects (backoff 1 s doubling to 30 s,
+  with jitter; reset only once something really arrived). The server ends each stream after `SSE_MAX_STREAM_S` (default
+  1800 s, `0` = never); the browser reconnects and resumes from its last event id.
+
+#### If live updates do not arrive
+
+The pages do not depend on the stream: the **pairing panel also polls the code's status every 3 s** (`GET
+/api/v1/pairing/<id>`), so "Paired successfully" shows within a few seconds either way, and the **Devices list polls every 15 s
+while the stream is down** (every 60 s while it is healthy). So a broken stream costs speed, not function. To find out why it
+breaks:
+
+1. **Read the server log.** Every stream logs `live stream opened: account=<first 8 chars> ua=<browser family> resumed=yes|no`
+   and `live stream closed: account=... duration=<s> events=<n> reason=<reason>` (`client_disconnect`, `server_cap`,
+   `account_blocked`, `token_revoked`, `shutdown`). waitress additionally prints `Client disconnected while serving
+   /api/v1/events` for **every** client-side close: on its own that line is normal, only its frequency matters. Healthy: one
+   `opened` per open tab and long durations (up to `SSE_MAX_STREAM_S`). Broken: many short streams (`duration` of a few or
+   tens of seconds, `reason=client_disconnect`), or `opened` lines with nothing in between for minutes (the page backs off up
+   to 30 s between tries).
+2. **Test the chain with curl** from outside, with a signed-in session cookie copied from the browser:
+   `curl -N -H 'Cookie: session=...' https://<host>/api/v1/events`. Within a second you must see `retry: 3000`, a long blank
+   comment line, `: connected` and `event: ping`, then `: keepalive` + `event: ping` every 10 s. Nothing at first and then
+   everything at once means something buffers; a cut after a fixed time means an idle or response timeout.
+3. **Check each hop:** the proxy block for `/api/v1/events` above (buffering off, gzip off, read timeout >= 60 s; reload the
+   proxy after editing it); no compression of `text/event-stream` anywhere (`Content-Encoding` must be absent in the curl
+   headers, `curl -sD - -o /dev/null ...`); with Cloudflare: no Worker, cache rule, or "Rocket Loader"-style transformation on
+   the path, and for a Cloudflare Tunnel a current `cloudflared` (it must flush `text/event-stream` as it arrives).
+4. **Browser:** the stream is a single `events` request of type `eventsource` in the developer tools Network tab; its EventStream
+   pane shows the `ping` events every 10 s when it works.
 
 ### Full nginx example
 
@@ -286,10 +318,10 @@ server {
 
     # Live updates (Server-Sent Events, GET /api/v1/events): one long-lived response per open
     # browser tab. nginx must pass each event on at once (no buffering, no gzip) and must not
-    # close the stream while it is quiet: the app writes a keepalive comment every 15 s, so any
+    # close the stream while it is quiet: the app writes a keepalive + ping every 10 s, so any
     # read timeout well above that works. (The app also sends `X-Accel-Buffering: no`, which
     # nginx honours; the lines below make the block work on its own.) Cloudflare in front: leave
-    # the stream unbuffered there too; its 100 s idle limit is fine with the 15 s keepalive.
+    # the stream unbuffered there too; its 100 s idle limit is fine with the 10 s keepalive.
     location = /api/v1/events {
         proxy_pass http://127.0.0.1:8080;                          # same address as below
         proxy_http_version 1.1;

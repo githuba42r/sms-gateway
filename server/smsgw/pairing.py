@@ -8,7 +8,9 @@ import hmac
 import json
 import re
 import secrets
+import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 from urllib.parse import urlsplit
@@ -27,6 +29,7 @@ CODE_LEN = 8
 DEVICE_AUTH_PREFIX = "smsgwd_"
 MAX_SIMS = 8
 HARDWARE_ID_RE = re.compile(r"[0-9a-f]{64}")
+RESULTS_MAX = 512          # remembered pairing outcomes (pairing_id -> device), for GET /api/v1/pairing/<id>
 
 
 class PairingError(Exception):
@@ -136,6 +139,10 @@ class PairingService:
         self._pem = server_public_pem
         self._now = now
         self.live = None           # LiveHub (Task 48), attached by create_app
+        # Task 50: which device a code paired, for the panel's status poll. In-process and bounded: another worker
+        # process (or a restart) still answers `used` from the database, without the device details.
+        self._results: OrderedDict[str, tuple[str, str, str, bool]] = OrderedDict()
+        self._results_lock = threading.Lock()
 
     def _publish(self, account_id: str, event: str, data: dict, device_id: Optional[str] = None) -> None:
         if self.live is not None:
@@ -262,8 +269,40 @@ class PairingService:
             existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
         raise DeviceBlocked("device_blocked")  # pragma: no cover (three lost races in a row)
 
+    def status(self, account_id: str, pairing_id: str) -> Optional[dict[str, Any]]:
+        """The pairing panel's status poll (Task 50): ``{pairing_id, status: pending|used|expired, ...}`` for a code
+        of ``account_id``; None for anything else (unknown, or another account's code). Never the code or the token."""
+        if not isinstance(pairing_id, str) or not 1 <= len(pairing_id) <= 64:
+            return None
+        pt = self._r.pairing.get(pairing_id)
+        if pt is None or pt.account_id != account_id:
+            return None
+        out: dict[str, Any] = {"pairing_id": pt.id}
+        if pt.used:
+            out["status"] = "used"
+            with self._results_lock:
+                res = self._results.get(pt.id)
+            if res is not None and res[0] == account_id:
+                _, device_id, name, repaired = res
+                dev = self._r.devices.get(device_id)
+                if dev is not None and dev.account_id == account_id:
+                    name = dev.name
+                out.update(device_id=device_id, name=name, repaired=repaired)
+        elif pt.expires_ts <= int(self._now()):
+            out["status"] = "expired"
+        else:
+            out.update(status="pending", expires=pt.expires_ts)
+        return out
+
+    def _remember(self, reg: Registration) -> None:
+        with self._results_lock:
+            self._results[reg.pairing_id] = (reg.account_id, reg.device_id, reg.name, reg.repaired)
+            while len(self._results) > RESULTS_MAX:
+                self._results.popitem(last=False)
+
     def _paired(self, reg: Registration) -> Registration:
         """After the registration committed: tell the account's open pages (device.paired: ids, name, repaired only)."""
+        self._remember(reg)
         if self.live is not None:
             self.live.pairing_done(reg.pairing_id)
             self._publish(reg.account_id, "device.paired", {"device_id": reg.device_id, "name": reg.name,

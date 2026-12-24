@@ -134,6 +134,9 @@ class SqlPairingRepo(Base):
     def by_code(self, code):
         return self._one(PairingToken, select(s.pairing_tokens).where(s.pairing_tokens.c.code == code))
 
+    def get(self, token_id):
+        return self._one(PairingToken, select(s.pairing_tokens).where(s.pairing_tokens.c.id == token_id))
+
     def consume(self, token_id, now):
         p = s.pairing_tokens
         return self._exec(update(p).where(p.c.id == token_id, p.c.used.is_(False), p.c.expires_ts > now)

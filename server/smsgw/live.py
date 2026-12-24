@@ -12,7 +12,7 @@
   be kept (evicted from the ring, or skipped because nobody of that account was listening) a "floor" moves up; a resume
   from below the floor gets ``resync`` (the client then reloads what it shows).
 * In-process only: with several worker processes a stream only sees events of its own process. The web app keeps a slow
-  safety poll (60 s) for that case and for proxies that cut streams.
+  safety poll (60 s while the stream is healthy, 15 s while it is down) for that case and for proxies that cut streams.
 """
 from __future__ import annotations
 
@@ -88,11 +88,12 @@ Payload = Union[dict, Callable[[], Optional[dict]]]
 
 class LiveHub:
     def __init__(self, *, max_streams: int = 16, per_account: int = 6, ring_size: int = RING_SIZE,
-                 queue_max: int = QUEUE_MAX, keepalive_s: float = 15.0, tick_s: float = 1.0,
-                 recheck_s: float = 15.0):
+                 queue_max: int = QUEUE_MAX, keepalive_s: float = 10.0, tick_s: float = 1.0,
+                 recheck_s: float = 15.0, max_age_s: float = 1800.0):
         self.max_streams, self.per_account = max_streams, per_account
         self.ring_size, self.queue_max = ring_size, queue_max
         self.keepalive_s, self.tick_s, self.recheck_s = keepalive_s, tick_s, recheck_s
+        self.max_age_s = max_age_s       # 0 = streams are never ended by the server (Task 50)
         self.epoch = secrets.token_hex(4)
         self._lock = threading.Lock()
         self._seq = 0

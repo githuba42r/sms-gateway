@@ -65,10 +65,19 @@ class Settings:
     waitress_threads: int = 32
     sse_max_streams: int = 16
     sse_max_streams_per_account: int = 6
+    # Task 50: a named `ping` event (also the keepalive) every this many seconds while a stream is idle; the web app
+    # treats a stream that stayed silent for 30 s as down. A stream is ended after sse_max_stream_s (0 = never); the
+    # browser reconnects and resumes, which frees the thread of a client a proxy forgot to disconnect.
+    sse_keepalive_s: int = 10
+    sse_max_stream_s: int = 1800
 
     def __post_init__(self):
         if self.sse_max_streams < 0 or self.sse_max_streams_per_account < 1:
             raise ValueError("SSE_MAX_STREAMS must be >= 0 and SSE_MAX_STREAMS_PER_ACCOUNT >= 1")
+        if not 1 <= self.sse_keepalive_s <= 25:
+            raise ValueError("SSE_KEEPALIVE_S must be between 1 and 25 (the web app expects a ping within 30 s)")
+        if self.sse_max_stream_s < 0:
+            raise ValueError("SSE_MAX_STREAM_S must be >= 0 (0 = no limit)")
         if self.waitress_threads < self.sse_max_streams + SSE_SPARE_THREADS:
             raise ValueError(f"WAITRESS_THREADS ({self.waitress_threads}) must be at least SSE_MAX_STREAMS "
                              f"({self.sse_max_streams}) + {SSE_SPARE_THREADS}: live-update streams each hold a "
@@ -120,4 +129,6 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         waitress_threads=_int(env, "WAITRESS_THREADS", 32),
         sse_max_streams=_int(env, "SSE_MAX_STREAMS", 16),
         sse_max_streams_per_account=_int(env, "SSE_MAX_STREAMS_PER_ACCOUNT", 6),
+        sse_keepalive_s=_int(env, "SSE_KEEPALIVE_S", 10),
+        sse_max_stream_s=_int(env, "SSE_MAX_STREAM_S", 1800),
     )

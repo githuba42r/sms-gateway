@@ -103,7 +103,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     repos = build_repos(engine)
     # live updates (Task 48): job state changes are published by a thin repository wrapper (every transition, whoever
     # makes it); the services publish the rest after their own writes
-    live = LiveHub(max_streams=settings.sse_max_streams, per_account=settings.sse_max_streams_per_account)
+    live = LiveHub(max_streams=settings.sse_max_streams, per_account=settings.sse_max_streams_per_account,
+                   keepalive_s=settings.sse_keepalive_s, max_age_s=settings.sse_max_stream_s)
     repos = dataclasses.replace(repos, jobs=LiveJobRepo(repos.jobs, live))
 
     services = Services.build(repos, settings, master_key=master_key, now=clock,

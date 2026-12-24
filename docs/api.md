@@ -241,6 +241,20 @@ Issue a pairing QR. **session** only. Rate limit 10/min per account.
 
 The phone then calls [`POST /api/v1/device/register`](#post-apiv1deviceregister).
 
+### `GET /api/v1/pairing/{pairing_id}`
+
+The status of one of your pairing codes (Task 50). The web pairing panel polls it every 3 s while its code is pending, in
+addition to the live `device.paired` event, and shows success on whichever arrives first, so pairing success never depends on
+the event stream getting through a proxy. **session** only (`401` otherwise; administrators `403`). Rate limit 120/min per
+account. `Cache-Control: no-store`. Never contains the code or the token.
+
+* `200 {"pairing_id","status":"pending","expires"}`: not used yet (`expires`: unix seconds).
+* `200 {"pairing_id","status":"used","device_id","name","repaired"}`: a phone paired with it (`name` is the device's current
+  name; `repaired`: an existing device re-paired). The device fields come from the server process that registered the phone;
+  another worker process (or the same one after a restart) answers just `{"pairing_id","status":"used"}`.
+* `200 {"pairing_id","status":"expired"}`: ran out unused.
+* `404 {"error":"not found"}`: unknown id, or a code of another account.
+
 ### `PATCH /api/v1/devices/{device_id}`
 
 **session or token** (scope `send`). Body any of `{"name": 1-150 chars, "default_sim": subscription_id|null, "default": bool}`
@@ -291,10 +305,14 @@ Server-Sent Events stream of changes for the signed-in user (Task 48). **session
 token only receives events of its device; a token without `read` gets `403`). Administrators get `403
 admin_cannot_use_user_features` (there are no admin events). Anonymous: `401`.
 
-Response `200`, `Content-Type: text/event-stream`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. The stream
-starts with `retry: 3000`, then sends frames `id: <epoch>-<n>` / `event: <name>` / `data: <JSON object>`, and a comment line
-`: keepalive` after 15 s without an event. Ids are monotonic within one server process; `<epoch>` changes when the process
-restarts.
+Response `200`, `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-store, no-transform`,
+`X-Accel-Buffering: no`, no `Content-Length` (chunked). The first chunk (Task 50) is written at once and holds `retry: 3000`, a
+~2 KB comment line (padding that pushes intermediaries with a small buffering threshold to pass the stream on), `: connected`
+and a first `ping` event. Then frames `id: <epoch>-<n>` / `event: <name>` / `data: <JSON object>`, and, after `SSE_KEEPALIVE_S`
+(default 10) seconds without one, a comment `: keepalive` together with `event: ping` / `data: {}`. Ids are monotonic within
+one server process; `<epoch>` changes when the process restarts. `ping` carries no id (it never moves the resume point); it
+exists because EventSource cannot see comments: the web app counts a stream that delivered nothing (not even a ping) for 30 s
+as down, reconnects, and polls faster meanwhile. Clients should ignore `ping` otherwise.
 
 | Event | Data | When |
 |---|---|---|
@@ -306,6 +324,7 @@ restarts.
 | `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages |
 | `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
 | `resync` | `{}` | the server cannot replay what this client missed: reload everything shown |
+| `ping` | `{}` | at the start and every `SSE_KEEPALIVE_S` while idle (health beat, no id) |
 
 Events never contain message text, phone numbers, contact data, pairing codes or tokens, device credentials or push keys;
 clients re-fetch through the normal API. **Resume:** send the last id as `Last-Event-ID` (EventSource does this on its own
@@ -313,7 +332,11 @@ reconnects) or as `?last_event_id=`: missed events are replayed from a 200-event
 they are gone (buffer overflow, a restart, a different process, or events that happened while no stream of the account was
 open). **Limits:** `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) and `SSE_MAX_STREAMS` (default 16) open streams; beyond them
 `429 {"error":"too_many_streams","scope":"account"|"server"}` with `Retry-After: 30`. The stream ends when the account is no
-longer active (blocked, disabled, deleted, made admin) or the token is revoked (checked every 15 s), and on server shutdown.
+longer active (blocked, disabled, deleted, made admin) or the token is revoked (checked every 15 s), after `SSE_MAX_STREAM_S`
+(default 1800 s; `0` = never: the client reconnects and resumes, which frees the thread of a client a proxy never
+disconnected), and on server shutdown. Every open and close is logged at INFO (`live stream opened: account=<first 8 chars>
+ua=<browser family> resumed=yes|no ...`, `live stream closed: ... duration=<s> events=<n>
+reason=client_disconnect|server_cap|account_blocked|token_revoked|shutdown`).
 Events are in-process only (see *Live updates* in docs/self-hosting.md for proxies and multi-process deployments).
 
 ## Contacts

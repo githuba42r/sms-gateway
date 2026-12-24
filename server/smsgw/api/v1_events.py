@@ -7,6 +7,12 @@ account (and the token): a blocked / disabled / deleted account, a role change t
 Each open stream holds one waitress worker thread; ``SSE_MAX_STREAMS`` (server) and ``SSE_MAX_STREAMS_PER_ACCOUNT``
 cap them (429 beyond). ``WAITRESS_THREADS`` must stay above ``SSE_MAX_STREAMS`` (config.py checks it) so normal requests
 always find a free thread.
+
+Task 50 (intermediaries such as Cloudflare Tunnel): the greeting is one ~2 KB chunk ending in a first ``ping``; while idle
+the stream sends ``: keepalive`` + ``event: ping`` (data ``{}``, no id) every ``SSE_KEEPALIVE_S``; a stream is ended after
+``SSE_MAX_STREAM_S``. INFO log lines record every open (short account id, browser family, resumed?) and close (duration,
+events sent, reason: client_disconnect / server_cap / account_blocked / token_revoked / shutdown), never ids in full, the
+user-agent string, cookies or event content.
 """
 from __future__ import annotations
 
@@ -20,6 +26,22 @@ from .admin import Services, abort_json, forbid_admin, resolve_principal
 
 log = logging.getLogger(__name__)
 RETRY_MS = 3000
+PAD_BYTES = 2048
+PING = "event: ping\ndata: {}\n\n"           # no id: never moves the client's resume point
+GREETING = f"retry: {RETRY_MS}\n:{' ' * PAD_BYTES}\n: connected\n\n" + PING
+KEEPALIVE = ": keepalive\n" + PING
+
+
+def ua_family(ua: str) -> str:
+    """A coarse browser family for the log (never the user-agent string itself)."""
+    if not ua:
+        return "none"
+    for needle, fam in (("Edg/", "edge"), ("Firefox/", "firefox"), ("FxiOS/", "firefox"), ("Chrome/", "chrome"),
+                        ("CriOS/", "chrome"), ("Safari/", "safari"), ("curl/", "curl"), ("okhttp/", "okhttp"),
+                        ("python", "python")):
+        if needle in ua:
+            return fam
+    return "other"
 
 
 def make_events_blueprint(services: Services, hub: LiveHub,
@@ -42,38 +64,61 @@ def make_events_blueprint(services: Services, hub: LiveHub,
         try:
             sub, replay, resync = hub.subscribe(account_id, restrict, last)
         except TooManyStreams as e:
+            log.info("live stream refused: account=%s too many streams (%s)", account_id[:8], e.scope)
             resp = jsonify(error="too_many_streams", scope=e.scope)
             resp.status_code = 429
             resp.headers["Retry-After"] = "30"
             return resp
         disconnected = request.environ.get("waitress.client_disconnected")
         repos, now = services.repos, services.now
+        short = account_id[:8]
+        log.info("live stream opened: account=%s ua=%s resumed=%s resync=%s via=%s", short,
+                 ua_family(request.headers.get("User-Agent", "")), "yes" if last else "no",
+                 "yes" if resync else "no", g.auth_via)
+        t0 = clock()
+        st = {"reason": "client_disconnect", "events": 0, "logged": False}
+
+        def closed() -> None:
+            if not st["logged"]:
+                st["logged"] = True
+                log.info("live stream closed: account=%s duration=%ds events=%d reason=%s", short,
+                         int(clock() - t0), st["events"], st["reason"])
 
         def still_allowed() -> bool:
             acct = repos.accounts.get(account_id)
             if acct is None or acct.status != "active" or acct.role == "admin":
+                st["reason"] = "account_blocked"
                 return False
             if token_id is not None:
                 tok = repos.tokens.get(token_id)
                 if tok is None or tok.revoked or "read" not in tok.scopes or tok.account_id != account_id:
+                    st["reason"] = "token_revoked"
                     return False
             return True
 
         def stream():
             try:
-                yield f"retry: {RETRY_MS}\n: connected\n\n"
+                # ONE chunk, written and flushed at once: the reconnect delay, a ~2 KB comment (pushes proxies with a
+                # small buffering threshold to pass the stream on) and a first ping, so the page knows the stream
+                # works as soon as it is really delivered.
+                yield GREETING
                 if resync:
+                    st["events"] += 1
                     yield frame("resync", "{}", hub.current_id())
                 for ev in replay:
+                    st["events"] += 1
                     yield frame(ev.event, ev.data, hub.event_id(ev.seq))
                 last_out = last_check = clock()
                 while True:
                     items, rs = sub.wait(hub.tick_s)
                     if sub.closed:
+                        st["reason"] = "shutdown"
                         return
                     if rs:
+                        st["events"] += 1
                         yield frame("resync", "{}", hub.current_id())
                     for ev in items:
+                        st["events"] += 1
                         yield frame(ev.event, ev.data, hub.event_id(ev.seq))
                     t = clock()
                     if items or rs:
@@ -84,16 +129,26 @@ def make_events_blueprint(services: Services, hub: LiveHub,
                         if not still_allowed():
                             return
                     if disconnected is not None and disconnected():
+                        st["reason"] = "client_disconnect"
+                        return
+                    if hub.max_age_s and t - t0 >= hub.max_age_s:
+                        st["reason"] = "server_cap"      # the browser reconnects and resumes from its last id
                         return
                     if t - last_out >= hub.keepalive_s:
                         last_out = t
-                        yield ": keepalive\n\n"
+                        yield KEEPALIVE
             finally:
                 hub.unsubscribe(sub)
+                closed()
+
+        def on_close() -> None:
+            hub.unsubscribe(sub)
+            closed()
 
         resp = Response(stream(), mimetype="text/event-stream")
-        resp.call_on_close(lambda: hub.unsubscribe(sub))   # also when the body was never iterated (idempotent)
-        resp.headers["Cache-Control"] = "no-store, no-transform"
+        resp.call_on_close(on_close)   # also when the body was never iterated (idempotent)
+        resp.headers["Content-Type"] = "text/event-stream; charset=utf-8"
+        resp.headers["Cache-Control"] = "no-cache, no-store, no-transform"
         resp.headers["X-Accel-Buffering"] = "no"
         return resp
 

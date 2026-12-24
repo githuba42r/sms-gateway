@@ -61,7 +61,7 @@ ROUTES = {
     ("GET", "/api/v1/admin/audit"): "admin",
     # ---- user ----
     ("GET", "/"): "user", ("GET", "/devices"): "user", ("GET", "/devices/pair"): "user",
-    ("GET", "/api/v1/events"): "user",
+    ("GET", "/api/v1/events"): "user", ("GET", "/api/v1/pairing/<pairing_id>"): "user",
     ("GET", "/webhooks"): "user", ("GET", "/tokens"): "user", ("GET", "/conversation/<path:number>"): "user",
     ("POST", "/api/v1/devices/pair"): "user", ("GET", "/api/v1/devices"): "user",
     ("PATCH", "/api/v1/devices/<device_id>"): "user", ("DELETE", "/api/v1/devices/<device_id>"): "user",

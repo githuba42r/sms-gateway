@@ -34,6 +34,22 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
                        expires=qr.expires, qr_text=qr.qr_text, pairing_id=qr.pairing_id,
                        server_url=services.settings.public_url.rstrip("/"))
 
+    @bp.get("/api/v1/pairing/<pairing_id>")
+    def pairing_status(pairing_id: str):
+        """Task 50: the pairing panel polls this every 3 s while its code is pending, so success shows even when the
+        live stream does not get through a proxy. Owner only (404 otherwise), no secrets, never cached."""
+        resolve_principal(services)
+        if g.account is None or g.auth_via != "session":
+            abort_json(401, "authentication required")
+        forbid_admin()
+        rate_limit(services, f"pairstatus:acct:{g.account.id}", 120, 60)
+        out = services.pairing.status(g.account.id, pairing_id) if services.pairing is not None else None
+        if out is None:
+            abort_json(404, "not found")
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     @bp.get("/api/v1/device/bootstrap")
     def bootstrap():
         """Public: the non-secret half of the pairing QR, so an app can pair with host + one-time code."""

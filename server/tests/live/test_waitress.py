@@ -102,3 +102,19 @@ def test_keepalive_arrives_over_the_wire(served):
         assert b": keepalive" in _read_until(s, b": keepalive", 4.0)
     finally:
         s.close()
+
+
+def test_greeting_with_padding_and_first_ping_arrives_at_once(served):
+    """Task 50: the whole ~2 KB greeting, ending in a ping, is on the wire well before the first keepalive is due."""
+    w, port, tok = served
+    w.hub.keepalive_s = 30.0
+    s = _open_stream(port, tok)
+    t = time.monotonic()
+    buf = _read_until(s, b"event: ping\ndata: {}\n\n", timeout=3.0)
+    took = time.monotonic() - t
+    s.close()
+    head, _, body = buf.partition(b"\r\n\r\n")
+    assert b"event: ping" in body and took < 1.0, (took, buf[:200])
+    assert b"Content-Type: text/event-stream; charset=utf-8" in head
+    assert b"Content-Length" not in head and b"Transfer-Encoding: chunked" in head
+    assert len(body) >= 2048
