@@ -6,8 +6,10 @@
 {% block title %}Devices - SMS Gateway{% endblock %}
 {% block page %}devices{% endblock %}
 {% block content %}
-<h1>Devices</h1>
-<p>{{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary", id="pair-open") }}</p>
+<div class="page-head">
+  <h1>Devices</h1>
+  {{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary", id="pair-open") }}
+</div>
 {{ pair_panel("devpair", closable=true) }}
 <div id="devices" class="cards"></div>
 {{ remove_panel("device-remove") }}
