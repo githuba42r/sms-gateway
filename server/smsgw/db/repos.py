@@ -75,6 +75,7 @@ class Device:
     created_ts: int = 0
     probe_sent_ts: Optional[int] = None
     offline_notified: bool = False
+    hardware_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -296,7 +297,12 @@ class OutboxRepo(Protocol):
 
 
 class DeviceRepo(Protocol):
-    def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device: ...
+    def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device: ...  # Conflict on (account, hardware_id)
+    def by_hardware_id(self, account_id: str, hardware_id: str) -> Optional[Device]: ...
+    # Re-pairing: ONE transaction updates the row in place (credentials, active, heartbeat fields reset), replaces the
+    # SIMs and fails the device's queued (-> failed) / leased (-> unknown) jobs with ``device_repaired``.
+    # False = the device is gone or ``blocked`` (nothing written).
+    def repair(self, device_id: str, values: dict, sims: Sequence[Sim], now: int) -> bool: ...
     def get(self, device_id: str) -> Optional[Device]: ...
     def by_auth_hash(self, device_auth_hash: str) -> Optional[Device]: ...
     def list_for_account(self, account_id: str) -> list[Device]: ...

@@ -617,13 +617,37 @@ token/code. Body:
  "fcm_token": "<FCM registration token>", "name": "Pixel 8",
  "device_pubkey": "<PEM or base64 SPKI DER; EC P-256 or RSA >= 2048>",
  "signature": "<base64 signature of the string `fcm_token|proof`>",
- "sims": [{"subscription_id": 1, "number": "+61412345678", "label": "SIM 1"}]}
+ "sims": [{"subscription_id": 1, "number": "+61412345678", "label": "SIM 1"}],
+ "hardware_id": "<optional: 64 lowercase hex = SHA-256 of a per-install identifier>"}
 ```
 
 `proof` in the signed string is the exact `token` (or `code`) value sent. The signature is ECDSA-SHA256 (DER, for EC keys)
 or RSASSA-PKCS1-v1_5-SHA256, made with the private key that matches `device_pubkey`.
-`201 {"device_id","device_auth":"smsgwd_...","push_key_b64":"<32 bytes>"}`; `device_auth` and `push_key_b64` are shown
-once and must be stored by the phone. Errors: `400` (bad field or signature), `404` unknown token, `410` used or expired.
+`201 {"device_id","device_auth":"smsgwd_...","push_key_b64":"<32 bytes>","account":{"display":"ph…@aspedia.net"}}`;
+`device_auth` and `push_key_b64` are shown once and must be stored by the phone. Errors: `400` (bad field or signature),
+`404` unknown token, `410` used or expired, `422` invalid `hardware_id`, `403 {"error":"device_blocked"}` (see below).
+
+**`hardware_id` and duplicate-free pairing.** The app sends `hardware_id` = SHA-256 (lowercase hex, exactly 64 chars) of
+`"smsgw-hw-v1:" + ANDROID_ID`; it is an opaque, per-install identifier, not a secret, and is never logged or returned.
+Anything else (wrong length, upper case, non-hex, non-string) is `422` and the one-time code is not spent. It is optional:
+without it the device is always inserted as a new row (legacy behaviour; old rows without one are never merged).
+Once the one-time code has authorised a pairing for an account, if that account already has a device with the same
+`hardware_id`, the server **re-pairs it in place** instead of adding a duplicate: in one transaction it replaces the
+public key, `device_auth`, push key and FCM token, sets the status to `active` (from `revoked`, `unreachable` or `unregistered`),
+replaces the SIM list with the request's, and resets the heartbeat fields; the `id`, `name`, default SIM (if that SIM is still
+present), `created_ts`, contacts and message history are kept. The device's `queued` jobs are failed and its `leased`
+jobs become `unknown` (reason `device_repaired`; nothing is ever resent). The reply has the same shape as a fresh
+registration plus `"repaired": true` (absent on a fresh insert), and the audit log gets `device.repair`. The previous
+`device_auth` stops working (`401 device_unknown`). The match is per account: another account with the same
+`hardware_id` gets its own row. Two concurrent registrations for the same `(account, hardware_id)` end in one row
+(a unique constraint arbitrates; the loser updates the winner's row).
+A device an administrator **blocked stays blocked**: re-pairing it answers `403 {"error":"device_blocked"}`, writes
+nothing and leaves the code unused.
+
+**`account`.** `account.display` is a masked label for the phone to show which account it is paired to: the user's
+email if one is set (`ph…@aspedia.net`: the first 2 characters of the local part, an ellipsis, the domain), otherwise the
+username (`me…`). Names of 3 characters or fewer keep only the first character (`a…@x.org`, `a…`). It is not a
+secret, but it is masked on purpose and it is never the account id. The same object is in the heartbeat reply.
 
 ### Signing device requests
 
@@ -706,7 +730,7 @@ newer SMS when answering a `sync` doorbell.
 
 **device.** Body (all optional): `{"battery": 0-100, "network": "wifi", "app_version": "1.0.0", "unrestricted_battery": true,
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
-the device's SIM list. `200 {"server_time", "interval_s"}`. An `unreachable` device returns to `active`. `400 bad_request`.
+the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}}` (the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
 
 ### `PUT /api/v1/device/fcm-token`

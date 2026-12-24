@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, g, jsonify, request
 
+from ..accountdisplay import account_display
 from ..deviceauth import failure_limiter, require_device
 from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
@@ -55,8 +56,14 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             reg = services.pairing.register(body)
         except PairingError as e:
             return jsonify(error=str(e)), e.status
-        return jsonify(device_id=reg.device_id, device_auth=reg.device_auth,
-                       push_key_b64=reg.push_key_b64), 201
+        acct = services.repos.accounts.get(reg.account_id)
+        if reg.repaired:
+            services.audit.record(reg.account_id, "device.repair", "device", reg.device_id)
+        out = dict(device_id=reg.device_id, device_auth=reg.device_auth, push_key_b64=reg.push_key_b64,
+                   account={"display": account_display(acct)} if acct else None)
+        if reg.repaired:
+            out["repaired"] = True
+        return jsonify(out), 201
 
     if jobs is not None:
         auth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))

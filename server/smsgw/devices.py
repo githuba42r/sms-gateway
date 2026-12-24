@@ -8,6 +8,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from .accountdisplay import account_display
 from .db.repos import Device, Sim
 from .fcm import FcmResult
 from .pairing import MAX_SIMS
@@ -73,7 +74,11 @@ class DeviceService:
             self._r.devices.update_status(device.id, "active")
         if sims is not None:
             self._replace_sims(device, sims)
-        return {"server_time": ts, "interval_s": interval or self._interval(device)}
+        out = {"server_time": ts, "interval_s": interval or self._interval(device)}
+        acct = self._r.accounts.get(device.account_id)
+        if acct is not None:
+            out["account"] = {"display": account_display(acct)}
+        return out
 
     def update_fcm_token(self, device: Device, token: Any) -> tuple[bool, bool, Device]:
         """Stores a fresh FCM token pushed by the phone. Returns (token_changed, status_restored, fresh row).

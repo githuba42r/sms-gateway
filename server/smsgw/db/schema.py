@@ -72,6 +72,9 @@ devices = Table(
     Column("probe_sent_ts", BigInteger),  # last liveness probe (doorbell ping) sent
     Column("offline_notified", Boolean, nullable=False, server_default=false()),
     Column("created_ts", BigInteger, nullable=False),
+    # opaque per-install identifier the app sends at pairing (Task 45); NULLs allowed (legacy rows)
+    Column("hardware_id", String(64)),
+    UniqueConstraint("account_id", "hardware_id", name="uq_devices_account_hardware"),
 )
 
 sims = Table(

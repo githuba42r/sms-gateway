@@ -6,6 +6,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no I L O 0 1
 CODE_LEN = 8
 DEVICE_AUTH_PREFIX = "smsgwd_"
 MAX_SIMS = 8
+HARDWARE_ID_RE = re.compile(r"[0-9a-f]{64}")
 
 
 class PairingError(Exception):
@@ -42,6 +44,15 @@ class BadRequest(PairingError):
     status = 400
 
 
+class InvalidHardwareId(PairingError):
+    status = 422
+
+
+class DeviceBlocked(PairingError):
+    """Re-pairing a device an administrator blocked must not unblock it."""
+    status = 403
+
+
 @dataclass(frozen=True)
 class PairingQr:
     token: str
@@ -55,6 +66,8 @@ class Registration:
     device_id: str
     device_auth: str
     push_key_b64: str
+    account_id: str = ""
+    repaired: bool = False
 
 
 def sha256_hex(s: str | bytes) -> str:
@@ -179,26 +192,59 @@ class PairingService:
         signature = s("signature")
         sims = self._parse_sims(body.get("sims", []))
 
+        hw = body.get("hardware_id")
+        if hw is not None and not (isinstance(hw, str) and HARDWARE_ID_RE.fullmatch(hw)):
+            raise InvalidHardwareId("hardware_id must be 64 lowercase hex characters")
+
         pt = self._lookup(proof)
         if not verify_signature(key, signature, f"{fcm_token}|{proof}".encode()):
             raise BadRequest("bad signature")
+        existing = self._r.devices.by_hardware_id(pt.account_id, hw) if hw else None
+        if existing is not None and existing.status == "blocked":
+            raise DeviceBlocked("device_blocked")   # before the code is spent: the user can pair another phone
         if not self._r.pairing.consume(pt.id, int(self._now())):
             raise TokenUsedOrExpired("pairing token used or expired")
 
-        device_id = new_id()
-        aad = device_id.encode()
         push_key = secrets.token_bytes(32)
         device_auth = DEVICE_AUTH_PREFIX + secrets.token_urlsafe(32)
-        dev = Device(id=device_id, account_id=pt.account_id, name=name, fcm_token=fcm_token,
-                     device_pubkey=public_pem(key), device_auth_hash=sha256_hex(device_auth),
-                     push_key_enc=self._crypto.encrypt(push_key, aad), status="active",
-                     default_sim=sims[0][0] if sims else None, created_ts=int(self._now()))
-        sim_rows = [Sim(device_id=device_id, subscription_id=sid,
-                        number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                        label=label, is_default=(i == 0))
-                    for i, (sid, num, label) in enumerate(sims)]
-        self._r.devices.create(dev, sim_rows)
-        return Registration(device_id, device_auth, base64.b64encode(push_key).decode())
+        for _ in range(3):
+            if existing is None:
+                device_id = new_id()
+                dev = Device(id=device_id, account_id=pt.account_id, name=name, fcm_token=fcm_token,
+                             device_pubkey=public_pem(key), device_auth_hash=sha256_hex(device_auth),
+                             push_key_enc=self._crypto.encrypt(push_key, device_id.encode()), status="active",
+                             default_sim=sims[0][0] if sims else None, created_ts=int(self._now()),
+                             hardware_id=hw)
+                try:
+                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None))
+                except Conflict:       # lost the race for this (account, hardware_id): update the winner
+                    existing = self._r.devices.by_hardware_id(pt.account_id, hw)
+                    continue
+                return Registration(device_id, device_auth, base64.b64encode(push_key).decode(),
+                                    pt.account_id, False)
+            if existing.status == "blocked":
+                raise DeviceBlocked("device_blocked")
+            ids = {x[0] for x in sims}
+            default = existing.default_sim if existing.default_sim in ids else (sims[0][0] if sims else None)
+            values = dict(fcm_token=fcm_token, device_pubkey=public_pem(key),
+                          device_auth_hash=sha256_hex(device_auth),
+                          push_key_enc=self._crypto.encrypt(push_key, existing.id.encode()), status="active",
+                          default_sim=default, last_heartbeat_ts=None, heartbeat_interval_s=None, battery=None,
+                          network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
+                          offline_notified=False)
+            if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default),
+                                      int(self._now())):
+                return Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
+                                    pt.account_id, True)
+            existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
+        raise DeviceBlocked("device_blocked")  # pragma: no cover (three lost races in a row)
+
+    def _sim_rows(self, device_id: str, sims, default: Optional[int]) -> list[Sim]:
+        aad = device_id.encode()
+        return [Sim(device_id=device_id, subscription_id=sid,
+                    number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
+                    label=label, is_default=(sid == default))
+                for sid, num, label in sims]
 
     @staticmethod
     def _parse_sims(raw: Any) -> list[tuple[int, str, Optional[str]]]:

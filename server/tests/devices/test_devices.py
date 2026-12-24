@@ -46,7 +46,7 @@ def test_heartbeat_updates_fields_and_returns_interval(client, dsign, repos, dev
     r = hb(client, dsign, battery=77, network="wifi", app_version="1.2", unrestricted_battery=True,
            interval_s=900)
     assert r.status_code == 200
-    assert r.json == {"server_time": int(clock.t), "interval_s": 900}
+    assert r.json == {"server_time": int(clock.t), "interval_s": 900, "account": {"display": "al…"}}
     d = repos.devices.get(device.id)
     assert (d.battery, d.network, d.app_version, d.unrestricted_battery) == (77, "wifi", "1.2", True)
     assert d.last_heartbeat_ts == int(clock.t) and d.heartbeat_interval_s == 900
@@ -348,3 +348,16 @@ def test_migration_down_up_on_sqlite(tmp_path):
     e = make_engine(url)
     assert {"probe_sent_ts", "offline_notified"} <= {c["name"] for c in inspect(e).get_columns("devices")}
     e.dispose()
+
+
+# ---- Task 45: masked account in the heartbeat reply ----
+def test_heartbeat_reply_has_masked_account(client, dsign, account):
+    r = hb(client, dsign)
+    assert r.status_code == 200
+    assert r.json["account"]["display"].endswith("…")
+    assert account.id not in r.get_data(as_text=True)
+
+
+def test_heartbeat_reply_account_prefers_email(client, dsign, repos, account):
+    repos.accounts.set_email(account.id, "zed.person@example.com", verified=True)
+    assert hb(client, dsign).json["account"] == {"display": "ze…@example.com"}

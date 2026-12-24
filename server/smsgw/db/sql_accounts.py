@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 
 from . import schema as s
@@ -259,10 +260,33 @@ class SqlAccountRepo(Base):
 
 class SqlDeviceRepo(Base):
     def create(self, device: Device, sims: Sequence[Sim] = ()) -> Device:
-        with self.engine.begin() as c:
-            c.execute(insert(s.devices).values(**to_values(device, s.devices)))
-            self._write_sims(c, device.id, sims)
+        try:
+            with self.engine.begin() as c:
+                c.execute(insert(s.devices).values(**to_values(device, s.devices)))
+                self._write_sims(c, device.id, sims)
+        except IntegrityError as e:
+            if device.hardware_id is not None and self.by_hardware_id(device.account_id, device.hardware_id):
+                raise Conflict(str(e.orig)) from e
+            raise
         return device
+
+    def by_hardware_id(self, account_id, hardware_id):
+        return self._one(Device, select(s.devices).where(s.devices.c.account_id == account_id,
+                                                         s.devices.c.hardware_id == hardware_id))
+
+    def repair(self, device_id, values, sims, now):
+        t = s.devices
+        with self.engine.begin() as c:
+            r = c.execute(update(t).where(t.c.id == device_id, t.c.status != "blocked").values(**values))
+            if not r.rowcount:
+                return False
+            c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
+            self._write_sims(c, device_id, sims)
+            j = s.jobs
+            for old, new in (("queued", "failed"), ("leased", "unknown")):
+                c.execute(update(j).where(j.c.device_id == device_id, j.c.state == old)
+                          .values(state=new, updated_ts=now, failure_reason="device_repaired"))
+        return True
 
     @staticmethod
     def _write_sims(c, device_id, sims):
