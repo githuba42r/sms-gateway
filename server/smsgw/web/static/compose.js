@@ -68,10 +68,11 @@
     });
   }
 
-  // Tracks a job until it reaches a terminal state; cb(state) on every change. Returns stop().
+  // Tracks a job until it reaches a terminal state; cb(state) on every change. Returns stop(). Task 48: the live event job.updated
+  // (ids and state only) triggers an immediate re-fetch through the API; the poll stays as a slower fallback.
   function track(job, cb) {
-    var state = job.state;
-    var stop = SG.poll(function () {
+    var state = job.state, off = function () {};
+    function check() {
       if (TERMINAL[state]) { stop(); return; }
       SG.api("GET", "/api/v1/messages/" + encodeURIComponent(job.id)).then(function (res) {
         if (res.ok && res.data.state !== state) {
@@ -80,7 +81,10 @@
           if (TERMINAL[state]) { stop(); }
         }
       });
-    }, 5000);
+    }
+    var stopPoll = SG.poll(check, SG.live ? 15000 : 5000);
+    function stop() { stopPoll(); off(); }
+    if (SG.live) { off = SG.live.on("job.updated", function (d) { if (d.job_id === job.id && d.state !== state) { check(); } }); }
     if (TERMINAL[state]) { stop(); }
     return stop;
   }

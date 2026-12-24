@@ -71,5 +71,8 @@
     }
   });
   fetchPage(0);
-  SG.poll(function () { fetchPage(0); }, 5000);
+  // Task 48: a live message.new (ids only) re-fetches the newest page through the API; slow safety poll for a dropped stream.
+  var refresh = SG.live.debounce(function () { fetchPage(0); }, 300);
+  ["message.new", "resync"].forEach(function (t) { SG.live.on(t, refresh); });
+  SG.poll(function () { fetchPage(0); }, SG.live.SAFETY_POLL_MS);
 })();

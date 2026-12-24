@@ -218,17 +218,22 @@
     // (wrapped: calling window.setTimeout with a foreign `this` throws "Illegal invocation" in browsers)
     var timers = deps.timers || { setTimeout: function (fn, ms) { return setTimeout(fn, ms); }, clearTimeout: function (h) { clearTimeout(h); },
                                   now: function () { return Date.now(); } };
-    var every = deps.every || POLL_MS, maxMs = deps.maxMs || POLL_MAX_MS, handle = null, started = 0, active = false;
+    var every = deps.every || POLL_MS, maxMs = deps.maxMs || POLL_MAX_MS, handle = null, started = 0, active = false, inflight = false, again = false;
     function schedule() { handle = timers.setTimeout(tick, every); }
     function tick() {
       handle = null;
       if (!active) { return; }
+      if (inflight) { again = true; return; }       // a check is running: run one more right after it
+      inflight = true;
       Promise.resolve(deps.check()).then(function (done) {
+        inflight = false;
         if (!active) { return; }
+        if (!done && again) { again = false; tick(); return; }
         if (done) { active = false; deps.onDone(); return; }
         if (timers.now() - started >= maxMs) { active = false; deps.onTimeout(); return; }
         schedule();
       }, function () {
+        inflight = false;
         if (!active) { return; }
         if (timers.now() - started >= maxMs) { active = false; deps.onTimeout(); return; }
         schedule();
@@ -237,6 +242,8 @@
     return {
       start: function () { if (active) { return; } active = true; started = timers.now(); schedule(); },
       stop: function () { active = false; if (handle !== null) { timers.clearTimeout(handle); handle = null; } },
+      // Task 48: check at once (a live contacts.synced event); the regular schedule continues if not done yet
+      checkNow: function () { if (!active) { return; } if (handle !== null) { timers.clearTimeout(handle); handle = null; } tick(); },
       active: function () { return active; }
     };
   }

@@ -70,7 +70,18 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .8rem; ma
 .msg { max-width: 85%; padding: .5rem .75rem; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
 .msg.out { align-self: flex-end; border-color: var(--accent); } .msg.pending { opacity: .7; }
 .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; } .msg .meta { font-size: .75rem; color: var(--muted); }
-.qr { width: min(20rem, 100%); margin: 1rem auto; background: #fff; padding: .25rem; border-radius: 8px; } .qr svg { display: block; width: 100%; height: auto; }
+/* Task 48: QR codes are drawn at a whole number of pixels per module, at most 220 px (static/qrdraw.js); white in both themes
+   (the quiet zone is part of the drawing, plus this padding). */
+.qr { width: fit-content; max-width: 100%; margin: 1rem auto; background: #fff; padding: .25rem; border-radius: 8px; }
+.qr:empty { display: none; }
+.qr svg { display: block; max-width: 100%; max-height: 220px; height: auto; image-rendering: pixelated; image-rendering: crisp-edges; }
+.pair-facts { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; align-items: center; text-align: left;
+              max-width: 22rem; margin: .5rem auto; }
+.pair-facts dt { color: var(--muted); font-size: .9rem; } .pair-facts dd { margin: 0; overflow-wrap: anywhere; }
+.pair-status:empty { display: none; }
+.pair-status.ok { border-left: 4px solid var(--ok); padding: .5rem .75rem; text-align: left; background: var(--bg); }
+.pair-status:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+.pair-actions { justify-content: center; }
 .code { font: 1.4rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .15em; }
 code { overflow-wrap: anywhere; } .scroll { overflow-x: auto; position: relative; } table { border-collapse: collapse; width: 100%; font-size: .9rem; }
 th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: middle; }

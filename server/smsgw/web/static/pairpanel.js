@@ -1,0 +1,104 @@
+// Pairing panel glue (Task 48): markup from templates/_pair_panel.html (ids <prefix>-*), logic from SGPairModel.
+// open() issues a one-time code, draws the compact QR (only https://<host>/pair#code=<CODE>) and shows the server address and the
+// code with copy buttons and a countdown. The live event device.paired for THIS code (matched by pairing_id) turns the panel into
+// a green "Paired successfully: <name>" status (role=status, aria-live=polite); pairing.expired (or the countdown) expires it.
+// Focus only moves when it was inside the part that disappears.
+(function () {
+  "use strict";
+  var SG = window.SG, M = window.SGPairModel;
+
+  // opts: {onPaired(data), onClose()}
+  function mount(prefix, opts) {
+    opts = opts || {};
+    var $ = function (s) { return document.getElementById(prefix + "-" + s); };
+    var panel = $("panel");
+    if (!panel) { return null; }
+    var qrBox = $("qr"), pending = $("pending"), status = $("status"), renew = $("renew"), closeBtn = $("close");
+    var codeEl = $("code"), serverEl = $("server"), cd = $("countdown");
+    var cur = null, timer = null, subscribed = false, seq = 0;
+
+    function stopTimer() { if (timer !== null) { clearInterval(timer); timer = null; } }
+    function setStatus(text, kind) { status.textContent = text || ""; status.className = "status-line pair-status" + (kind ? " " + kind : ""); }
+    function focusInside(node) { var a = document.activeElement; return !!(a && node.contains(a)); }
+
+    function expire() {
+      stopTimer();
+      var refocus = focusInside(pending);
+      cd.textContent = "This code has expired.";
+      codeEl.textContent = "expired";
+      SG.clear(qrBox);
+      if (cur) { cur.expired = true; }
+      renew.hidden = false;
+      if (refocus) { renew.focus(); }
+    }
+    function tick() {
+      if (!cur || cur.expired) { return; }
+      var c = M.countdown(cur.expires, Date.now() / 1000);
+      cd.textContent = c.text;
+      if (c.expired) { expire(); }
+    }
+    function onPaired(data) {
+      if (!cur || !M.isMine(data, cur.pairing_id)) { return; }
+      var refocus = focusInside(pending);
+      stopTimer();
+      cur = null;
+      SG.clear(qrBox);
+      pending.hidden = true;
+      setStatus(M.successText(data, SG.clean), "ok");
+      renew.hidden = false;
+      if (refocus) { status.focus(); }
+      if (opts.onPaired) { opts.onPaired(data); }
+    }
+    function onExpired(data) { if (cur && !cur.expired && M.isMine(data, cur.pairing_id)) { expire(); } }
+    function subscribe() {
+      if (subscribed || !SG.live) { return; }
+      subscribed = true;
+      SG.live.on("device.paired", onPaired);
+      SG.live.on("pairing.expired", onExpired);
+    }
+
+    function issue() {
+      var my = ++seq;
+      renew.hidden = true;
+      setStatus("", "");
+      pending.hidden = false;
+      cd.textContent = "";
+      return SG.api("POST", "/api/v1/devices/pair", {}).then(function (res) {
+        if (my !== seq) { return; }
+        if (!res.ok) { renew.hidden = false; SG.flash("Could not create a pairing code: " + SG.errorText(res)); return; }
+        var d = res.data;
+        cur = { pairing_id: d.pairing_id, expires: d.expires, code: d.code, server: d.server_url || window.location.origin, expired: false };
+        codeEl.textContent = d.code;
+        serverEl.textContent = cur.server;
+        try { window.SGQr.draw(qrBox, M.qrText(d)); } catch (e) { SG.flash("QR rendering failed; use the server address and the one-time code."); }
+        stopTimer();
+        timer = setInterval(tick, 1000);
+        tick();
+      });
+    }
+
+    renew.addEventListener("click", function () { issue(); });
+    $("copy-server").addEventListener("click", function (ev) { if (cur) { SG.copyText(cur.server, ev.currentTarget); } });
+    $("copy-code").addEventListener("click", function (ev) { if (cur && !cur.expired) { SG.copyText(cur.code, ev.currentTarget); } });
+
+    function close() {
+      seq++;
+      stopTimer();
+      cur = null;
+      SG.clear(qrBox);
+      panel.hidden = true;
+      if (opts.onClose) { opts.onClose(); }
+    }
+    if (closeBtn) { closeBtn.addEventListener("click", close); }
+    panel.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && closeBtn && !panel.hidden) { close(); } });
+
+    return {
+      open: function () { subscribe(); panel.hidden = false; return issue(); },
+      close: close,
+      isOpen: function () { return !panel.hidden; },
+      pendingId: function () { return cur ? cur.pairing_id : null; }
+    };
+  }
+
+  window.SGPairPanel = { mount: mount };
+})();

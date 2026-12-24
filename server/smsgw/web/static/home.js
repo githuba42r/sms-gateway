@@ -27,6 +27,10 @@
       window.SGCompose.track(job, function (s) { state.textContent = s; state.className = "badge " + s; load(); });
     }
   });
+  // Task 48: live updates (message.new, job.updated: ids and states only) re-fetch the list through the API; slow safety poll.
+  var reload = SG.live.debounce(load, 300);
+  ["message.new", "job.updated", "resync"].forEach(function (t) { SG.live.on(t, reload); });
+  SG.live.on("contacts.synced", function (d) { window.SGContactsPanel.nudge(d.device_id); });
   load();
-  SG.poll(load, 5000);
+  SG.poll(load, SG.live.SAFETY_POLL_MS);
 })();

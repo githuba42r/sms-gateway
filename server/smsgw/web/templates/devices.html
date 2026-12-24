@@ -2,18 +2,24 @@
 {% from "_macros.html" import icon_button, icon_link %}
 {% from "_contacts_forget.html" import forget_panel %}
 {% from "_device_remove.html" import remove_panel %}
+{% from "_pair_panel.html" import pair_panel %}
 {% block title %}Devices - SMS Gateway{% endblock %}
 {% block page %}devices{% endblock %}
 {% block content %}
 <h1>Devices</h1>
-<p>{{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary") }}</p>
+<p>{{ icon_link("/devices/pair", "plus", "Pair a new device", kind="primary", id="pair-open") }}</p>
+{{ pair_panel("devpair", closable=true) }}
 <div id="devices" class="cards"></div>
 {{ remove_panel("device-remove") }}
 <p id="devices-empty" class="muted" hidden>No devices paired yet.</p>
 <p class="muted small" id="contacts-hint" hidden>No contacts synced yet. The phone syncs its contacts by itself once the Contacts permission is granted in the app (Setup checklist); use the sync icon on a device to ask it now.</p>
 {{ forget_panel("contacts-forget") }}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
+<script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
+<script src="{{ url_for('web.static', filename='pairmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='pairpanel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='fcmlogic.js') }}"></script>
 <script src="{{ url_for('web.static', filename='devicesmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='deviceremove.js') }}"></script>
 <script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>

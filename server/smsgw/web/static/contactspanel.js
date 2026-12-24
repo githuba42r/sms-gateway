@@ -11,7 +11,10 @@
 
   // opts: {device:{id,name}, button, note(text, kind), onFinished(synced), onBusy(bool)}. Resolves when the request was answered
   // (polling continues in the background up to 60 s).
-  var running = {};
+  var running = {}, pollers = {};
+  // Task 48: the live event contacts.synced for a device asks its running poller to check now instead of at the next 5 s tick
+  // (the poll stays as the fallback when the stream is down).
+  function nudge(deviceId) { var p = pollers[deviceId]; if (p && p.checkNow) { p.checkNow(); } }
   function syncDevice(opts) {
     var dev = opts.device;
     if (running[dev.id]) { return Promise.resolve(); }
@@ -26,10 +29,11 @@
         opts.note(ans.text, ans.kind);
         if (ans.kind !== "waiting") { done(); return; }
         var last = {};
-        var poller = C.createPoller({
+        var poller = pollers[dev.id] = C.createPoller({
           check: function () { return fetchSynced().then(function (s) { last = s; return C.syncFinished(s, dev.id, baseline); }); },
-          onDone: function () { done(); opts.note("Contacts synced from " + SG.clean(dev.name) + ".", "ok"); if (opts.onFinished) { opts.onFinished(last); } },
+          onDone: function () { delete pollers[dev.id]; done(); opts.note("Contacts synced from " + SG.clean(dev.name) + ".", "ok"); if (opts.onFinished) { opts.onFinished(last); } },
           onTimeout: function () {
+            delete pollers[dev.id];
             done();
             opts.note(SG.clean(dev.name) + " has not finished syncing yet. It may be offline, or Contacts sync is off in the phone app (Settings → Contacts).", "error");
           }
@@ -78,5 +82,5 @@
     };
   }
 
-  window.SGContactsPanel = { syncDevice: syncDevice, mountForget: mountForget, fetchSynced: fetchSynced };
+  window.SGContactsPanel = { syncDevice: syncDevice, mountForget: mountForget, fetchSynced: fetchSynced, nudge: nudge };
 })();

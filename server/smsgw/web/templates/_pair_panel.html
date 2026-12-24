@@ -1,0 +1,25 @@
+{# Pairing panel (Task 48), used by /devices (inline, closable) and /devices/pair. Behaviour: static/pairpanel.js (ids <prefix>-*).
+   The QR encodes only https://<host>/pair#code=<CODE>; the server address and the code are shown beside it for typing. When the
+   phone registers, the live event device.paired for THIS code turns the panel into a green success message (role=status). #}
+{% from "_macros.html" import icon_button %}
+{% macro pair_panel(prefix, closable=false) -%}
+<section id="{{ prefix }}-panel" class="card narrow center pair-panel" aria-labelledby="{{ prefix }}-title"{% if closable %} hidden{% endif %}>
+  <h2 id="{{ prefix }}-title">Pair a new device</h2>
+  <div id="{{ prefix }}-pending">
+    <p>Open the SMS Gateway app on the phone and scan this code, or enter the server address and the one-time code in the app.</p>
+    <div id="{{ prefix }}-qr" class="qr" role="img" aria-label="Pairing QR code"></div>
+    <dl class="pair-facts">
+      <dt>Server address</dt>
+      <dd><code id="{{ prefix }}-server">...</code> {{ icon_button(prefix ~ "-copy-server", "copy", "Copy the server address", kind="subtle") }}</dd>
+      <dt>One-time code</dt>
+      <dd><strong id="{{ prefix }}-code" class="code">...</strong> {{ icon_button(prefix ~ "-copy-code", "copy", "Copy the one-time code", kind="subtle") }}</dd>
+    </dl>
+    <p id="{{ prefix }}-countdown" class="muted"></p>
+  </div>
+  <p id="{{ prefix }}-status" class="status-line pair-status" role="status" aria-live="polite" tabindex="-1"></p>
+  <div class="actions pair-actions">
+    {{ icon_button(prefix ~ "-renew", "refresh", "Generate a new pairing code", extra_attrs={"hidden": true}) }}
+    {% if closable %}{{ icon_button(prefix ~ "-close", "x", "Close the pairing panel") }}{% endif %}
+  </div>
+</section>
+{%- endmacro %}

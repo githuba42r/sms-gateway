@@ -56,6 +56,9 @@
 <script src="{{ url_for('web.static', filename='sanitize.js') }}"></script>
 <script src="{{ url_for('web.static', filename='api.js') }}"></script>
 <script src="{{ url_for('web.static', filename='app.js') }}"></script>
+{# Task 48: live updates (Server-Sent Events) for signed-in users; the stream opens only when a page subscribes #}
+{% if account and not is_admin %}<script src="{{ url_for('web.static', filename='events.js') }}"></script>
+<script src="{{ url_for('web.static', filename='live.js') }}"></script>{% endif %}
 {% if account and is_admin %}<script src="{{ url_for('web.static', filename='setupstatus.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setup_indicators.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}

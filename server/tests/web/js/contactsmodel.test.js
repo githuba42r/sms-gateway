@@ -267,3 +267,33 @@ test("the default timers are wrapped (a bare window.setTimeout called as timers.
   assert.ok(!/setTimeout:\s*setTimeout/.test(src));
   assert.ok(/setTimeout:\s*function\s*\(fn, ms\)/.test(src));
 });
+
+test("poller checkNow (live contacts.synced) checks at once and finishes without waiting for the tick", async () => {
+  const f = fakeTimers(); let checks = 0, done = 0;
+  let finished = false;
+  const p = C.createPoller({ timers: f.timers, check: () => { checks++; return Promise.resolve(finished); }, onDone: () => done++, onTimeout: () => {} });
+  p.checkNow();                                   // not started: ignored
+  assert.strictEqual(checks, 0);
+  p.start();
+  await f.advance(1000);
+  finished = true;
+  p.checkNow();
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual([checks, done], [1, 1]);
+  assert.strictEqual(f.pending(), 0, "the 5 s tick was cancelled");
+});
+
+test("poller checkNow during a running check runs exactly one more check after it", async () => {
+  const f = fakeTimers(); let checks = 0, release;
+  const p = C.createPoller({ timers: f.timers, check: () => { checks++; return checks === 1 ? new Promise((r) => { release = r; }) : Promise.resolve(true); },
+                             onDone: () => {}, onTimeout: () => {} });
+  p.start();
+  await f.advance(5000);
+  assert.strictEqual(checks, 1);
+  p.checkNow(); p.checkNow();
+  assert.strictEqual(checks, 1, "no overlapping checks");
+  release(false);
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(checks, 2);
+  assert.strictEqual(p.active(), false);
+});

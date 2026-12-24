@@ -97,6 +97,32 @@
       document.getElementById("contacts-hint").hidden = any || !devs.length;
     });
   }
+  // Task 48: live updates replace the 15 s polling. device.* and contacts.synced re-load the cards (debounced: a heartbeat burst is
+  // one reload); a slow 60 s safety poll covers a dropped stream, a proxy that cuts it, or a multi-process server.
+  var reload = SG.live.debounce(function () { if (!busyEditing()) { load(); } else { pendingReload = true; } }, 250);
+  var pendingReload = false;
+  function busyEditing() {
+    var a = document.activeElement;            // never rebuild the cards under an open SIM menu
+    return !!(a && a.tagName === "SELECT" && box.contains(a));
+  }
+  box.addEventListener("focusout", function () { if (pendingReload) { pendingReload = false; reload(); } });
+  ["device.paired", "device.updated", "device.removed", "contacts.synced", "resync"].forEach(function (t) { SG.live.on(t, reload); });
+  SG.live.on("contacts.synced", function (d) { P.nudge(d.device_id); });
+
+  var openLink = document.getElementById("pair-open");
+  var pair = window.SGPairPanel.mount("devpair", {
+    onPaired: function () { load(); },
+    onClose: function () { if (openLink) { openLink.focus(); } }
+  });
+  if (openLink && pair) {
+    openLink.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      pair.open();
+      document.getElementById("devpair-title").setAttribute("tabindex", "-1");
+      document.getElementById("devpair-title").focus();
+    });
+  }
+
   load();
-  SG.poll(load, 15000);
+  SG.poll(load, SG.live.SAFETY_POLL_MS);
 })();
