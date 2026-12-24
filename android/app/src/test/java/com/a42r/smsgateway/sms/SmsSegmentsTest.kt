@@ -28,7 +28,9 @@ class SmsSegmentsTest {
         assertEquals(2, c("😀".repeat(36)).parts)     // 72 units -> 67 per part
     }
     @Test fun ucs2SplitsAt67AndNeverSplitsASurrogatePair() {
-        assertEquals(2, c("a你".repeat(40)).parts.coerceAtLeast(0))      // 80 units
+        assertEquals(2, c("a你".repeat(40)).parts)      // 80 units: > 70, <= 134
+        assertEquals(1, c("你".repeat(70)).parts); assertEquals(2, c("你".repeat(71)).parts)
+        assertEquals(2, c("你".repeat(134)).parts); assertEquals(3, c("你".repeat(135)).parts)
         // 66 + emoji(2) + 66 = 134 units would be exactly 2 parts if a surrogate pair could be split; it cannot: 3 parts
         assertEquals(3, c("你".repeat(66) + "😀" + "你".repeat(66)).parts)
     }

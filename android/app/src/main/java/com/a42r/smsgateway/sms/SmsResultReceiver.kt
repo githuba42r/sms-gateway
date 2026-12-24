@@ -19,23 +19,22 @@ class SmsResultReceiver : BroadcastReceiver() {
         val index = intent.getIntExtra(EXTRA_INDEX, -1)
         val code = resultCode
         val status = if (kind == PartKind.DELIVERED) deliveryStatus(intent) else null
+        val errorCode = if (kind == PartKind.SENT && intent.hasExtra("errorCode")) intent.getIntExtra("errorCode", 0) else null
         val pending = goAsync()
         thread(name = "sms-result") {                       // ledger commit + WorkManager lookup stay off the main thread
             try {
                 val ep = EntryPointAccessors.fromApplication(context.applicationContext, GatewayEntryPoint::class.java)
                 val rec = ep.ledger().applyPart(job, kind, index, code, status)
-                Log.d(TAG, "part $kind#$index code=$code tpStatus=$status desired=${rec?.desired}")
+                Log.d(TAG, "part $kind#$index code=$code errorCode=$errorCode tpStatus=$status desired=${rec?.desired}")
                 if (rec?.desired != null) WorkScheduler.scheduleReport(context.applicationContext)
             } catch (e: Exception) { Log.w(TAG, "result handling failed: ${e.javaClass.simpleName}") } finally { pending.finish() }
         }
     }
 
-    /** TP-ST of the status report in the delivery intent's `pdu` extra: the framework first, our own reader as fallback; null = no pdu. */
+    /** TP-ST of the status report in the delivery intent's `pdu` extra (3GPP only, see [SmsStatusReport.tpStatus]); null = no usable pdu. */
     private fun deliveryStatus(intent: Intent): Int? {
         val pdu = intent.getByteArrayExtra("pdu") ?: return null
-        val format = intent.getStringExtra("format")
-        val fromFramework = try { SmsMessage.createFromPdu(pdu, format)?.status } catch (e: Exception) { null }
-        return fromFramework ?: SmsStatusReport.status(pdu)
+        return SmsStatusReport.tpStatus(pdu, intent.getStringExtra("format")) { b, f -> SmsMessage.createFromPdu(b, f)?.status }
     }
 
     companion object {

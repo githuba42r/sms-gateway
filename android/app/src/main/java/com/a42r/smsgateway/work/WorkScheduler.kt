@@ -40,18 +40,16 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(TOKEN_SYNC, ExistingWorkPolicy.KEEP, req)
     }
 
-    /**
-     * Report flush. Keyed unique work, no append chain: while a flush is RUNNING it is kept (its loop re-checks the ledger before it
-     * ends); otherwise an idle or backing-off one is replaced so a fresh result is not delayed by an old backoff.
-     */
+    /** Report flush, unique work `report`; see [ReportPolicy]. */
     fun scheduleReport(context: Context) {
         val wm = WorkManager.getInstance(context)
-        val running = try { wm.getWorkInfosForUniqueWork(REPORT).get(2, TimeUnit.SECONDS).any { it.state == WorkInfo.State.RUNNING } } catch (e: Exception) { true }
+        var failed = false
+        val states = try { wm.getWorkInfosForUniqueWork(REPORT).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
         val req = OneTimeWorkRequestBuilder<ReportWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        wm.enqueueUniqueWork(REPORT, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, req)
+        wm.enqueueUniqueWork(REPORT, ReportPolicy.choose(states, failed), req)
     }
 
     const val HEARTBEAT = "heartbeat"
@@ -90,5 +88,20 @@ object WorkScheduler {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(SEND); wm.cancelUniqueWork(REPORT); wm.cancelUniqueWork(TOKEN_SYNC)
         wm.cancelUniqueWork(HEARTBEAT); wm.cancelUniqueWork(HEARTBEAT_NOW); wm.cancelUniqueWork(HEARTBEAT_RETRY)
+    }
+}
+
+/**
+ * Policy for the unique `report` flush. Idle / queued / backing off: REPLACE, so a fresh result is not delayed by an old backoff.
+ * RUNNING: the running flush may already have passed its last ledger check, so exactly ONE follow-up is appended (a request is never
+ * missed); if a follow-up is already queued, KEEP (no chain growth). If the lookup failed: append (never replaces a running flush,
+ * never drops the request).
+ */
+object ReportPolicy {
+    fun choose(states: List<WorkInfo.State>, lookupFailed: Boolean): ExistingWorkPolicy = when {
+        lookupFailed -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        WorkInfo.State.RUNNING in states ->
+            if (WorkInfo.State.BLOCKED in states || WorkInfo.State.ENQUEUED in states) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE
+        else -> ExistingWorkPolicy.REPLACE
     }
 }

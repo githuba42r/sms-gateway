@@ -156,4 +156,39 @@ class JobLedgerTest {
         ledger.clear()
         assertEquals(0, ledger.size()); assertTrue(ledger.pendingReports().isEmpty())
     }
+
+    @Test fun pendingThenFinalStatusOnTheSamePart() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x21)          // SC still trying: no change
+        assertEquals("sent", ledger.get("j")!!.desired); assertEquals("S", ledger.get("j")!!.parts)
+        val r = ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x00)!!
+        assertEquals("delivered", r.desired); assertEquals("D", r.parts)
+    }
+
+    @Test fun pendingThenPermanentFailureOnTheSamePart() {
+        started(1); ledger.applyPart("j", PartKind.SENT, 0, OK)
+        ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x30)
+        assertEquals("failed", ledger.applyPart("j", PartKind.DELIVERED, 0, OK, tpStatus = 0x62)!!.desired)
+    }
+
+    @Test fun abandonKeepsAKnownResult() {
+        // Process died after SmsManager but before markDispatched; the part callbacks arrived in the next run.
+        val other = JobLedger(kv, runId = "run-0") { 100L }
+        assertTrue(other.start("k", 2, 220))
+        ledger.applyPart("k", PartKind.SENT, 0, OK); ledger.applyPart("k", PartKind.SENT, 1, OK)
+        assertEquals(listOf("k"), ledger.interrupted().map { it.jobId })
+        ledger.abandon("k")
+        assertEquals("sent", ledger.get("k")!!.desired)                             // the known result is still reported
+        assertEquals(listOf("k"), ledger.pendingReports().map { it.jobId })
+        assertTrue(ledger.interrupted().isEmpty())                                  // and it is no longer "interrupted"
+    }
+
+    @Test fun abandonWithSomePartsKnownKeepsThePartsAndStopsBeingInterrupted() {
+        val other = JobLedger(kv, runId = "run-0") { 100L }
+        assertTrue(other.start("k", 2, 220))
+        ledger.applyPart("k", PartKind.SENT, 0, OK)
+        ledger.abandon("k")
+        assertEquals("S-", ledger.get("k")!!.parts); assertTrue(ledger.interrupted().isEmpty())
+        assertEquals("sent", ledger.applyPart("k", PartKind.SENT, 1, OK)!!.desired)
+    }
 }

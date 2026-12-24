@@ -220,7 +220,11 @@ class SendRunnerTest {
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw IllegalStateException("boom")
         }
         val r = SendRunner(bad, SmsSender(gw, ledger, testLimiter()), ledger, JobReporter(bad, ledger, state), state, now = { wall }, elapsedMs = { elapsed })
-        r.run()      // must not throw
+        api.pulls += pulled(now + 120, now, id = "after")
+        assertEquals(RunResult.Done, r.run())                                   // must not throw, and the run goes on
+        assertEquals(1, gw.calls.size)                                         // the job pulled after the failing flush is still sent
+        assertTrue(state.counter("report_error") >= 1)
+        assertTrue(ledger.pendingReports().any { it.jobId == "p" })           // nothing lost: the report worker retries it
     }
 
     @Test fun invalidSubscriptionIsReportedFailed() = runTest {

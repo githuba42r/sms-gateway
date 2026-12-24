@@ -39,4 +39,18 @@ class SmsStatusReportTest {
         val p = pdu("00"); p[8] = 0x00        // first octet MTI = SMS-DELIVER
         assertNull(SmsStatusReport.status(p))
     }
+
+    // ---- which status source is used (SmsResultReceiver) ----
+    @Test fun frameworkStatusIsUsedFirstFor3gpp() {
+        assertEquals(0x00, SmsStatusReport.tpStatus(pdu("46"), "3gpp") { _, _ -> 0x00 })
+    }
+    @Test fun ownReaderIsTheFallbackWhenTheFrameworkGivesNothingOrThrows() {
+        assertEquals(0x46, SmsStatusReport.tpStatus(pdu("46"), "3gpp") { _, _ -> null })
+        assertEquals(0x46, SmsStatusReport.tpStatus(pdu("46"), "3gpp") { _, _ -> throw RuntimeException("bad pdu") })
+    }
+    @Test fun cdma3gpp2StatusIsNeverMappedAsTpSt() {
+        // 3GPP2 status codes use another encoding (error class in bits 8..9 etc): fall back to the result code alone.
+        assertNull(SmsStatusReport.tpStatus(pdu("46"), "3gpp2") { _, _ -> 0x0002_0000 })
+        assertNull(SmsStatusReport.tpStatus(pdu("00"), null) { _, _ -> 0 })
+    }
 }

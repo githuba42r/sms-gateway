@@ -66,8 +66,18 @@ class JobLedger(
         put(r.copy(phase = "DONE", desired = "failed", reason = reason))
     }
 
-    /** Give up on a job without reporting anything (lease already over). */
-    fun abandon(jobId: String) = update(jobId) { it.copy(phase = "DONE", desired = null) }
+    /**
+     * An interrupted STARTED marker. If no part callback ever arrived (all '-') the SMS may or may not have left: give up without
+     * reporting anything. If any callback did arrive the SMS was handed to the radio: keep the parts and any known result (it is
+     * reported as usual) and mark it DISPATCHED so it is no longer "interrupted".
+     */
+    fun abandon(jobId: String) = update(jobId) {
+        when {
+            it.phase != "STARTED" -> it
+            it.parts.all { c -> c == '-' } -> it.copy(phase = "DONE", desired = null)
+            else -> it.copy(phase = "DISPATCHED")
+        }
+    }
 
     /**
      * [tpStatus] is the TP-ST octet of a delivery status report (delivered < 0x20, 0x20..0x3F still trying = ignored,

@@ -4,6 +4,6 @@
 -keep class com.a42r.smsgateway.sms.SmsResultReceiver
 -keep class com.a42r.smsgateway.fcm.GatewayMessagingService
 # Serializable ledger / FCM option models are reflected by kotlinx.serialization plugin-generated serializers (consumer rules keep them);
-# keep line numbers out of the release stack traces but keep the file names for debugging.
+# Keep source file names and line numbers in release stack traces (retrace them with build/outputs/mapping/release/mapping.txt).
 -keepattributes SourceFile,LineNumberTable
 -dontwarn org.slf4j.**

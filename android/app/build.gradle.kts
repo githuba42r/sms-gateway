@@ -129,18 +129,19 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 }
 
-// The release APK must not contain any debug-only probe code (src/debug). Scans every release APK's dex + manifest.
+// Release artifacts must not contain any debug-only probe code (src/debug). Scans every release APK and AAB (dex + manifest).
+// Runs after assembleRelease and bundleRelease, and as part of `check` (which builds the release APK for it).
 val checkReleaseHasNoDebugCode by tasks.registering {
     group = "verification"
-    description = "Fails if a release APK mentions the debug-only FCM / doorbell probes."
-    val apks = layout.buildDirectory.dir("outputs/apk/release")
+    description = "Fails if a release APK/AAB mentions the debug-only FCM / doorbell / heartbeat probes."
+    val outputs = listOf(layout.buildDirectory.dir("outputs/apk/release"), layout.buildDirectory.dir("outputs/bundle/release"))
     doLast {
         val needles = listOf("DebugDoorbellReceiver", "DebugFcmProbe", "DebugHeartbeatReceiver", "DebugProbeEntryPoint", "GwProbe", "dev-fcm.json", "devProbe")
-        val files = apks.get().asFile.walkTopDown().filter { it.extension == "apk" }.toList()
-        check(files.isNotEmpty()) { "no release APK found in ${apks.get().asFile}" }
+        val files = outputs.flatMap { d -> d.get().asFile.takeIf { it.exists() }?.walkTopDown()?.filter { it.extension == "apk" || it.extension == "aab" }?.toList().orEmpty() }
+        check(files.isNotEmpty()) { "no release APK or AAB found in ${outputs.map { it.get().asFile }}" }
         files.forEach { apk ->
             ZipFile(apk).use { zip ->
-                zip.entries().asSequence().filter { it.name.endsWith(".dex") || it.name == "AndroidManifest.xml" }.forEach { e ->
+                zip.entries().asSequence().filter { it.name.endsWith(".dex") || it.name.endsWith("AndroidManifest.xml") }.forEach { e ->
                     val bytes = zip.getInputStream(e).readBytes()
                     val text8 = String(bytes, Charsets.ISO_8859_1); val text16 = String(bytes, Charsets.UTF_16LE)
                     needles.forEach { n ->
@@ -152,4 +153,6 @@ val checkReleaseHasNoDebugCode by tasks.registering {
         }
     }
 }
-tasks.matching { it.name == "assembleRelease" }.configureEach { finalizedBy(checkReleaseHasNoDebugCode) }
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach { finalizedBy(checkReleaseHasNoDebugCode) }
+checkReleaseHasNoDebugCode.configure { mustRunAfter("assembleRelease", "bundleRelease") }
+tasks.named("check") { dependsOn("assembleRelease", checkReleaseHasNoDebugCode) }
