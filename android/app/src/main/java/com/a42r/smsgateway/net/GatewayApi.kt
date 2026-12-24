@@ -120,6 +120,12 @@ sealed interface CursorOutcome {
     data class RetryLater(val http: Int?) : CursorOutcome
 }
 
+/** `GET /api/v1/device/account`. [Failed.code] is a short code (`http_503`, `network`, `bad_body`), never account data. */
+sealed interface AccountOutcome {
+    data class Ok(val account: com.a42r.smsgateway.data.AccountInfo) : AccountOutcome
+    data class Failed(val code: String) : AccountOutcome
+}
+
 interface GatewayApi {
     /** `POST /api/v1/device/heartbeat`. 401 throws [PairingInvalidException]. */
     suspend fun heartbeat(payload: com.a42r.smsgateway.heartbeat.HeartbeatPayload): HeartbeatOutcome
@@ -138,6 +144,9 @@ interface GatewayApi {
 
     /** `GET /api/v1/device/sync-cursor`. 401 throws [PairingInvalidException]. */
     suspend fun syncCursor(): CursorOutcome
+
+    /** `GET /api/v1/device/account`: the device's own owner, unmasked. Personal data: never logged. 401 throws [PairingInvalidException]. */
+    suspend fun account(): AccountOutcome
 }
 
 class OkHttpGatewayApi(
@@ -262,6 +271,29 @@ class OkHttpGatewayApi(
             }
         }
     }
+
+    override suspend fun account(): AccountOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", ACCOUNT_PATH, ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext AccountOutcome.Failed("network") }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> parseAccount(it)?.let { a -> AccountOutcome.Ok(a) } ?: AccountOutcome.Failed("bad_body")
+                else -> AccountOutcome.Failed("http_${it.code}")
+            }
+        }
+    }
+
+    /** Small capped body; `account_id` required; an email or username that is not a plausible label is dropped (not shown). */
+    private fun parseAccount(resp: okhttp3.Response): com.a42r.smsgateway.data.AccountInfo? = try {
+        val text = resp.peekBody(MAX_ERROR_BODY + 1).string()
+        if (text.length > MAX_ERROR_BODY) null else (Json.parseToJsonElement(text) as? JsonObject)?.let { o ->
+            fun s(k: String, max: Int) = (o[k] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+                ?.takeIf { v -> v.isNotBlank() && v.length <= max && v.none { c -> c.isISOControl() } }
+            s("account_id", 128)?.let { id -> com.a42r.smsgateway.data.AccountInfo(id, s("email", 254)?.takeIf { '@' in it }, s("username", 120)) }
+        }
+    } catch (e: Exception) { null }
 
     /** `error` and `detail` of a small JSON error body. */
     private fun errorObject(resp: okhttp3.Response): Pair<String?, String?>? = try {
@@ -393,6 +425,7 @@ class OkHttpGatewayApi(
         const val CONTACTS_PATH = "/api/v1/device/contacts"
         const val MESSAGES_PATH = "/api/v1/device/messages"
         const val SYNC_CURSOR_PATH = "/api/v1/device/sync-cursor"
+        const val ACCOUNT_PATH = "/api/v1/device/account"
         /** 100 acked ids of up to 128 chars each. */
         private const val MAX_ACK_BODY = 64 * 1024L
         private val MESSAGE_INDEX = Regex("^messages\\[(\\d{1,3})]$")

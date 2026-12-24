@@ -122,4 +122,14 @@ class HeartbeatRunnerTest {
         assertEquals(RunOutcome.Done, runner.run(0, synced = TokenSyncResult.Synced))
         assertEquals(listOf("flush", "heartbeat"), api.callLog)
     }
+
+    /** Task 51 U2: the account row is refreshed after an accepted heartbeat only, and a failure there never changes the outcome. */
+    @Test fun anAcceptedHeartbeatRefreshesTheAccountAndNothingElseDoes() = runTest {
+        var refreshes = 0
+        val r = HeartbeatRunner({ tokenResult }, {}, api, HeartbeatCollector(src, FakeSims()) { interval }, store, { 42_000L },
+            accountRefresh = { refreshes++; throw IllegalStateException("x") })
+        assertEquals(RunOutcome.Done, r.run(0)); assertEquals(1, refreshes)
+        api.heartbeatResult = HeartbeatOutcome.RetryLater(503); r.run(0); assertEquals(1, refreshes)
+        api.heartbeatThrow = PairingInvalidException(); r.run(0); assertEquals(1, refreshes)
+    }
 }

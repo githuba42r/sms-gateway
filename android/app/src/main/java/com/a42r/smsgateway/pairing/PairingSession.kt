@@ -35,7 +35,7 @@ class PairingSession(
 
     suspend fun prepareFromHostAndCode(hostInput: String, codeInput: String): PendingPairing {
         pending = null
-        return prepareFromServerAndCode(ServerUrl.fromHostInput(hostInput), codeInput)
+        return prepareFromServerAndCode(ServerUrl.fromUserInput(hostInput), codeInput)
     }
 
     private suspend fun prepareFromServerAndCode(url: okhttp3.HttpUrl, codeInput: String): PendingPairing {

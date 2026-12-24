@@ -126,7 +126,8 @@ fun PairScreen(state: UiState, vm: PairViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enter your server's host name (for example sms.example.com) and the 8-character code from the web UI (Devices, Pair). The phone connects to the host over HTTPS and asks you to confirm it before pairing.")
-                    OutlinedTextField(host, { host = it.trim() }, singleLine = true, label = { Text("Server host") }, modifier = Modifier.fillMaxWidth().testTag("host"))
+                    OutlinedTextField(host, { host = it.trim() }, singleLine = true, label = { Text("Server host") },
+                        supportingText = { Text("Host name, e.g. sms.example.com (a pasted https:// address works too)") }, modifier = Modifier.fillMaxWidth().testTag("host"))
                     OutlinedTextField(code, { code = it.uppercase().take(8) }, singleLine = true, label = { Text("8-character code") }, modifier = Modifier.fillMaxWidth().testTag("code"))
                 }
             },

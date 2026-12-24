@@ -43,6 +43,7 @@ class DeviceGoneTest {
         "contacts" to { api.uploadContacts("s".repeat(22), 0, true, emptyList()) },
         "messages" to { api.uploadMessages(listOf(UploadItem("k".repeat(64), "in", "+61400000001", "b", null, 1L))) },
         "cursor" to { api.syncCursor() },
+        "account" to { api.account() },
     )
 
     private fun respond(status: Int, body: String) = MockResponse().setResponseCode(status).setBody(body)

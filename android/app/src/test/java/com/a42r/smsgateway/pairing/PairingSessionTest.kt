@@ -82,7 +82,8 @@ class PairingSessionTest {
     }
 
     @Test fun manualRejectsBadHostInputsWithoutNetwork() = runTest {
-        for (h in listOf("", "https://sms.example.com", "sms.example.com/path", "user@sms.example.com", "sms.example.com?x=1", "sms .example.com", "sms.example.com#f", "a\\b")) {
+        for (h in listOf("", "user@sms.example.com", "sms .example.com", "a\\b", "http://sms.example.com", "ftp://sms.example.com", "https://",
+                "https://user@sms.example.com/", "https://user:pw@sms.example.com", "https://sms.example.com\\@evil.example", "sms.example.com@evil.example/x")) {
             val e = assertThrows(h, PairingFailure::class.java) { kotlinx.coroutines.runBlocking { session().prepareFromHostAndCode(h, "ABCD2345") } }
             assertEquals(h, PairingError.InvalidServerUrl, e.error)
         }
@@ -119,5 +120,41 @@ class PairingSessionTest {
         api.bootstrapBody = """{"v":1,"server_url":"https://sms.example.com","pk":"PEM"}"""
         val e = assertThrows(PairingFailure::class.java) { kotlinx.coroutines.runBlocking { session().prepareFromHostAndCode("sms.example.com", "ABCD2345") } }
         assertEquals(PairingError.NoFcmOptions, e.error)
+    }
+
+    // ---- Task 51 U1: a pasted full URL ----
+
+    @Test fun manualAcceptsAPastedHttpsUrlWithPathQueryOrFragment() = runTest {
+        for (h in listOf("https://sms.example.com", "https://sms.example.com/", " HTTPS://SMS.example.com/pair#code=ABCD2345 ",
+                "https://sms.example.com/devices?x=1", "sms.example.com/pair", "https://sms.example.com#f")) {
+            api.bootstrapBody = boot(); api.bootstrapCalls.clear()
+            val p = session().prepareFromHostAndCode(h, "ABCD2345")
+            assertEquals(h, listOf("https://sms.example.com"), api.bootstrapCalls)
+            assertEquals(h, "sms.example.com", p.host)
+        }
+    }
+
+    @Test fun aPastedUrlWithAPortKeepsThePort() = runTest {
+        api.bootstrapBody = boot(host = "sms.example.com:8443")
+        val p = session().prepareFromHostAndCode("https://sms.example.com:8443/pair", "ABCD2345")
+        assertEquals("sms.example.com:8443", p.host); assertEquals(listOf("https://sms.example.com:8443"), api.bootstrapCalls)
+    }
+
+    @Test fun aPastedHttpUrlIsRefusedWithAClearMessageAndNoNetwork() = runTest {
+        val e = assertThrows(PairingFailure::class.java) { kotlinx.coroutines.runBlocking { session().prepareFromHostAndCode("http://sms.example.com/", "ABCD2345") } }
+        assertEquals(PairingError.InvalidServerUrl, e.error); assertTrue(e.message!!, e.message!!.contains("https"))
+        assertTrue(api.bootstrapCalls.isEmpty())
+    }
+
+    @Test fun aPastedUrlStillHasToMatchTheAdvertisedServer() = runTest {
+        api.bootstrapBody = boot(host = "evil.example.com")
+        val e = assertThrows(PairingFailure::class.java) { kotlinx.coroutines.runBlocking { session().prepareFromHostAndCode("https://sms.example.com/pair", "ABCD2345") } }
+        assertEquals(PairingError.InvalidServerUrl, e.error)
+    }
+
+    @Test fun anIdnInAPastedUrlIsShownAsPunycodeInTheConfirmDialog() = runTest {
+        api.bootstrapBody = boot(host = "xn--bcher-kva.example")
+        val p = session().prepareFromHostAndCode("https://bücher.example/pair", "ABCD2345")
+        assertEquals("xn--bcher-kva.example", p.host)
     }
 }

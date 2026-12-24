@@ -18,9 +18,16 @@ data class Pairing(
     val fcmToken: String? = null,
     /** Masked account label from the server (`account.display`), shown on the Server & pairing page. Not a secret. */
     val accountDisplay: String? = null,
+    /** The owner account as `GET /api/v1/device/account` answered (unmasked: personal data, so only in this encrypted blob). */
+    val account: AccountInfo? = null,
+    /** When [account] was fetched (wall clock ms): refreshed when older than a day. */
+    val accountAtMs: Long? = null,
     /** Set only on the object returned by a pairing that re-used an existing server row; never stored. */
     val repaired: Boolean = false,
 )
+
+/** The paired device's own owner account. Never logged. [email] null = the account has none. */
+data class AccountInfo(val accountId: String, val email: String?, val username: String?)
 
 interface PairingStore {
     var lastError: String?
@@ -38,6 +45,11 @@ interface PairingStore {
         val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
         if (p.accountDisplay == display) return true
         return runCatching { save(p.copy(accountDisplay = display)) }.isSuccess
+    }
+    /** Caches the owner account for the pairing of [deviceId] only, in one write (false if not paired to it or the write failed). */
+    fun updateAccount(deviceId: String, account: AccountInfo, atMs: Long): Boolean {
+        val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
+        return runCatching { save(p.copy(account = account, accountAtMs = atMs)) }.isSuccess
     }
     /** False while secure storage cannot be opened (nothing was deleted; the app must not treat this as "unpaired" and re-pair). */
     val available: Boolean get() = true
@@ -83,6 +95,11 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
         try { save(p.copy(fcmToken = token)); true } catch (e: Exception) { false }
     }
 
+    override fun updateAccount(deviceId: String, account: AccountInfo, atMs: Long): Boolean = synchronized(lock) {
+        val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
+        try { save(p.copy(account = account, accountAtMs = atMs)); true } catch (e: Exception) { false }
+    }
+
     override fun updateAccountDisplay(deviceId: String, display: String): Boolean = synchronized(lock) {
         val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
         if (p.accountDisplay == display) return true
@@ -100,15 +117,18 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
         val deviceId: String, val deviceAuth: String, val pushKeyB64: String, val serverUrl: String, val serverPublicKeyPem: String,
         val fcmProjectId: String? = null, val fcmApplicationId: String? = null, val fcmApiKey: String? = null, val fcmSenderId: String? = null,
         val fcmToken: String? = null, val accountDisplay: String? = null,
+        val accountId: String? = null, val accountEmail: String? = null, val accountUsername: String? = null, val accountAtMs: Long? = null,
     ) {
         fun toPairing(): Pairing? {
             if (deviceId.isEmpty() || deviceAuth.isEmpty() || serverUrl.isEmpty()) return null
             val fcm = fcmProjectId?.let { FcmOptions(it, fcmApplicationId.orEmpty(), fcmApiKey.orEmpty(), fcmSenderId.orEmpty()) }
-            return Pairing(deviceId, deviceAuth, pushKeyB64, serverUrl, serverPublicKeyPem, fcm, fcmToken, accountDisplay)
+            val account = accountId?.let { AccountInfo(it, accountEmail, accountUsername) }
+            return Pairing(deviceId, deviceAuth, pushKeyB64, serverUrl, serverPublicKeyPem, fcm, fcmToken, accountDisplay, account, account?.let { accountAtMs })
         }
         companion object {
             fun of(p: Pairing) = Stored(p.deviceId, p.deviceAuth, p.pushKeyB64, p.serverUrl, p.serverPublicKeyPem,
-                p.fcm?.projectId, p.fcm?.applicationId, p.fcm?.apiKey, p.fcm?.gcmSenderId, p.fcmToken, p.accountDisplay)
+                p.fcm?.projectId, p.fcm?.applicationId, p.fcm?.apiKey, p.fcm?.gcmSenderId, p.fcmToken, p.accountDisplay,
+                p.account?.accountId, p.account?.email, p.account?.username, p.accountAtMs)
         }
     }
 

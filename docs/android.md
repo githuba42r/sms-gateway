@@ -35,8 +35,12 @@ is still accepted: it goes through the same confirmation dialog with no bootstra
 
 ## Pair by host and code (no QR)
 
-1. App, "Pair with host and code". Enter **Server host** (for example `sms.example.com`, optionally `:port`; no `https://`,
-   no path) and the **8-character code** from the web UI.
+1. App, "Pair with host and code". Enter **Server host**, the host name (for example `sms.example.com`, optionally `:port`)
+   and the **8-character code** from the web UI. A pasted full address works too (Task 51): `https://sms.example.com/pair#code=...`
+   or `https://sms.example.com:8443/devices` becomes `sms.example.com` / `sms.example.com:8443` (scheme, path, query, fragment
+   and surrounding spaces are dropped). `http://...` is refused with "The server must use https", never silently upgraded; other
+   schemes, a user name (`user@host`), backslashes and spaces inside the host stay refused. An international host name is shown
+   as punycode in the confirmation dialog.
 2. The phone does `GET https://<host>/api/v1/device/bootstrap` (public, TLS), checks that the server's own address equals the
    host you typed, then shows the same confirmation dialog (host and Firebase project). Confirm to register with the code.
 3. Too many attempts gives "Too many attempts. Try again in about N minute(s)" (HTTP 429, honouring `Retry-After`).
@@ -202,9 +206,15 @@ re-pairs as a new row once (delete the old row in the web UI).
 
 #### Account row
 
-The Server and pairing page shows the masked account (for example `ph...@aspedia.net`) from `account.display` in the register
-and every heartbeat reply, stored with the pairing in one write. A server that sends none keeps the text "Not shared with the phone
-by the server".
+The Server and pairing page shows the owner account as **`email (username)`** (Task 51), or the **account id** when the account
+has no email. It comes from `GET /api/v1/device/account` (a signed device call through the same client and the same 401 handler as
+every other call, so `device_unknown` / `device_revoked` wipes as usual). The phone asks after every accepted heartbeat when the
+account is unknown or older than 24 hours, which covers "right after pairing" (the heartbeat that follows it) and app start. The
+answer is personal data, so it is cached only inside the encrypted pairing blob (one write, for the paired device only) and goes
+with every wipe and re-pair; it is never logged (log lines say `account not refreshed: <code>`). While it is unknown, or when the
+call fails (network, 5xx, 429, an older server without the endpoint, a malformed answer), the row keeps the cached account or
+falls back to the masked `account.display` (for example `ph...@aspedia.net`) from the register and heartbeat replies. A server
+that sends neither keeps the text "Not shared with the phone by the server".
 
 #### The server removes the phone: unpair push and "device removed"
 
@@ -220,8 +230,23 @@ by the server".
   403, 429, 5xx, a network error, a malformed or oversized body, or a body that merely contains those words never wipes. The wipe
   only applies if the phone is still paired to the device that made the call, and several calls seeing it at once wipe once.
 
-Every wipe (Unpair, pairing again, a failed pairing, a pairing-store reset) also cancels queued work and clears the job ledger,
-including reports still waiting, so nothing is ever sent to a newly paired server on behalf of the old one. (Limit counters are kept.)
+Every wipe (Unpair, pairing again, a failed pairing, the server removing the phone, a pairing-store reset) forgets the same list
+(one `PairingDataWiper`): the job ledger including reports still waiting, the contacts sync state, the inbound outbox, its ledger
+and history progress, and the plain paired-device id; it also cancels queued work, so nothing is ever sent to a newly paired
+server on behalf of the old one. (Limit counters are kept.)
+
+**Wipe order (Task 51).** The wipe runs to the end even when the code that started it is cancelled: a 401 `device_unknown` is
+usually seen inside a WorkManager worker (an upload, a heartbeat), and cancelling the queued work cancels that very worker. Before
+this fix the wipe stopped there, so the phone kept showing "paired" after the device was removed on the web. Now:
+1. the pairing store is cleared first (one write: from here on the phone is unpaired), then the device key is deleted from the
+   Keystore (a Keystore error no longer stops the rest), then the ledger, contacts state and inbound outbox are forgotten;
+2. the FCM token is deleted and the named Firebase app released, bounded to a few seconds (a dead network cannot hang it);
+3. the queued work is cancelled **last**.
+The server-removal path (unpair push on the FCM thread, or a worker's 401) does only step 1 in place (milliseconds) and runs steps 2
+and 3 in the background under the same pairing lock; if you pair again before they run, they are skipped (the new pairing's own
+wipe already did them). Unpair from the app also finishes when you leave the screen mid-wipe. After a removal nothing is recorded
+into the freshly cleared state (no "rejected" heartbeat result). The permission-asked memory and the secure-storage reset notices
+survive a wipe (they are about this phone, not the pairing).
 
 ### Manual checks for Task 37B
 
@@ -249,6 +274,15 @@ to 900 to 86400 seconds; exact alarms are not used, so Android may run a check-i
 interval the server replies with is ignored. Errors: network or 5xx retry with backoff (at most 6 attempts per run), 429 waits for
 the server's `Retry-After` (30 s to 1 h), 401 is shown as "The server rejected this phone" and is not retried (check the phone's date
 and time, then the Devices page), other 4xx are shown and not retried.
+
+The main screen's connection line says **Last check-in OK** (not "Connected", Task 51) while the last heartbeat the server accepted
+is within two intervals plus 15 minutes: with a 24 h interval that is a long window, so it states what is known. **Ping and verify**
+runs the token sync once (the heartbeat reuses its answer) and judges the phone clock from the server's `Date` header even when the
+server refused the phone with a 401, so a wrong clock is named instead of "not checked".
+
+**Start-up (Task 51).** Opening the encrypted store, restoring the named Firebase app and the WorkManager look-ups no longer run on
+the main thread in `Application.onCreate`; they run on a background thread. A cold start for an incoming SMS does not wait for it (the
+receiver has its own thread); a cold start for an FCM doorbell waits for it, at most 8 s.
 
 ### Ping (Probe)
 
@@ -289,14 +323,18 @@ stops the checklist saying "All set" and the app never asks again by itself. If 
 - right after pairing, if the permission is already granted, and the moment you grant it later;
 - about every 24 hours (WorkManager periodic work, 2 hour flex, only with a network connection and a battery that is not low);
 - when you press **Sync contacts** on the web Devices page (the server rings the phone with a `contacts` push);
-- a short while (30 s debounce, at most once every 15 minutes) after the phone's address book changes, while the app process is alive;
+- a short while (30 s debounce, at most once every 15 minutes) after the phone's address book changes, while the app process is alive,
+  and only if it really changed: the phone keeps a SHA-256 of the last snapshot the server accepted (`ct_hash`, never names or
+  numbers) and skips an identical one (sync adapters touch the address book all day without changing it; Task 51). The daily run,
+  the web button and the app button always upload;
 - when you press **Sync contacts now** on the app's Heartbeat and status page, which also shows the last result:
   "Contacts: synced 1,234 · 2 hours ago", "Not allowed" (denied or revoked) or "Off: permission not granted".
 
 Each upload replaces the previous one on the server (contacts you deleted on the phone disappear after the next sync). The upload is
 signed with the phone's device key like every other call, in pages of at most 500 contacts and 1 MB. A busy server (HTTP 429) is
-honoured: the phone waits for the server's Retry-After. A network or server error is retried with backoff; a server refusal (for
-example HTTP 422) stops that run and is shown on the status line instead of looping.
+honoured: the phone waits for the server's Retry-After. A network or server error, and a 409 `conflict` (another upload of this phone
+still in flight), is retried with backoff; a server refusal (for example HTTP 422) stops that run and is shown on the status line
+instead of looping.
 
 **How to stop it.** Take the permission away: Android Settings, Apps, SMS Gateway, Permissions, Contacts, Don't allow (or use the
 Setup checklist row's **Open App info**). The phone stops its schedule at once, shows the row as **Not allowed** and uploads nothing
@@ -344,14 +382,29 @@ chats) is out of scope and is never read or uploaded.
 3. Then the unique work `upload-inbound` is enqueued (network required, expedited when Android allows, exponential backoff).
    Not paired = nothing is stored.
 
+**When secure storage is busy (Task 51).** Right after the first unlock (telephony then redelivers texts that arrived while the phone
+was locked) the Keystore is often busy and the encrypted pairing store cannot be read for a moment. The message is still kept: the
+non-secret paired device id is also stored in plain `gw_state` (written after every pairing, removed first on every wipe; an
+existing pairing gets it at the next app start), and the receiver uses it whenever the pairing store is unreadable. A readable store
+always wins, so "readable and not paired" still stores nothing. The upload itself waits until the store is readable again.
+
+**Identical texts and multipart time (Task 51, decided).** The key contains the SMS timestamp, which has whole-second resolution.
+Two texts with the same body from the same sender on the same subscription in the same second therefore have the same key and are
+stored **once** (the second is treated as a redelivery); your messages app still has both. This is accepted: redeliveries are far
+more common than such exact repeats, and the history upload collapses them the same way. The time of a multipart text is its
+**first** part's timestamp, which is what Android stores as the provider's `date_sent`, so a later history upload derives the same
+key and the server keeps one copy.
+
 **Upload** (`POST /api/v1/device/messages`, signed like every device call): oldest first, at most 100 per batch, bodies up to 5000
 characters, deleting from the outbox only the ids the server lists in `acked`. The server de-duplicates by `device_msg_id`, so every
 resend (retry, crash, reboot) is harmless: delivery is at-least-once, storage exactly-once.
-- 2xx: listed ids are acknowledged (content deleted). 409: duplicate, treated as success.
+- 2xx: listed ids are acknowledged (content deleted). 409 with the error code `duplicate`: treated as success. Any other 409
+  (the server never sends one here; a proxy might) keeps the messages, like another 4xx (Task 51).
 - 422 `messages[i]`: that one message is **parked** (content deleted, counted, shown on the Messages page), the rest continue.
   A body over 5000 characters or an unusable sender is parked before sending.
 - 413: the batch is halved; a single message that is still too large is parked.
-- 429: waits for `Retry-After` (30 s to 1 h, default 2 min) with one delayed follow-up, never a hot loop.
+- 429: waits for `Retry-After` (30 s to 1 h, default 2 min) with one delayed follow-up, never a hot loop. Until then a newly
+  received text is stored but does not start an upload of its own (the delayed run takes it too).
 - 5xx or no network: WorkManager retries with backoff, without an attempt limit (messages must not be lost).
 - Other 4xx (403, 404): the run stops with the code shown; the messages stay and go with the next trigger (next text, app start, doorbell).
 - 401 `device_unknown` / `device_revoked`: the shared "removed from the server" wipe (Task 47) runs, which also clears the outbox.
@@ -362,10 +415,22 @@ The outbox survives process death and reboot (Room + WorkManager's own persisted
 counted, and the main screen shows a banner "N received texts were not uploaded" until you dismiss it on the Messages page. The
 texts themselves are still in your messages app and a history upload can bring them to the server later.
 
-**What the phone keeps.** Content stays only in the outbox until acknowledged (or parked/dropped), then it is deleted. A small
-content-free ledger (`inbound_ledger`: key, time, status pending/acked/parked/dropped; finished entries pruned beyond 20,000) is
-kept for de-duplication, plus the main-screen summary (time and state of the newest received text, never its content). The key is a
-hash, not the text, but it is derived from the text: someone who already has a candidate text, sender and time could confirm it.
+**What the phone keeps.** Content stays only in the outbox until acknowledged (or parked/dropped), then its row is deleted. The
+database runs with `PRAGMA secure_delete = ON` (Task 51), so SQLite overwrites deleted content with zeros, also in the write-ahead
+log, and a WAL checkpoint after each acknowledgement, park or wipe writes the zeroed pages back into the main file and truncates the
+WAL. (Before this, deleted text could linger in SQLite's free pages; on a debuggable build `run-as` can read `gw_inbound.db`.) Flash
+storage may still keep old blocks below the file system; that is the device's file-based encryption's job. A small content-free
+ledger (`inbound_ledger`: key, time, status pending/acked/parked/dropped; finished entries pruned beyond 20,000) is kept for
+de-duplication, plus the main-screen summary (time and state of the newest received text and its opaque outbox row number; never its
+content or key). The key is a hash, not the text, but it is derived from the text: someone who already has a candidate text, sender
+and time could confirm it.
+
+**Schema (Task 51).** `gw_inbound.db` is Room version 1; its schema is exported to `android/app/schemas/` and committed. A future
+version must add a `Migration` (there is no destructive fallback: an upgrade must never throw away waiting messages) and a test with
+`MigrationTestHelper` from the exported JSON; the scaffold is `androidTest/.../GatewayDbMigrationTest`. The DAO's real SQL (insert or
+ignore, ordering, the 500-key `IN` lists, ledger pruning, cap eviction across pairings, `secure_delete`) is tested in
+`androidTest/.../OutboxDaoTest` on a device or emulator (`./gradlew connectedDebugAndroidTest`; `assembleDebugAndroidTest` compiles
+it); the JVM tests keep the in-memory fake DAO.
 
 **Main screen.** "Last message" now also shows received texts: *Received, waiting to upload* / *uploaded to your server* /
 *not uploaded (see Messages)*, whichever of the last send and the last received text is newer.

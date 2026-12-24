@@ -260,8 +260,9 @@ fun ServerPage(e: SettingsEnv, verify: VerifyViewModel = hiltViewModel()) {
     val v by verify.ui.collectAsStateWithLifecycle()
     val host = remember(e.pairing.serverUrl) { runCatching { java.net.URI(e.pairing.serverUrl).host }.getOrNull() ?: e.pairing.serverUrl }
     LabeledValue(stringResource(R.string.server_host), host, "server_host")
-    // Masked label from register/heartbeat (`account.display`); an older server sends none.
-    LabeledValue(stringResource(R.string.server_account), e.pairing.accountDisplay ?: stringResource(R.string.server_account_unknown), "server_account")
+    // "email (username)" from GET /api/v1/device/account (cached a day), the account id without an email, else the masked
+    // `account.display` from register/heartbeat; an older server sends none.
+    LabeledValue(stringResource(R.string.server_account), com.a42r.smsgateway.pairing.AccountLabel.of(e.pairing) ?: stringResource(R.string.server_account_unknown), "server_account")
     LabeledValue(stringResource(R.string.server_url), e.pairing.serverUrl, "server_url")
 
     Button(onClick = { verify.verify { e.hvm.refresh(); e.vm.refreshStatus() } }, enabled = !v.running, modifier = Modifier.fillMaxWidth().testTag("verify")) {

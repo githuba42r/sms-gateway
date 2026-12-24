@@ -149,8 +149,10 @@ object AppModule {
     @Provides @Singleton fun heartbeatStore(@ApplicationContext c: Context) = HeartbeatStore(PrefsKv(c, "gw_state"))
     @Provides @Singleton fun heartbeatCollector(src: DeviceSources, sims: SimReader, settings: HeartbeatSettings) =
         HeartbeatCollector(src, sims) { settings.intervalS }
-    @Provides @Singleton fun heartbeatRunner(collector: HeartbeatCollector, store: HeartbeatStore, api: GatewayApi, sync: FcmTokenSync, reporter: JobReporter) =
-        HeartbeatRunner({ sync.sync() }, { reporter.flush() }, api, collector, store)
+    @Provides @Singleton fun accountSync(api: GatewayApi, store: PairingStore) = com.a42r.smsgateway.pairing.AccountSync(api, store)
+    @Provides @Singleton fun heartbeatRunner(collector: HeartbeatCollector, store: HeartbeatStore, api: GatewayApi, sync: FcmTokenSync, reporter: JobReporter,
+                                             account: com.a42r.smsgateway.pairing.AccountSync) =
+        HeartbeatRunner({ sync.sync() }, { reporter.flush() }, api, collector, store, accountRefresh = { account.refreshIfStale() })
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     // ---- inbound SMS (Task 17) ----
