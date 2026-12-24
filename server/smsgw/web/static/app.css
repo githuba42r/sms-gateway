@@ -1,20 +1,39 @@
-:root {
-  --bg: #f6f7f9; --fg: #1b1f24; --muted: #5b6573; --card: #ffffff; --line: #d8dde4;
-  --accent: #1f6feb; --accent-fg: #ffffff; --danger: #c62828; --ok: #1b7f3b; --warn: #a15c00;
-  --danger-fg: #ffffff;
-  /* setup status (Task 27): green = complete, red = required and still to do, blue = optional; WCAG AA on --card */
+/* Colour tokens, defined once per theme (Task 33). The light set is the default; with no explicit choice the dark set
+   applies through the prefers-color-scheme rule; <html data-theme="light|dark"> (static/theme.js, theme-init.js) overrides
+   the system setting either way. The dark set appears twice (media query + explicit) because plain CSS cannot share it;
+   tests/web/test_theme_css.py keeps the two identical and checks WCAG contrast (text >= 4.5:1, icons/borders >= 3:1).
+   --line is a decorative divider; --border-strong is for control outlines (>= 3:1). */
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f7f9; --fg: #1b1f24; --muted: #5b6573; --card: #ffffff; --line: #d8dde4; --border-strong: #78828f;
+  --accent: #1b66dc; --accent-fg: #ffffff; --link: #1858c4; --focus: #1b66dc;
+  --danger: #c62828; --danger-fg: #ffffff; --ok: #1b7f3b; --warn: #8f5200;
+  --code-bg: #eef1f5; --tip-bg: #1b1f24; --tip-fg: #ffffff;
+  /* setup status (Task 27): green = complete, red = required and still to do, blue = optional */
   --setup-ok: #1b7f3b; --setup-bad: #b3261e; --setup-opt: #1a5fb4;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+:root { --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1216; --fg: #e6e9ee; --muted: #9aa4b2; --card: #181d24; --line: #2c333d;
-          --accent: #4c9aff; --accent-fg: #06101f; --danger: #ff6b6b; --ok: #4cc27a; --warn: #f0a93a;
-          --danger-fg: #1a0505;
-          --setup-ok: #4cc27a; --setup-bad: #ff8a80; --setup-opt: #7db3ff; }
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    color-scheme: dark;
+    --bg: #0f1216; --fg: #e6e9ee; --muted: #9aa4b2; --card: #181d24; --line: #2c333d; --border-strong: #78828f;
+    --accent: #4c9aff; --accent-fg: #06101f; --link: #6cb0ff; --focus: #6cb0ff;
+    --danger: #ff6b6b; --danger-fg: #1a0505; --ok: #4cc27a; --warn: #f0a93a;
+    --code-bg: #232a33; --tip-bg: #e6e9ee; --tip-fg: #0f1216;
+    --setup-ok: #4cc27a; --setup-bad: #ff8a80; --setup-opt: #7db3ff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1216; --fg: #e6e9ee; --muted: #9aa4b2; --card: #181d24; --line: #2c333d; --border-strong: #78828f;
+  --accent: #4c9aff; --accent-fg: #06101f; --link: #6cb0ff; --focus: #6cb0ff;
+  --danger: #ff6b6b; --danger-fg: #1a0505; --ok: #4cc27a; --warn: #f0a93a;
+  --code-bg: #232a33; --tip-bg: #e6e9ee; --tip-fg: #0f1216;
+  --setup-ok: #4cc27a; --setup-bad: #ff8a80; --setup-opt: #7db3ff;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 var(--font); }
-a { color: var(--accent); }
+a { color: var(--link); }
 .top { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .6rem 1rem;
        background: var(--card); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; text-decoration: none; color: var(--fg); }
@@ -28,7 +47,7 @@ h1 { font-size: 1.5rem; margin: .5rem 0 1rem; } h2 { font-size: 1.1rem; margin: 
 .cards .card { margin: 0; }
 form label { display: block; margin: .5rem 0; font-size: .9rem; color: var(--muted); }
 input, select, textarea { width: 100%; margin-top: .2rem; padding: .5rem .6rem; font: inherit; color: var(--fg);
-  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; }
 input[type=checkbox] { width: auto; margin: 0 .3rem 0 0; }
 label.inline { display: inline-block; margin-right: 1rem; } fieldset { border: 1px solid var(--line); border-radius: 6px; margin: .5rem 0; }
 button, .button { display: inline-block; padding: .5rem 1rem; font: inherit; color: var(--accent-fg); background: var(--accent);
@@ -54,8 +73,8 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .8rem; ma
 .msg .body { white-space: pre-wrap; overflow-wrap: anywhere; } .msg .meta { font-size: .75rem; color: var(--muted); }
 .qr { width: min(20rem, 100%); margin: 1rem auto; background: #fff; padding: .25rem; border-radius: 8px; } .qr svg { display: block; width: 100%; height: auto; }
 .code { font: 1.4rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .15em; }
-code { overflow-wrap: anywhere; } .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: .9rem; }
-th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+code { overflow-wrap: anywhere; } .scroll { overflow-x: auto; position: relative; } table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .hook { padding: .6rem 0; border-bottom: 1px solid var(--line); } .checks label { display: inline-block; margin-right: 1rem; }
 @media (max-width: 36rem) { main { padding: .6rem; } .msg { max-width: 95%; } }
 .msg.failed { border-color: var(--danger); } .msg.failed .meta { color: var(--danger); }
@@ -199,3 +218,48 @@ details.more summary:focus-visible { outline: 3px solid var(--accent); outline-o
 dd { min-width: 0; overflow-wrap: anywhere; }
 .filetable td, .filetable th { overflow-wrap: anywhere; }
 .filetable th[scope="row"] { white-space: normal; }
+
+/* ---- Task 33: icon buttons, tooltips, theme toggle, table alignment ------------------------------------------------------ */
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.icon { width: 1.25rem; height: 1.25rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+        stroke-linejoin: round; pointer-events: none; }
+.icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-width: 40px; min-height: 40px;
+  padding: .4rem; font: inherit; line-height: 1.2; color: var(--fg); background: var(--card); border: 1px solid var(--border-strong);
+  border-radius: 8px; cursor: pointer; text-decoration: none; vertical-align: middle; }
+.icon-btn:hover { background: var(--code-bg); }
+.icon-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.icon-btn.has-text { padding: .4rem .9rem; }
+.icon-btn.kind-primary { color: var(--accent-fg); background: var(--accent); border-color: var(--accent); }
+.icon-btn.kind-primary:hover { filter: brightness(1.1); background: var(--accent); }
+.icon-btn.kind-danger { color: var(--danger); border-color: var(--danger); }
+.icon-btn.kind-danger-solid { color: var(--danger-fg); background: var(--danger); border-color: var(--danger); }
+.icon-btn.kind-danger-solid:hover { background: var(--danger); filter: brightness(1.1); }
+.icon-btn.kind-subtle { color: var(--muted); background: transparent; border-color: transparent; }
+.icon-btn.kind-subtle:hover { color: var(--fg); background: var(--code-bg); }
+.icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+.icon-btn[aria-busy="true"] .icon { animation: sg-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .icon-btn[aria-busy="true"] .icon { animation-duration: 3s; } }
+/* CSS tooltip: hover and keyboard focus. data-tip carries the same text as aria-label/title. static/app.js adds
+   tip-start/tip-end/tip-below so the bubble stays on screen (375 px) and inside scrolling table wrappers. */
+.icon-btn::after { content: attr(data-tip); position: absolute; z-index: 60; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(14rem, calc(100vw - 2rem)); padding: .3rem .5rem; border-radius: 6px; background: var(--tip-bg); color: var(--tip-fg);
+  font-size: .8rem; font-weight: 400; line-height: 1.3; text-align: center; white-space: normal; pointer-events: none; display: none; }   /* display:none, not hidden: an invisible bubble must not widen the page */
+.icon-btn:hover::after, .icon-btn:focus-visible::after { display: block; }
+.icon-btn.tip-start::after { left: 0; transform: none; text-align: left; }
+.icon-btn.tip-end::after { left: auto; right: 0; transform: none; text-align: right; }
+.icon-btn.tip-below::after { bottom: auto; top: calc(100% + 6px); }
+.icon-btn.tip-off::after { display: none; }   /* Escape dismisses the bubble until the pointer or focus leaves */
+.icon-btn.has-text::after { display: none; }                    /* a visible word needs no bubble */
+
+.top-tools { display: flex; align-items: center; gap: .25rem .5rem; margin-left: auto; }
+.top .who { display: inline-flex; align-items: center; gap: .5rem; }
+pre.snippet, code { background: var(--code-bg); }
+pre.snippet code { background: none; }
+
+/* tables: every cell is vertically centred; the actions cell holds one centred, wrapping row of icon buttons */
+td .badge, td .chip { vertical-align: middle; }
+td input[type=checkbox], th input[type=checkbox] { vertical-align: middle; margin: 0; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .4rem; }
+td.actions-col, th.actions-col { width: 1%; white-space: nowrap; }
+#users td:first-child { overflow-wrap: anywhere; min-width: 9rem; }
+td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to four icon buttons per line, then wrap */

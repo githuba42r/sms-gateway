@@ -1,0 +1,32 @@
+{# Icon controls (Task 33). Every button on the site goes through these macros (or SG.iconButton in static/*.js); the lint tests in
+   tests/web/test_icon_lint.py fail any bare <button>. The glyph is a <use> of a symbol in _icons.html (rendered once by base.html).
+
+   icon(name)                         an inline icon, aria-hidden
+   icon_button(id, icon, label, kind="default", type="button", extra_attrs=None, text="", cls="")
+       label    the accessible name AND the tooltip (aria-label + title + data-tip): name the action specifically
+                ("Reset service-account key", not "Reset"). Never empty.
+       kind     default | primary | danger | danger-solid | subtle
+       text     visible word beside the icon; ONLY for the allow-list in tests/web/test_icon_lint.py (VISIBLE_TEXT_ALLOWED)
+       extra_attrs  dict of further attributes, e.g. {"data-copy-target": "x", "hidden": True, "disabled": True, "aria-pressed": "false"}
+   icon_link(href, icon, label, kind="default", text="", extra_attrs=None, cls="")   the same for a link that looks like a button #}
+{% macro icon(name, cls="") -%}
+<svg class="icon{% if cls %} {{ cls }}{% endif %}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro _attrs(extra_attrs) -%}
+{%- for k, v in (extra_attrs or {}).items() -%}{%- if v is sameas true %} {{ k }}{% elif v is not sameas false and v is not none %} {{ k }}="{{ v }}"{% endif -%}{%- endfor -%}
+{%- endmacro %}
+
+{% macro icon_button(id, icon, label, kind="default", type="button", extra_attrs=None, text="", cls="") -%}
+<button type="{{ type }}"{% if id %} id="{{ id }}"{% endif %} class="icon-btn kind-{{ kind }}{% if text %} has-text{% endif %}{% if cls %} {{ cls }}{% endif %}" aria-label="{{ label }}" title="{{ label }}" data-tip="{{ label }}"{{ _attrs(extra_attrs) }}>
+{{- icon_svg(icon) -}}{% if text %}<span class="btn-text">{{ text }}</span>{% endif -%}
+</button>
+{%- endmacro %}
+
+{% macro icon_link(href, icon, label, kind="default", text="", extra_attrs=None, cls="", id="") -%}
+<a href="{{ href }}"{% if id %} id="{{ id }}"{% endif %} class="icon-btn kind-{{ kind }}{% if text %} has-text{% endif %}{% if cls %} {{ cls }}{% endif %}" aria-label="{{ label }}" title="{{ label }}" data-tip="{{ label }}"{{ _attrs(extra_attrs) }}>
+{{- icon_svg(icon) -}}{% if text %}<span class="btn-text">{{ text }}</span>{% endif -%}
+</a>
+{%- endmacro %}
+
+{% macro icon_svg(name) -%}<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}

@@ -84,7 +84,7 @@ def test_css_defines_setup_classes_and_tokens_for_both_schemes():
     css = (STATIC / "app.css").read_text()
     for cls in (".setup-card.is-complete", ".setup-card.is-todo", ".setup-card.is-optional"):
         assert cls in css
-    assert css.count("--setup-ok:") == 2 and css.count("--setup-bad:") == 2 and css.count("--setup-opt:") == 2   # light + dark
+    assert css.count("--setup-ok:") == 3 and css.count("--setup-bad:") == 3 and css.count("--setup-opt:") == 3   # light + dark (media query) + dark (data-theme), Task 33
 
 
 def _lum(hexcol):
@@ -100,7 +100,7 @@ def _ratio(a, b):
 
 def test_setup_colours_meet_wcag_aa_on_the_card_background():
     css = (STATIC / "app.css").read_text()
-    root = css[css.index(":root {"):css.index("@media (prefers-color-scheme: dark)")]
+    root = css[css.index(":root, :root[data-theme=\"light\"] {"):css.index("@media (prefers-color-scheme: dark)")]   # Task 33: token blocks restructured
     dark = css[css.index("@media (prefers-color-scheme: dark)"):css.index("* { box-sizing")]
     for scheme in (root, dark):
         card = re.search(r"--card: (#[0-9a-f]{6})", scheme).group(1)

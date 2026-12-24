@@ -7,7 +7,7 @@
   function showLink(link) {
     byId("secret").textContent = link;
     byId("secret-box").hidden = false;
-    byId("copy-secret").onclick = function (ev) { SG.copyText(link, ev.target); };
+    byId("copy-secret").onclick = function (ev) { SG.copyText(link, ev.currentTarget); };
   }
 
   function done(res, okMsg) {
@@ -17,8 +17,8 @@
     return true;
   }
 
-  function act(label, cls, fn) {
-    return SG.el("button", { type: "button", class: "small " + cls, text: label, onclick: fn });
+  function act(icon, label, kind, fn) {
+    return SG.iconButton({ icon: icon, label: label, kind: kind || "default", onclick: fn });
   }
 
   function post(u, path, verb, msg, confirmText) {
@@ -29,20 +29,27 @@
   }
 
   function actions(u) {
-    var cell = SG.el("td", { class: "actions" });
+    var cell = SG.el("td", { class: "actions-col" }), row = SG.el("div", { class: "row-actions" });
     var name = SG.clean(u.username), base = "/api/v1/admin/users/" + u.id;
     var builders = {
-      "details": function () { return SG.el("a", { class: "button small secondary", href: "/admin/users/" + u.id, text: "Details" }); },
-      "approve": function () { return act("Approve", "", post(u, "/api/v1/admin/accounts/" + u.id + "/approve", "POST", "Account approved.")); },
-      "reject": function () { return act("Reject", "danger", post(u, "/api/v1/admin/accounts/" + u.id + "/reject", "POST", "Account rejected.", "Reject " + name + "?")); },
-      "resend": function () { return act("Resend", "secondary", post(u, base + "/resend-invite", "POST", "Invitation sent again; earlier links no longer work.")); },
-      "revoke": function () { return act("Revoke", "danger", post(u, base + "/invite", "DELETE", "Invitation revoked.", "Revoke the invitation for " + name + "? The account is removed.")); },
-      "block": function () { return act("Block", "danger", post(u, base + "/block", "POST", "User blocked.", "Block " + name + "? Their sessions, API keys, devices and webhooks stop working immediately. Reversible.")); },
-      "unblock": function () { return act("Unblock", "secondary", post(u, base + "/unblock", "POST", "User unblocked.")); },
-      "disable-2fa": function () { return act("Disable 2FA", "danger", post(u, base + "/disable-totp", "POST", "Two-factor authentication disabled.", "Turn off two-factor authentication for " + name + "? This is logged.")); }
+      "details": function () { return SG.iconButton({ href: "/admin/users/" + u.id, icon: "eye", label: "View details of " + name }); },
+      "approve": function () { return act("user-check", "Approve " + name, "primary", post(u, "/api/v1/admin/accounts/" + u.id + "/approve", "POST", "Account approved.")); },
+      "reject": function () { return act("user-x", "Reject " + name, "danger", post(u, "/api/v1/admin/accounts/" + u.id + "/reject", "POST", "Account rejected.", "Reject " + name + "?")); },
+      "resend": function () { return act("mail", "Resend the invitation to " + name, "default", post(u, base + "/resend-invite", "POST", "Invitation sent again; earlier links no longer work.")); },
+      "revoke": function () { return act("trash", "Revoke the invitation for " + name, "danger", post(u, base + "/invite", "DELETE", "Invitation revoked.", "Revoke the invitation for " + name + "? The account is removed.")); },
+      "block": function () { return act("ban", "Block " + name, "danger", post(u, base + "/block", "POST", "User blocked.", "Block " + name + "? Their sessions, API keys, devices and webhooks stop working immediately. Reversible.")); },
+      "unblock": function () { return act("check", "Unblock " + name, "default", post(u, base + "/unblock", "POST", "User unblocked.")); },
+      "disable-2fa": function () { return act("shield", "Turn off two-factor authentication for " + name, "danger", post(u, base + "/disable-totp", "POST", "Two-factor authentication disabled.", "Turn off two-factor authentication for " + name + "? This is logged.")); }
     };
-    window.SGAdminLogic.userActions(u, me).forEach(function (id) { cell.appendChild(builders[id]()); });
+    window.SGAdminLogic.userActions(u, me).forEach(function (id) { row.appendChild(builders[id]()); });
+    cell.appendChild(row);
     return cell;
+  }
+
+  // Type / role / status / 2FA are chips, centred in their cells (Task 33).
+  function chip(text, kind) { return SG.el("td", {}, SG.el("span", { class: "badge" + (kind ? " " + kind : ""), text: text })); }
+  function statusKind(u) {
+    return { active: "default", pending: "pending", invited: "pending", unverified: "pending", disabled: "failed", rejected: "failed" }[u.status] || "";
   }
 
   function label(u) { return window.SGAdminLogic.userLabel(u); }
@@ -63,8 +70,8 @@
         body.appendChild(SG.el("tr", {},
           SG.el("td", {}, SG.el("a", { href: "/admin/users/" + u.id, text: SG.clean(label(u)) }),
             u.type === "local" && u.email ? SG.el("div", { class: "muted", text: SG.clean(u.email) + (u.email_verified ? "" : " (unverified)") }) : null),
-          SG.el("td", { text: u.type }), SG.el("td", { text: u.role }), SG.el("td", { text: window.SGAdminLogic.statusLabel(u) }),
-          SG.el("td", { text: u.type === "cloud" ? "Google" : (u.totp_enabled ? "on" : "off") }),
+          chip(u.type), chip(u.role), chip(window.SGAdminLogic.statusLabel(u), statusKind(u)),
+          chip(u.type === "cloud" ? "Google" : (u.totp_enabled ? "on" : "off"), u.type !== "cloud" && u.totp_enabled ? "default" : ""),
           SG.el("td", { text: String(u.device_count) }), SG.el("td", { text: u.last_seen_ts ? SG.fmtTime(u.last_seen_ts, false) : "never" }),
           actions(u)));
       });
