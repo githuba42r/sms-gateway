@@ -109,6 +109,8 @@ jobs = Table(
     Column("segments_sent", Integer, nullable=False, server_default="0"),
     Column("segments_delivered", Integer, nullable=False, server_default="0"),
     Column("segments_failed", Integer, nullable=False, server_default="0"),
+    # Task 53: device_msg_id of the phone's SENT-box upload that was matched to this job and not stored (see messages.py)
+    Column("matched_device_msg_id", String(128)),
     UniqueConstraint("account_id", "idempotency_key", name="uq_jobs_account_idem"),
     Index("ix_jobs_device_state_created", "device_id", "state", "created_ts"),
     Index("ix_jobs_state_lease", "state", "lease_expires_ts"),

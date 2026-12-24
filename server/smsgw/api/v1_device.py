@@ -127,7 +127,7 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
                 res = messages.ingest(g.device, items)
             except MessageError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
-            return jsonify(stored=res.stored, duplicates=res.duplicates,
+            return jsonify(stored=res.stored, duplicates=res.duplicates, matched=res.matched,
                            acked=[i.device_msg_id for i in items])
 
         @bp.get("/api/v1/device/sync-cursor")

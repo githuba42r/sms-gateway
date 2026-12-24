@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
-from .db.repos import Device, Message, Repos
+from .db.repos import Device, Job, Message, Repos
 from .phone import normalise_number
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,10 @@ MAX_TS_MS = 2 ** 53
 MAX_SIM_ID = 2 ** 31 - 1
 _E164 = re.compile(r"^\+[0-9]+$")
 _DAY_MS = 86_400_000
+# Task 53: an uploaded SENT-box message and a gateway job are "the same text" when device, recipient and body are equal
+# and the message time is within this window of the job's created_ts.
+OUT_MATCH_WINDOW_MS = 10 * 60 * 1000
+OUT_CANDIDATE_LIMIT = 5000
 
 
 class MessageError(Exception):
@@ -55,6 +59,7 @@ class InboundItem:
 class IngestResult:
     stored: int
     duplicates: int
+    matched: int = 0          # outbound uploads skipped because they are the gateway's own job (Task 53)
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,28 @@ class PlainMessage:
     body: str
     sim_subscription_id: Optional[int]
     ts_ms: int
+    # Task 53: set only for entries that are gateway-sent jobs (direction "out")
+    job_id: Optional[str] = None
+    state: Optional[str] = None
+    segments_total: int = 0
+    segments_sent: int = 0
+    segments_delivered: int = 0
+    segments_failed: int = 0
+    failure_reason: Optional[str] = None
+    updated_ts: Optional[int] = None
+
+
+def pair_one_to_one(pairs):
+    """pairs: [(distance, job_id, message_id)] of equal-bodied candidates -> {message_id: job_id}.
+    Nearest first; each job and each message is used at most once (ties broken by ids, so it is deterministic)."""
+    used_j, used_m, out = set(), set(), {}
+    for _, jid, mid in sorted(pairs):
+        if jid in used_j or mid in used_m:
+            continue
+        used_j.add(jid)
+        used_m.add(mid)
+        out[mid] = jid
+    return out
 
 
 def encode_cursor(ts_ms: int, mid: str) -> str:
@@ -138,9 +165,13 @@ class MessageService:
         if len(items) > MAX_BATCH:
             raise MessageError(422, "too_many_messages", f"max {MAX_BATCH}")
         checked = [self._validate(i, it) for i, it in enumerate(items)]  # all-or-nothing
-        stored = dups = 0
+        stored = dups = matched = 0
         new_ids: list[str] = []
         for it, (addr, body) in zip(items, checked):
+            if it.direction == "out" and self._r.messages.get_by_device_msg(device.id, it.device_msg_id) is None \
+                    and self._matches_job(device, it, addr, body):
+                matched += 1
+                continue
             mid = uuid.uuid4().hex
             aad = mid.encode()
             new = self._r.messages.insert_if_new(
@@ -158,13 +189,38 @@ class MessageService:
                 self._emit("message.received", {"message_id": mid, "account_id": device.account_id,
                                                 "device_id": device.id,
                                                 "sim_subscription_id": it.sim_subscription_id})
-        log.info("ingest: device=%s stored=%d duplicates=%d", device.id, stored, dups)
+        log.info("ingest: device=%s stored=%d duplicates=%d matched=%d", device.id, stored, dups, matched)
         if stored and self._live is not None:
             from .live import MAX_MESSAGE_IDS
             self._live.publish(device.account_id, "message.new",
                                {"device_id": device.id, "message_ids": new_ids[:MAX_MESSAGE_IDS], "count": stored},
                                device.id)
-        return IngestResult(stored, dups)
+        return IngestResult(stored, dups, matched)
+
+    def _matches_job(self, device: Device, it: InboundItem, addr: str, body: str) -> bool:
+        """Task 53: is this uploaded outbound text the gateway's own job? Then it is not stored (the job is the entry).
+
+        A re-upload of an already matched device_msg_id is matched again (idempotent). Otherwise the nearest job on the
+        same device and recipient, created within OUT_MATCH_WINDOW_MS of the message time, not yet claimed by another upload
+        and with an equal body, is claimed with a guarded UPDATE: each job absorbs at most one upload."""
+        if self._r.jobs.by_matched_upload(device.id, it.device_msg_id) is not None:
+            return True
+        blind = self._blind(device.account_id, addr)
+        cands = self._r.jobs.unmatched_near(device.account_id, device.id, blind, it.ts_ms, OUT_MATCH_WINDOW_MS)
+        near = []
+        for j in cands:
+            dist = abs(it.ts_ms - j.created_ts * 1000)
+            if dist <= OUT_MATCH_WINDOW_MS:
+                near.append((dist, j.id, j))
+        for _, _, j in sorted(near, key=lambda x: x[:2]):
+            try:
+                same = self._crypto.decrypt(j.text_enc, j.id.encode()).decode() == body
+            except Exception as e:  # noqa: BLE001
+                log.error("ingest: unreadable job id=%s: %s", j.id, e.__class__.__name__)
+                continue
+            if same and self._r.jobs.claim_upload(j.id, it.device_msg_id):
+                return True
+        return False
 
     def _emit(self, event: str, payload: dict) -> None:
         try:
@@ -180,26 +236,90 @@ class MessageService:
                             self._crypto.decrypt(m.body_enc, aad).decode(),
                             m.sim_subscription_id, m.ts_ms)
 
+    def plain_job(self, j) -> PlainMessage:
+        aad = j.id.encode()
+        return PlainMessage(j.id, j.device_id, "out", self._crypto.decrypt(j.to_enc, aad).decode(),
+                            self._crypto.decrypt(j.text_enc, aad).decode(), j.sim_subscription_id,
+                            j.created_ts * 1000, j.id, j.state, j.segments_total, j.segments_sent,
+                            j.segments_delivered, j.segments_failed, j.failure_reason, j.updated_ts)
+
+    def _hidden_uploads(self, account_id: str, device_id: Optional[str] = None,
+                        blind: Optional[str] = None) -> dict[str, Message]:
+        """Read-time guard (Task 53) for ``out`` uploads stored before ingest matching existed: the stored messages
+        that duplicate an unclaimed job, one message per job (nearest first). {message_id: Message}."""
+        pairs, rows = [], {}
+        plain_m: dict[str, Optional[str]] = {}
+        plain_j: dict[str, Optional[str]] = {}
+        for m, j in self._r.messages.out_job_candidates(
+                account_id, device_id=device_id, address_blind=blind, window_ms=OUT_MATCH_WINDOW_MS,
+                limit=OUT_CANDIDATE_LIMIT):
+            try:
+                if m.id not in plain_m:
+                    plain_m[m.id] = self._crypto.decrypt(m.body_enc, m.id.encode()).decode()
+                if j.id not in plain_j:
+                    plain_j[j.id] = self._crypto.decrypt(j.text_enc, j.id.encode()).decode()
+            except Exception as e:  # noqa: BLE001
+                log.error("dedupe: unreadable row: %s", e.__class__.__name__)
+                continue
+            if plain_m[m.id] == plain_j[j.id]:
+                pairs.append((abs(m.ts_ms - j.created_ts * 1000), j.id, m.id))
+                rows[m.id] = m
+        return {mid: rows[mid] for mid in pair_one_to_one(pairs)}
+
     def list_messages(self, account_id: str, *, conversation: Optional[str] = None,
                       device_id: Optional[str] = None, after: Optional[str] = None,
                       limit: int = DEFAULT_PAGE) -> tuple[list[PlainMessage], Optional[str]]:
+        """One stream of the phone's messages and the gateway's own jobs, ordered by (ts_ms, id); a single keyset
+        cursor works across both sources. Duplicate uploads of gateway-sent texts are left out (see _hidden_uploads)."""
         limit = max(1, min(limit, MAX_PAGE))
         blind = self.conversation_blind(account_id, conversation) if conversation else None
         cur = decode_cursor(after) if after else None
-        rows = self._r.messages.list_page(account_id, address_blind=blind, device_id=device_id,
-                                          after=cur, limit=limit + 1)
-        more = len(rows) > limit
-        rows = rows[:limit]
-        nxt = encode_cursor(rows[-1].ts_ms, rows[-1].id) if more else None
-        return [self.plain(m) for m in rows], nxt
+        hidden = self._hidden_uploads(account_id, device_id, blind)
+        mrows = self._r.messages.list_page(account_id, address_blind=blind, device_id=device_id, after=cur,
+                                           limit=limit + 1 + len(hidden))
+        jrows = self._r.jobs.list_page(account_id, address_blind=blind, device_id=device_id, after=cur,
+                                       limit=limit + 1)
+        merged = sorted([(m.ts_ms, m.id, m) for m in mrows if m.id not in hidden]
+                        + [(j.created_ts * 1000, j.id, j) for j in jrows], key=lambda x: x[:2])
+        more = len(merged) > limit
+        page = merged[:limit]
+        nxt = encode_cursor(page[-1][0], page[-1][1]) if more else None
+        return [self.plain_job(x) if isinstance(x, Job) else self.plain(x) for _, _, x in page], nxt
 
     def conversations(self, account_id: str, device_id: Optional[str] = None
                       ) -> tuple[list[dict], bool]:
-        rows = self._r.messages.list_conversations(
-            account_id, device_id=device_id, limit=CONVERSATIONS_LIMIT + 1)
-        out = [{"address": self.plain(m).address, "last_ts_ms": m.ts_ms, "count": n}
-               for m, n in rows[:CONVERSATIONS_LIMIT]]
-        return out, len(rows) > CONVERSATIONS_LIMIT
+        """Recipients/senders from messages and jobs, one entry per blind-indexed address (so +61... and 0... are one),
+        most recent first. last_ts_ms = max over both sources, count = visible messages + jobs."""
+        top = CONVERSATIONS_LIMIT + 1
+        cand = {m.address_blind for m, _ in self._r.messages.list_conversations(
+            account_id, device_id=device_id, limit=top)}
+        cand |= {j.to_blind for j, _ in self._r.jobs.list_conversations(account_id, device_id=device_id, limit=top)}
+        mgroups = {m.address_blind: (m, n) for m, n in self._r.messages.list_conversations(
+            account_id, device_id=device_id, limit=None, blinds=sorted(cand))}
+        jgroups = {j.to_blind: (j, n) for j, n in self._r.jobs.list_conversations(
+            account_id, device_id=device_id, limit=None, blinds=sorted(cand))}
+        hidden_by: dict[str, list[str]] = {}
+        if any(m.direction == "out" for m, _ in mgroups.values()) or jgroups:
+            for mid, m in self._hidden_uploads(account_id, device_id).items():
+                hidden_by.setdefault(m.address_blind, []).append(mid)
+        rows = []
+        for b in cand:
+            latest, n_m = mgroups.get(b, (None, 0))
+            hid = set(hidden_by.get(b, ()))
+            if hid and latest is not None:
+                n_m -= len(hid)
+                latest = next((m for m in self._r.messages.list_conversation(
+                    account_id, b, limit=len(hid) + 1, device_id=device_id) if m.id not in hid), None)
+            job, n_j = jgroups.get(b, (None, 0))
+            if latest is None and job is None:
+                continue
+            last_ts = max(latest.ts_ms if latest is not None else 0,
+                          job.created_ts * 1000 if job is not None else 0)
+            # an address seen on a message wins (it may be a free-form sender id); jobs are always E.164
+            addr = self.plain(latest).address if latest is not None else self.plain_job(job).address
+            rows.append((-last_ts, b, {"address": addr, "last_ts_ms": last_ts, "count": n_m + n_j}))
+        rows.sort(key=lambda r: r[:2])
+        return [r[2] for r in rows[:CONVERSATIONS_LIMIT]], len(rows) > CONVERSATIONS_LIMIT
 
     def search(self, account_id: str, q: str, device_id: Optional[str] = None
                ) -> tuple[list[PlainMessage], bool, int]:

@@ -193,17 +193,37 @@ Status of a send job. **session or token** (scope `read` or `send`).
 
 ### `GET /api/v1/messages`
 
-List stored messages (inbound and outbound), oldest first. **session or token** (scope `read`).
+List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
 
 Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50).
 `200 {"messages": [{"id","device_id","direction":"in"|"out","address","body","sim_subscription_id","ts_ms"}], "next_cursor": "..."|null}`.
-Pass `next_cursor` as `after` for the next page. Errors: `400` (`bad_cursor`, non-integer `limit`, bad address),
+Pass `next_cursor` as `after` for the next page.
+
+*Merged stream (Task 53).* Texts sent through the gateway (`POST /api/v1/messages`) appear as extra `direction:"out"` entries
+that also carry `job_id` (equal to `id`), `state` (`queued|leased|sent|delivered|failed|expired|unknown`), `failure_reason`,
+`segments_total|sent|delivered|failed` and `updated_ts` (seconds). `address` is the decrypted recipient, `body` the decrypted text,
+and `ts_ms` is the job's `created_ts * 1000` (the time it was queued; it never moves when the state changes, so the position in the
+thread and the cursor stay stable). Entries from the phone's uploads and from jobs are ordered together by `(ts_ms, id)`; one
+`next_cursor` (a `(ts_ms, id)` keyset) works across both. `conversation` matches the normalised number, so `+61412345678` and
+`0412345678` are the same thread. A device-bound token sees only the jobs of its device; other accounts' jobs are never visible.
+Entries from the phone have no `job_id`/`state`; to refresh a job's state fetch `GET /api/v1/messages/{job_id}`.
+
+*Duplicate rule.* The phone also uploads its SENT box, which contains the gateway's own texts. An uploaded `out` message is the
+same text as a job when the device is the same, the recipient is the same (blind index of the normalised number), the bodies are
+equal after decryption and the message time is within 10 minutes of the job's `created_ts`. The job is shown (it has the state);
+the upload is not. Matching is one-to-one (each job absorbs at most one upload, nearest in time first): two identical texts sent
+twice within the window need two jobs to be fully collapsed; a third identical text typed on the phone itself is shown. Done at
+ingest (see `POST /api/v1/device/messages`) and, for rows stored before this rule existed, again at read time. Limit: a text that
+the phone sent more than 10 minutes after it was queued is not matched and shows twice (the job entry plus the phone's copy).
+Search (`/api/v1/search`) covers stored messages only, not jobs. Errors: `400` (`bad_cursor`, non-integer `limit`, bad address),
 `403 token_device_restricted` / `token lacks read scope`.
 
 ### `GET /api/v1/conversations`
 
 **session or token** (scope `read`). `200 {"conversations": [{"address","last_ts_ms","count"}], "truncated": bool}`
-(newest first, at most 100).
+(newest first, at most 100). One entry per normalised address across received/uploaded messages **and send jobs** (a number you
+have only sent to is listed): `last_ts_ms` is the maximum over both, `count` is the visible messages plus jobs (duplicate uploads
+of gateway-sent texts, see `GET /api/v1/messages`, are not counted). Device-bound tokens count only their device.
 
 ### `GET /api/v1/search`
 
@@ -803,7 +823,9 @@ Upload SMS (received, and sent from the phone's own app). **device.** Body
 `{"messages":[{"device_msg_id":"<stable id, 1-128 chars>","direction":"in"|"out","address":"+61...","body":"...","sim_subscription_id":1,"ts_ms":1798070000000}]}`
 (max 100 per call, bodies up to 5000 chars; all-or-nothing). Inbound addresses that are not valid numbers (alphanumeric
 sender ids, short codes) are accepted as-is (up to 64 chars); outbound addresses must be E.164. Re-uploading the same
-`device_msg_id` is a duplicate, not an error. `200 {"stored","duplicates","acked":["<device_msg_id>"...]}`;
+`device_msg_id` is a duplicate, not an error. An `out` upload that is the gateway's own job (same device and recipient, equal body,
+within 10 minutes of the job's `created_ts`, job not yet claimed) is **not stored**: the job records `matched_device_msg_id`, it
+counts in `matched`, and it is still acked (re-uploading it is idempotent). `200 {"stored","duplicates","matched","acked":["<device_msg_id>"...]}`;
 `400 bad_request`; `422` with `bad_device_msg_id | bad_direction | bad_body | bad_ts | bad_sim | bad_address | too_many_messages`
 (`detail` names the offending index). New inbound messages fire `message.received` webhooks.
 

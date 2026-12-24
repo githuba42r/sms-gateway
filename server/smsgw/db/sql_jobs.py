@@ -1,7 +1,7 @@
 """Job repository. ``lease_next`` is atomic via a guarded UPDATE (portable on all backends)."""
 from __future__ import annotations
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import and_, func, insert, or_, select, tuple_, update
 
 from . import schema as s
 from .repos import Job
@@ -91,3 +91,64 @@ class SqlJobRepo(Base):
         if before_ts is not None:
             stmt = stmt.where(t.c.created_ts < before_ts)
         return self._all(Job, stmt.order_by(t.c.created_ts.desc(), t.c.id.desc()).limit(limit))
+
+    # ---- Task 53: jobs as conversation entries (ts_ms = created_ts * 1000, ordering (created_ts, id)) ----
+    def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50):
+        """Ascending (created_ts*1000, id) page; ``after`` is the (ts_ms, id) keyset of the last entry already seen
+        (it may come from a message row, so ts_ms need not be a multiple of 1000)."""
+        stmt = select(t).where(t.c.account_id == account_id)
+        if address_blind is not None:
+            stmt = stmt.where(t.c.to_blind == address_blind)
+        if device_id is not None:
+            stmt = stmt.where(t.c.device_id == device_id)
+        if after is not None:
+            ts, jid = after
+            secs = ts // 1000
+            if ts % 1000 == 0:
+                stmt = stmt.where(or_(t.c.created_ts > secs, and_(t.c.created_ts == secs, t.c.id > jid)))
+            else:
+                stmt = stmt.where(t.c.created_ts > secs)
+        return self._all(Job, stmt.order_by(t.c.created_ts, t.c.id).limit(limit))
+
+    def list_conversations(self, account_id, *, device_id=None, limit=None, blinds=None):
+        """Distinct recipients, most recent first: [(latest_job, count)]. ``blinds`` restricts to those recipients."""
+        agg = select(t.c.to_blind, func.max(t.c.created_ts).label("last_ts"),
+                     func.count().label("n")).where(t.c.account_id == account_id)
+        if device_id is not None:
+            agg = agg.where(t.c.device_id == device_id)
+        if blinds is not None:
+            if not blinds:
+                return []
+            agg = agg.where(t.c.to_blind.in_(list(blinds)))
+        agg = agg.group_by(t.c.to_blind).order_by(func.max(t.c.created_ts).desc(), t.c.to_blind)
+        if limit is not None:
+            agg = agg.limit(limit)
+        with self.engine.connect() as c:
+            groups = c.execute(agg).all()
+        if not groups:
+            return []
+        stmt = select(t).where(t.c.account_id == account_id,
+                               tuple_(t.c.to_blind, t.c.created_ts).in_([(g.to_blind, g.last_ts) for g in groups]))
+        if device_id is not None:
+            stmt = stmt.where(t.c.device_id == device_id)
+        latest = {}
+        for j in self._all(Job, stmt.order_by(t.c.id)):
+            latest.setdefault((j.to_blind, j.created_ts), j)
+        return [(latest[(g.to_blind, g.last_ts)], g.n) for g in groups]
+
+    def unmatched_near(self, account_id, device_id, address_blind, ts_ms, window_ms):
+        """Jobs for that recipient/device created within ``window_ms`` of ``ts_ms`` that no upload has claimed yet."""
+        lo = -((-(ts_ms - window_ms)) // 1000)          # ceil
+        hi = (ts_ms + window_ms) // 1000                # floor
+        return self._all(Job, select(t).where(
+            t.c.account_id == account_id, t.c.device_id == device_id, t.c.to_blind == address_blind,
+            t.c.created_ts >= lo, t.c.created_ts <= hi, t.c.matched_device_msg_id.is_(None))
+            .order_by(t.c.created_ts, t.c.id))
+
+    def claim_upload(self, job_id, device_msg_id):
+        return self._exec(update(t).where(t.c.id == job_id, t.c.matched_device_msg_id.is_(None))
+                          .values(matched_device_msg_id=device_msg_id)) == 1
+
+    def by_matched_upload(self, device_id, device_msg_id):
+        return self._one(Job, select(t).where(t.c.device_id == device_id,
+                                              t.c.matched_device_msg_id == device_msg_id))

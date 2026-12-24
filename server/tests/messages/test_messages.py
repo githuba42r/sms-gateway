@@ -171,9 +171,9 @@ def test_too_many_items_rejected(client, dsign):
 
 def test_post_messages_acks_stored_and_known(client, dsign):
     r = post(client, dsign, [raw("a"), raw("b")])
-    assert r.get_json() == {"stored": 2, "duplicates": 0, "acked": ["a", "b"]}
+    assert r.get_json() == {"stored": 2, "duplicates": 0, "matched": 0, "acked": ["a", "b"]}
     r = post(client, dsign, [raw("a"), raw("c")])
-    assert r.get_json() == {"stored": 1, "duplicates": 1, "acked": ["a", "c"]}
+    assert r.get_json() == {"stored": 1, "duplicates": 1, "matched": 0, "acked": ["a", "c"]}
 
 
 def test_post_messages_requires_device_auth(client):

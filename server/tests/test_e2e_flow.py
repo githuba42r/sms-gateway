@@ -73,7 +73,7 @@ def test_full_flow(tmp_path):
          "sim_subscription_id": 1, "ts_ms": int(clock.t * 1000)}]})
     assert r.status_code == 200 and r.json["stored"] == 1
     convs = c.get("/api/v1/conversations").json["conversations"]
-    assert [x["address"] for x in convs] == ["+61498765432"]
+    assert sorted(x["address"] for x in convs) == ["+61412345678", "+61498765432"]   # Task 53: the sent job is a conversation too
     msgs = c.get("/api/v1/messages?conversation=%2B61498765432").json["messages"]
     assert msgs[0]["body"] == "yo"
     sched.tick(clock.t)

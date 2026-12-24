@@ -83,9 +83,15 @@ def make_client_blueprint(services: Services, jobs: JobService,
         return g.api_token.device_id
 
     def _pub(m):
-        return {"id": m.id, "device_id": m.device_id, "direction": m.direction,
-                "address": m.address, "body": m.body,
-                "sim_subscription_id": m.sim_subscription_id, "ts_ms": m.ts_ms}
+        d = {"id": m.id, "device_id": m.device_id, "direction": m.direction,
+             "address": m.address, "body": m.body,
+             "sim_subscription_id": m.sim_subscription_id, "ts_ms": m.ts_ms}
+        if m.job_id is not None:        # a gateway-sent job shown as an outbound entry (Task 53)
+            d.update(job_id=m.job_id, state=m.state, failure_reason=m.failure_reason,
+                     segments_total=m.segments_total, segments_sent=m.segments_sent,
+                     segments_delivered=m.segments_delivered, segments_failed=m.segments_failed,
+                     updated_ts=m.updated_ts)
+        return d
 
     @bp.get("/api/v1/messages")
     def list_messages():
