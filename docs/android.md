@@ -15,6 +15,11 @@ checklist can be edited independently.
    **Pair** wipes any old pairing, creates the device key, gets an FCM token and registers.
 5. A server address that is not `https://host[:port]` (user name, query, fragment, `..`, sub-path, http, malformed) is
    refused with "The server address ..." before any key or token is created. Redirects are never followed.
+6. The phone stores the address normalised (lowercase host, `:443` dropped, international names as punycode) and compares the
+   address inside every doorbell the same way, so a server whose `PUBLIC_URL` is written `https://SMS.Example.com:443/` works.
+7. **Private-CA servers cannot pair.** The app trusts only the system certificate store (user-installed CA certificates are not
+   trusted), so a self-hosted server must use a certificate from a public CA (for example Let's Encrypt). A server with a
+   private or self-signed certificate fails with "Cannot reach the server".
 
 ## Pair by host and code (no QR)
 
@@ -38,18 +43,38 @@ pairing data includes `fcm`. A server-supplied `fcm` block always overrides the 
 ## FCM token rotation
 
 Firebase never calls `onNewToken` for a named Firebase app, so the app checks itself. The registered token is stored with the
-pairing. On every app start, on every send-worker run and on `onNewToken` (kept as a bonus) the app compares the live token with the
-stored one and, if different, calls the signed `PUT /api/v1/device/fcm-token`. The stored value changes only after a 2xx, so a
-failure is simply repeated: network or 5xx/429 retries through WorkManager unique work `fcm-token-sync` with exponential backoff;
-401 raises the "server rejected this phone" notice (check the phone's clock first). To test: Settings, Apps, SMS Gateway,
+pairing. On every app start, after every send-worker run (as its own unique work `fcm-token-sync`, so it never delays sending), on
+every heartbeat and on `onNewToken` (kept as a bonus) the app compares the live token with the stored one and, if different, calls the
+signed `PUT /api/v1/device/fcm-token`. The stored value changes only after a 2xx (one write of the pairing record), so a failure is
+simply repeated: network or 5xx/429 retries through `fcm-token-sync` with exponential backoff; 401 raises the "server rejected this
+phone" notice (check the phone's clock first). A token the server refused (other 4xx) is not sent again until Firebase gives a new
+one, and a stored non-https server address is never retried. To test: Settings, Apps, SMS Gateway,
 Storage, clear nothing; instead in the web UI watch the device's `device.fcm_token.update` audit entry after you reinstall
 Google Play services data or wait for Google to rotate the token.
 
-## Backup, transfer and a lost key
+## Backup, transfer and a lost key (encrypted storage, Task 40)
 
 The app is excluded from cloud backup and from device-to-device transfer (`dataExtractionRules`, `fullBackupContent`,
-`allowBackup=false`). If the Keystore key that protects the encrypted pairing is lost anyway (restore, lock-screen reset), the
-app resets its secure storage and starts **unpaired** with an explanation instead of crashing; pair again.
+`allowBackup=false`).
+
+The pairing (`gw_pairing_v2`) and the sending limits (`gw_limits_v2`) are separate encrypted stores, **each with its own Keystore
+master key** (`gw_pairing_mk`, `gw_limits_mk`). The pairing is saved as one record in one write, so a reader never sees a half-saved
+pairing and a failed save keeps the old one.
+
+- A store is reset **only** when its data can never be read again (the keyset or a value fails authentication, garbage keyset bytes,
+  a permanently invalidated or unrecoverable key). Only that store's file and key are deleted. A pairing reset shows "This phone's
+  pairing was reset ..." on the pair screen (remove the old device in the web UI, then pair again) and drops pending reports and
+  queued work; it never touches the limits. A limits reset shows "Your sending limits were reset to the defaults ..."; it never
+  touches the pairing.
+- Any other failure (Keystore busy after boot, binder errors, the phone not unlocked yet since boot) makes the store
+  **unavailable** for a while (retried at most every 30 s): nothing is deleted, the pair screen says so, pairing is refused, and
+  sending is refused (limits cannot be read).
+- Upgrade from older builds: the old files `gw_pairing` / `gw_limits` (shared default master key) are read once and copied into the
+  new stores; the old file is deleted only after the copy is complete, and the old shared key is never deleted by the migration.
+
+Why this changed: older builds used ONE shared master key for both stores and deleted it on any error. Resetting one store therefore
+made the other unreadable on the next cold start, which reset it and deleted the key again: after one corruption **every** app start
+(for example every `adb install -r`) unpaired the phone. See `.superpowers/sdd/2026-12-24-sms-gateway-phase1/task-40-report.md`.
 
 ## If registration succeeded but the phone could not save it
 
@@ -58,15 +83,16 @@ The app retries the save once. If it still fails, the error names the device id:
 ## Maintenance note: androidx.security-crypto is end-of-life
 
 `androidx.security:security-crypto` (EncryptedSharedPreferences, MasterKey) is deprecated and receives no more releases. The
-secure stores are already behind the small `KeyValueStore` interface (`RecoveringKv`, `EncryptedPrefsKv`). Plan: before the app is
+secure stores are already behind the small `KeyValueStore` / `SecureBackend` interfaces (`SecureKv`, `EncryptedPrefsKv`). Plan: before the app is
 distributed beyond the owner, replace `EncryptedPrefsKv` with a store of the same interface backed by an AES-256-GCM key kept in
 AndroidKeyStore (non-extractable, encrypting a JSON blob in a private file or DataStore), migrating by reading the old file once
 and deleting it; Tink's `AndroidKeysetManager` is the alternative. Nothing else in the app needs to change.
 
 ## Release build
 
-`./gradlew assembleRelease` runs `checkReleaseHasNoDebugCode`, which fails the build if the release APK mentions the debug-only
-probes (`DebugDoorbellReceiver`, `DebugFcmProbe*`, `GwProbe`). R8 minification is enabled for release with keep rules in
+`./gradlew assembleRelease` and `./gradlew bundleRelease` run `checkReleaseHasNoDebugCode` (also part of `./gradlew check`), which
+fails the build if a release APK or AAB mentions the debug-only probes (`DebugDoorbellReceiver`, `DebugFcmProbe*`,
+`DebugHeartbeatReceiver`, `GwProbe`). R8 minification is enabled for release with keep rules in
 `android/app/proguard-rules.pro`.
 
 ## Receiving and sending (what the phone does, and what you will see)
@@ -104,8 +130,9 @@ the phone will not. Markers of the *current* process run belong to a live worker
 
 Counted on the phone in its encrypted store; **the server cannot read or change them**. Defaults: 60 sends per hour and 300 per day
 (sliding windows, configurable 1 to 1000 and 1 to 5000), at most **12 SMS parts** per message (fixed; emoji and non-Latin text need
-more parts: an emoji message holds about 67 characters per part), premium-rate and shared-cost prefixes blocked (+1 900, +44 9, +61 19, +61 1900 and
-others; the list is the resource `res/raw/premium_prefixes.txt`) and an optional "Only numbers in my SIM's country" switch (off by
+more parts: an emoji message holds about 67 characters per part), premium-rate and shared-cost prefixes blocked (+1 900, +44 9, +61 19, Spain +34 803/806/807 and
++34 901-907, Germany +49 900/137/180, Netherlands +31 900/906/909, Inmarsat +870 and others; Spanish freephone +34 800 / +34 900 is
+not blocked; the list is the resource `res/raw/premium_prefixes.txt`) and an optional "Only numbers in my SIM's country" switch (off by
 default; if the SIM's country is unknown while it is on, sends are refused). A refused job is reported `failed:limit_exceeded`; the app
 shows the reason ("hourly limit reached", "premium-rate or shared-cost number", ...) and when. A refused attempt does not use quota.
 To lift a limit deliberately, change it in Settings and tap Save limits.
@@ -113,14 +140,15 @@ To lift a limit deliberately, change it in Settings and tap Save limits.
 ### SMS permission, permanent denial and "restricted settings"
 
 If you denied SMS permission and Android no longer shows the dialog, the app shows **Open App info** (opens this app's system page).
-On Android 13 and newer, an app installed from a file (not the Play Store) cannot be granted SMS permission until you open App info,
-tap the three-dot menu (top right) and choose **Allow restricted settings** (Android 15 asks for your screen lock); then return and tap
-Allow sending SMS. The app shows this text whenever SMS permission is missing on Android 13 and newer.
+On Android 13 and newer, an app installed from a file (not the Play Store) **may** be blocked from SMS permission until you open App
+info, tap the three-dot menu (top right) and choose **Allow restricted settings** (you may be asked for your screen lock; Android 15 is
+stricter); then return and tap Allow sending SMS. The app shows this hint only after the permission was refused once, on Android 13 and
+newer; if the menu item is missing, nothing is blocked.
 
 ### Unpair
 
-Unpairing also cancels queued work and clears the job ledger, including reports still waiting, so nothing is ever sent to a newly
-paired server on behalf of the old one. (Limit counters are kept.)
+Every wipe (Unpair, pairing again, a failed pairing, a pairing-store reset) also cancels queued work and clears the job ledger,
+including reports still waiting, so nothing is ever sent to a newly paired server on behalf of the old one. (Limit counters are kept.)
 
 ### Manual checks for Task 37B
 
@@ -194,4 +222,6 @@ there, then return. If the menu item is missing on Android 13 or 14 the block is
 3. Press **Send heartbeat now**. If this works but the periodic ones do not, the OS is deferring them: lower the interval or fix the
    battery setting.
 4. A phone that was force-stopped does not run anything (including push) until you open the app once.
-5. After an app update that reports "secure storage was reset", the phone is unpaired: pair it again.
+5. If the pair screen says "This phone's pairing was reset", the encrypted pairing could not be read any more: remove the old device
+   in the web UI and pair again. If it says secure storage "cannot be opened right now", wait a minute and reopen the app (nothing
+   was deleted).
