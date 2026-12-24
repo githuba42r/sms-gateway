@@ -206,7 +206,7 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         res = services.twofactor.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"))
         if not res.ok:
             return jsonify(error="invalid credentials"), 401
-        services.repos.accounts.reset_failed_logins(acct.id)
+        services.twofactor.clear_failures(acct.id)
         out = dict(account=_public(acct), csrf_token=_login(acct))
         if res.via == "recovery":
             out["recovery_codes_remaining"] = res.remaining

@@ -162,9 +162,16 @@ class AccountRepo(Protocol):
     def record_failed_login(self, account_id: str) -> int: ...  # returns new count
     def set_locked_until(self, account_id: str, ts: Optional[int]) -> None: ...
     def reset_failed_logins(self, account_id: str) -> None: ...
+    # Atomic lockout window: reserve one attempt BEFORE verifying a credential. Returns False when the account
+    # is locked / out of attempts. The attempt that reaches max_failures sets locked_until. So concurrent
+    # guesses can never exceed max_failures verifications per window.
+    def reserve_login_attempt(self, account_id: str, now: int, max_failures: int, lockout_s: int) -> bool: ...
+    def release_login_attempt(self, account_id: str, max_failures: int) -> None: ...  # refund (password ok, 2nd step pending)
+    def clear_login_failures(self, account_id: str) -> None: ...  # failed_logins = 0 and unlock
     # TOTP state. begin stores a pending (inactive) secret; enable activates it.
     def begin_totp(self, account_id: str, secret_enc: bytes) -> None: ...
-    def enable_totp(self, account_id: str, *, last_step: Optional[int], recovery_hashes: str) -> None: ...
+    def enable_totp(self, account_id: str, *, expected_secret_enc: bytes, last_step: Optional[int],
+                    recovery_hashes: str) -> bool: ...  # CAS: only while still inactive with that exact pending secret
     def disable_totp(self, account_id: str) -> None: ...  # clears secret, step and recovery hashes
     def advance_totp_step(self, account_id: str, step: int) -> bool: ...  # atomic; False if step <= stored
     def replace_recovery_hashes(self, account_id: str, expected: Optional[str], new: str) -> bool: ...  # CAS

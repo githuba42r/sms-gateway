@@ -67,21 +67,18 @@ class LocalIdentity:
         if acct is None or not acct.password_hash:
             verify_password(password, self._dummy)  # equalise timing
             return None
-        now = int(self._now())
-        if acct.locked_until is not None:
-            if acct.locked_until > now:
-                verify_password(password, self._dummy)  # no timing shortcut when locked
-                return None
-            self._accounts.set_locked_until(acct.id, None)
-            self._accounts.reset_failed_logins(acct.id)
-        if not verify_password(password, acct.password_hash):
-            if self._accounts.record_failed_login(acct.id) >= MAX_FAILURES:
-                self._accounts.set_locked_until(acct.id, now + LOCKOUT_S)
+        # Reserve an attempt atomically before verifying: concurrent guesses cannot exceed MAX_FAILURES.
+        if not self._accounts.reserve_login_attempt(acct.id, int(self._now()), MAX_FAILURES, LOCKOUT_S):
+            verify_password(password, self._dummy)  # no timing shortcut when locked
             return None
-        if (acct.failed_logins or acct.locked_until is not None) and not acct.totp_enabled:
-            # with TOTP the counter is only reset after the second step succeeds (else a password holder
-            # could guess codes forever by re-entering the password between attempts)
-            self._accounts.reset_failed_logins(acct.id)
+        if not verify_password(password, acct.password_hash):
+            return None                              # the reserved attempt stands as a failure
+        if acct.totp_enabled:
+            # the reservation is refunded but the counter is NOT cleared: only a completed second step
+            # clears it (else a password holder could guess codes forever by re-entering the password)
+            self._accounts.release_login_attempt(acct.id, MAX_FAILURES)
+        else:
+            self._accounts.clear_login_failures(acct.id)
         return acct if acct.status == "active" else None
 
 

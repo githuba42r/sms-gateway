@@ -6,7 +6,7 @@
 
 <section class="card">
 <h2>The server works without Firebase</h2>
-<p>You can run and use the web app, accounts, API tokens, webhooks and the whole API without Firebase. What does <em>not</em> work: <strong>sending messages returns <code>503 push_unavailable</code> and phones cannot be woken</strong>, because Firebase Cloud Messaging (FCM) is the only way the server can nudge a phone to fetch its send jobs. Pairing new devices is also limited until the client options below are stored. Configure Firebase when you want to send.</p>
+<p>You can run and use the web app, accounts, API tokens, webhooks and the whole API without Firebase. What does <em>not</em> work: <strong>sending messages returns <code>503 push_unavailable</code> and phones cannot be woken</strong>, because Firebase Cloud Messaging (FCM) is the only way the server can nudge a phone to fetch its send jobs. Pairing new devices needs the client options (step 3) stored on <a href="/admin/fcm">/admin/fcm</a> as well. Configure Firebase when you want to send.</p>
 <p class="muted">The links and role names below come from the author's knowledge of Google's consoles at the time of writing and may have moved; the settings form on <a href="/admin/fcm">Push (FCM)</a> validates the result either way.</p>
 </section>
 

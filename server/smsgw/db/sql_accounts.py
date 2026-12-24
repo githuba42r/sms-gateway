@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy import delete, false, func, insert, or_, select, update
 
 from . import schema as s
 from .repos import Account, Conflict, Device, Sim
@@ -57,8 +57,11 @@ class SqlAccountRepo(Base):
         self._set(account_id, totp_secret_enc=secret_enc, totp_enabled=False,
                   totp_last_step=None, recovery_hashes=None)
 
-    def enable_totp(self, account_id, *, last_step, recovery_hashes):
-        self._set(account_id, totp_enabled=True, totp_last_step=last_step, recovery_hashes=recovery_hashes)
+    def enable_totp(self, account_id, *, expected_secret_enc, last_step, recovery_hashes) -> bool:
+        t = s.accounts
+        return self._exec(update(t).where(
+            t.c.id == account_id, t.c.totp_enabled == false(), t.c.totp_secret_enc == expected_secret_enc
+        ).values(totp_enabled=True, totp_last_step=last_step, recovery_hashes=recovery_hashes)) == 1
 
     def disable_totp(self, account_id):
         self._set(account_id, totp_enabled=False, totp_secret_enc=None, totp_last_step=None,
@@ -74,6 +77,33 @@ class SqlAccountRepo(Base):
         t = s.accounts
         cond = t.c.recovery_hashes.is_(None) if expected is None else t.c.recovery_hashes == expected
         return self._exec(update(t).where(t.c.id == account_id, cond).values(recovery_hashes=new)) == 1
+
+    def reserve_login_attempt(self, account_id, now, max_failures, lockout_s) -> bool:
+        t = s.accounts
+        with self.engine.begin() as c:
+            c.execute(update(t).where(t.c.id == account_id, t.c.locked_until.is_not(None),
+                                      t.c.locked_until <= now).values(locked_until=None, failed_logins=0))
+            n = c.execute(update(t).where(t.c.id == account_id, t.c.locked_until.is_(None),
+                                          t.c.failed_logins < max_failures)
+                          .values(failed_logins=t.c.failed_logins + 1)).rowcount
+            if n != 1:
+                return False
+            count = c.execute(select(t.c.failed_logins).where(t.c.id == account_id)).scalar_one()
+            if count >= max_failures:
+                c.execute(update(t).where(t.c.id == account_id, t.c.locked_until.is_(None))
+                          .values(locked_until=now + lockout_s))
+        return True
+
+    def release_login_attempt(self, account_id, max_failures):
+        t = s.accounts
+        with self.engine.begin() as c:
+            c.execute(update(t).where(t.c.id == account_id, t.c.failed_logins > 0)
+                      .values(failed_logins=t.c.failed_logins - 1))
+            c.execute(update(t).where(t.c.id == account_id, t.c.failed_logins < max_failures,
+                                      t.c.locked_until.is_not(None)).values(locked_until=None))
+
+    def clear_login_failures(self, account_id):
+        self._set(account_id, failed_logins=0, locked_until=None)
 
     def record_failed_login(self, account_id) -> int:
         t = s.accounts

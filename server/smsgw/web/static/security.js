@@ -64,8 +64,8 @@
     if (!which) { return; }
     if (which === "disable" && !window.confirm("Turn off two-factor authentication for this account?")) { return; }
     var body = { password: f.password.value };
-    // a recovery code looks like xxxxx-xxxxx; anything else is treated as an authenticator code
-    if (/-/.test(f.code.value)) { body.recovery_code = f.code.value; } else { body.code = f.code.value; }
+    // explicit toggle, like the login page: never guess from the shape of the input
+    if (f.recovery.checked) { body.recovery_code = f.code.value; } else { body.code = f.code.value.replace(/\s+/g, ""); }
     var path = which === "disable" ? "/api/v1/account/totp/disable" : "/api/v1/account/totp/recovery-codes";
     SG.api("POST", path, body).then(function (r) {
       if (!r.ok) { return SG.flash("Not done: " + SG.errorText(r)); }

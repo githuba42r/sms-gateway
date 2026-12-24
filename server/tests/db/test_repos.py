@@ -336,7 +336,13 @@ def test_account_totp_state_roundtrip_and_atomic_step(repos):
     repos.accounts.begin_totp(a.id, b"\x00enc\xff")
     got = repos.accounts.get(a.id)
     assert got.totp_secret_enc == b"\x00enc\xff" and got.totp_enabled is False
-    repos.accounts.enable_totp(a.id, last_step=10, recovery_hashes='["a","b"]')
+    assert repos.accounts.enable_totp(a.id, expected_secret_enc=b"other", last_step=10,
+                                      recovery_hashes='["x"]') is False          # not the pending secret
+    assert repos.accounts.get(a.id).totp_enabled is False
+    assert repos.accounts.enable_totp(a.id, expected_secret_enc=b"\x00enc\xff", last_step=10,
+                                      recovery_hashes='["a","b"]') is True
+    assert repos.accounts.enable_totp(a.id, expected_secret_enc=b"\x00enc\xff", last_step=99,
+                                      recovery_hashes='["z"]') is False          # already active
     got = repos.accounts.get(a.id)
     assert got.totp_enabled is True and got.totp_last_step == 10 and got.recovery_hashes == '["a","b"]'
     assert repos.accounts.advance_totp_step(a.id, 11) is True
@@ -349,3 +355,56 @@ def test_account_totp_state_roundtrip_and_atomic_step(repos):
     repos.accounts.disable_totp(a.id)
     got = repos.accounts.get(a.id)
     assert (got.totp_enabled, got.totp_secret_enc, got.totp_last_step, got.recovery_hashes) == (False, None, None, None)
+
+
+def test_enable_totp_begin_in_between_cannot_activate_new_secret(repos):
+    a = repos.accounts.create("tb", status="active", now=1)
+    repos.accounts.begin_totp(a.id, b"secret-1")
+    repos.accounts.begin_totp(a.id, b"secret-2")            # another tab restarted enrolment
+    assert repos.accounts.enable_totp(a.id, expected_secret_enc=b"secret-1", last_step=1,
+                                      recovery_hashes="[]") is False
+    got = repos.accounts.get(a.id)
+    assert got.totp_enabled is False and got.totp_secret_enc == b"secret-2"
+
+
+def test_reserve_login_attempt_window_lock_expiry_release_and_clear(repos):
+    a = repos.accounts.create("rr", status="active", now=1)
+    r = repos.accounts
+    for i in range(5):
+        assert r.reserve_login_attempt(a.id, 1000, 5, 900) is True
+    got = r.get(a.id)
+    assert got.failed_logins == 5 and got.locked_until == 1900          # the 5th reservation locks
+    assert r.reserve_login_attempt(a.id, 1000, 5, 900) is False
+    assert r.get(a.id).failed_logins == 5                                # denied attempts are not counted
+    assert r.reserve_login_attempt(a.id, 1900, 5, 900) is True           # lock expired: fresh window
+    assert r.get(a.id).failed_logins == 1 and r.get(a.id).locked_until is None
+    r.release_login_attempt(a.id, 5)
+    assert r.get(a.id).failed_logins == 0
+    r.release_login_attempt(a.id, 5)
+    assert r.get(a.id).failed_logins == 0                                # floor at zero
+    for _ in range(5):
+        r.reserve_login_attempt(a.id, 2000, 5, 900)
+    r.release_login_attempt(a.id, 5)                                     # refunding the 5th unlocks
+    assert r.get(a.id).failed_logins == 4 and r.get(a.id).locked_until is None
+    r.clear_login_failures(a.id)
+    assert (r.get(a.id).failed_logins, r.get(a.id).locked_until) == (0, None)
+    assert r.reserve_login_attempt("ghost", 1, 5, 900) is False
+
+
+def test_reserve_login_attempt_concurrent_never_exceeds_window(repos):
+    import threading
+    a = repos.accounts.create("cc", status="active", now=1)
+    granted, lock = [], threading.Lock()
+    barrier = threading.Barrier(16)
+
+    def worker():
+        barrier.wait()
+        ok = repos.accounts.reserve_login_attempt(a.id, 1000, 5, 900)
+        with lock:
+            granted.append(ok)
+
+    ts = [threading.Thread(target=worker) for _ in range(16)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sum(granted) == 5
+    assert repos.accounts.get(a.id).failed_logins == 5 and repos.accounts.get(a.id).locked_until == 1900

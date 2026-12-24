@@ -5,6 +5,7 @@ from flask import Blueprint, g, jsonify, request
 
 from ..identity import verify_password
 from ..ratelimit import rate_limit
+from ..twofactor import EnrolmentConflict
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
 
@@ -31,22 +32,21 @@ def make_security_blueprint(services: Services) -> Blueprint:
         return accounts.get(g.account.id)
 
     def _reauth(b: dict):
-        """Password + current code (or recovery code). Failures share the login lockout. Returns an error
-        response or None."""
+        """Password + current code (or a recovery code: the lost-device path). One attempt is reserved up
+        front from the shared login lockout window. Returns an error response or None."""
         acct = _fresh()
         denied = (jsonify(error="invalid_credentials"), 403)
-        if tf.is_locked(acct):
+        if not tf.reserve(acct):
             return denied
         pw = b.get("password")
         if not isinstance(pw, str) or not verify_password(pw, acct.password_hash):
-            tf.record_failure(acct)
             return denied
         if not acct.totp_enabled:
+            tf.clear_failures(acct.id)
             return jsonify(error="not_enabled"), 409
-        # check() records its own failure
-        if not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code")).ok:
+        if not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"), reserved=True).ok:
             return denied
-        accounts.reset_failed_logins(acct.id)
+        tf.clear_failures(acct.id)
         return None
 
     @bp.get("/api/v1/account/security")
@@ -67,7 +67,10 @@ def make_security_blueprint(services: Services) -> Blueprint:
         if acct.totp_enabled or not acct.totp_secret_enc:
             return jsonify(error="no_pending_enrolment"), 409
         code = _body().get("code")
-        codes = tf.confirm(acct, code) if isinstance(code, str) else None
+        try:
+            codes = tf.confirm(acct, code) if isinstance(code, str) else None
+        except EnrolmentConflict:
+            return jsonify(error="enrolment_changed", detail="start the setup again"), 409
         if codes is None:
             return jsonify(error="invalid_code"), 422
         return jsonify(recovery_codes=codes)                  # shown once
@@ -85,6 +88,9 @@ def make_security_blueprint(services: Services) -> Blueprint:
         err = _reauth(_body())
         if err:
             return err
-        return jsonify(recovery_codes=tf.regenerate_recovery_codes(_fresh()))
+        try:
+            return jsonify(recovery_codes=tf.regenerate_recovery_codes(_fresh()))
+        except EnrolmentConflict:
+            return jsonify(error="conflict", detail="recovery codes changed concurrently; nothing was replaced, retry"), 409
 
     return bp

@@ -35,10 +35,11 @@
 </section>
 <section class="card" id="manage" hidden>
 <h2>Manage</h2>
-<p>Changing two-factor settings needs your password and a current code (or a recovery code).</p>
+<p>Changing two-factor settings needs your password and a current code from the authenticator. If you lost your device, tick the box and enter one of your recovery codes instead (it is used up).</p>
 <form id="manage-form" autocomplete="off">
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <label>Code <input name="code" autocomplete="off" required></label>
+  <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code (I lost my device)</label>
   <div class="actions">
     <button type="submit" data-action="regen" class="secondary">Generate new recovery codes</button>
     <button type="submit" data-action="disable" class="danger">Turn off two-factor</button>

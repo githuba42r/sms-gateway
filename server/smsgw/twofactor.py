@@ -25,6 +25,12 @@ from .crypto.envelope import EnvelopeCrypto
 from .db.repos import Account, AccountRepo
 from .identity import LOCKOUT_S, MAX_FAILURES
 
+RECOVERY_CAS_TRIES = 3
+
+
+class EnrolmentConflict(Exception):
+    """Another request changed the TOTP state first (concurrent confirm / begin / regenerate)."""
+
 CHALLENGE_TTL_S = 300
 PURPOSE_LOGIN = "totp-login"
 ISSUER = "SMS Gateway"
@@ -97,23 +103,32 @@ class TwoFactorService:
         return secret, totp.provisioning_uri(acct.username, secret, ISSUER)
 
     def confirm(self, acct: Account, code: str) -> Optional[list[str]]:
-        """Activates on a valid code; returns the recovery codes (shown once) or None."""
+        """Activates on a valid code; returns the recovery codes (shown once), None for a bad code.
+        Raises EnrolmentConflict if the pending secret changed or was activated meanwhile (compare-and-set
+        on the exact secret that was verified, secret and recovery hashes stored in one UPDATE)."""
         secret = self._secret(acct)
         if acct.totp_enabled or secret is None:
-            return None
+            raise EnrolmentConflict()
         step = totp.verify(secret, code, self._now())
         if step is None:
             return None
         codes, blob = self._new_codes()
-        self._accounts.enable_totp(acct.id, last_step=step, recovery_hashes=blob)
+        if not self._accounts.enable_totp(acct.id, expected_secret_enc=acct.totp_secret_enc,
+                                          last_step=step, recovery_hashes=blob):
+            raise EnrolmentConflict()
         self._on_event("totp_enabled", acct)
         return codes
 
     def regenerate_recovery_codes(self, acct: Account) -> list[str]:
+        """Never returns codes that were not stored: bounded CAS retry, else EnrolmentConflict."""
         codes, blob = self._new_codes()
-        cur = self._accounts.get(acct.id)
-        self._accounts.replace_recovery_hashes(acct.id, cur.recovery_hashes if cur else None, blob)
-        return codes
+        for _ in range(RECOVERY_CAS_TRIES):
+            cur = self._accounts.get(acct.id)
+            if cur is None or not cur.totp_enabled:
+                break
+            if self._accounts.replace_recovery_hashes(acct.id, cur.recovery_hashes, blob):
+                return codes
+        raise EnrolmentConflict()
 
     def reset(self, account_id: str) -> None:
         """Remove every trace of TOTP from the account (TASK 21: the one operation recovery calls)."""
@@ -123,51 +138,50 @@ class TwoFactorService:
             self._on_event("totp_disabled", acct)
 
     # ---- second factor check (shared by login, disable and regenerate) ----
-    def is_locked(self, acct: Account) -> bool:
-        now = int(self._now())
-        if acct.locked_until is None:
-            return False
-        if acct.locked_until > now:
-            return True
-        self._accounts.set_locked_until(acct.id, None)      # lock expired: fresh start, like the password step
-        self._accounts.reset_failed_logins(acct.id)
-        return False
+    def reserve(self, acct: Account) -> bool:
+        """Atomically take one attempt from the shared lockout window (False: locked)."""
+        return self._accounts.reserve_login_attempt(acct.id, int(self._now()), MAX_FAILURES, LOCKOUT_S)
 
-    def record_failure(self, acct: Account) -> None:
-        """Same counter and lockout as password failures."""
-        if self._accounts.record_failed_login(acct.id) >= MAX_FAILURES:
-            self._accounts.set_locked_until(acct.id, int(self._now()) + LOCKOUT_S)
-
-    def check(self, acct_id: str, *, code: object = None, recovery_code: object = None) -> FactorResult:
-        """Verify a TOTP code or a recovery code. Counts a failure (shared lockout); never resets the counter:
-        the caller does that once the whole login succeeded."""
+    def check(self, acct_id: str, *, code: object = None, recovery_code: object = None,
+              reserved: bool = False) -> FactorResult:
+        """Verify a TOTP code or a recovery code. An attempt is reserved first (``reserved=True`` when the
+        caller already did), so a wrong answer is already counted in the shared lockout; success leaves the
+        counter alone: the caller clears it once the whole login succeeded."""
         acct = self._accounts.get(acct_id)
-        if acct is None or not acct.totp_enabled or self.is_locked(acct):
+        if acct is None or not acct.totp_enabled:
             return FactorResult(False)
-        res = FactorResult(False)
+        if not reserved and not self.reserve(acct):
+            return FactorResult(False)
         if isinstance(code, str) and code.strip():
             secret = self._secret(acct)
             step = totp.verify(secret, code, self._now(), last_step=acct.totp_last_step) if secret else None
             if step is not None and self._accounts.advance_totp_step(acct.id, step):
-                res = FactorResult(True, "totp")
+                return FactorResult(True, "totp")
         elif isinstance(recovery_code, str) and recovery_code.strip():
             hashes = self._hashes(acct)
             idx = totp.match_recovery_code(recovery_code, hashes)
             if idx is not None:
                 left = hashes[:idx] + hashes[idx + 1:]
                 if self._accounts.replace_recovery_hashes(acct.id, acct.recovery_hashes, json.dumps(left)):
-                    res = FactorResult(True, "recovery", len(left))
                     self._on_event("totp_recovery_used", acct)
-        if not res.ok:
-            self.record_failure(acct)
-        return res
+                    return FactorResult(True, "recovery", len(left))
+        return FactorResult(False)
+
+    def clear_failures(self, account_id: str) -> None:
+        self._accounts.clear_login_failures(account_id)
 
     # ---- half-login challenge ----
     def issue_challenge(self, acct: Account, purpose: str = PURPOSE_LOGIN) -> str:
-        payload = json.dumps({"p": purpose, "a": acct.id, "e": int(self._now()) + CHALLENGE_TTL_S},
+        payload = json.dumps({"p": purpose, "a": acct.id, "e": int(self._now()) + CHALLENGE_TTL_S,
+                              "h": self._pw_tag(acct)},
                              separators=(",", ":")).encode()
         sig = hmac.new(self._sign_key, payload, hashlib.sha256).digest()
         return _b64(payload) + "." + _b64(sig)
+
+    @staticmethod
+    def _pw_tag(acct: Account) -> str:
+        """Short hash of the current password hash: a password reset (CLI/admin) kills outstanding challenges."""
+        return hashlib.sha256((acct.password_hash or "").encode()).hexdigest()[:16]
 
     def resolve_challenge(self, token: object, purpose: str = PURPOSE_LOGIN) -> tuple[Optional[Account], str]:
         """(account, "") or (None, "invalid_challenge" | "challenge_expired"). TASK 21: email recovery calls this."""
@@ -185,5 +199,7 @@ class TwoFactorService:
         except Exception:  # noqa: BLE001
             return None, "invalid_challenge"
         if acct is None or acct.status != "active" or not acct.totp_enabled:
+            return None, "invalid_challenge"
+        if not hmac.compare_digest(str(d.get("h")), self._pw_tag(acct)):
             return None, "invalid_challenge"
         return acct, ""

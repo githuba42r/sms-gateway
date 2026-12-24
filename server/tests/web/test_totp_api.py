@@ -251,3 +251,146 @@ def test_setup_page_offers_security_and_cli(tmp_path, clock):
     app, *_ = make_app(tmp_path, clock)
     html = app.test_client().get("/setup").get_data(as_text=True)
     assert 'href="/account/security"' in html and "python -m smsgw admin reset-password" in html
+
+
+class _RacingAccounts:
+    """Wraps the account repo; replace_recovery_hashes loses the compare-and-set `lose` times."""
+
+    def __init__(self, inner, lose, interfere=None):
+        self._inner, self.lose, self.interfere = inner, lose, interfere
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def replace_recovery_hashes(self, account_id, expected, new):
+        if self.lose > 0:
+            self.lose -= 1
+            if self.interfere:                     # a concurrent recovery-code login changes the list
+                self.interfere(account_id)
+            return False
+        return self._inner.replace_recovery_hashes(account_id, expected, new)
+
+
+def test_regenerate_retries_lost_cas_and_returns_only_stored_codes(env, clock):
+    app, c, csrf = env
+    secret, old = enrol(c, csrf, clock)
+    ns = app.extensions["smsgw"]
+    tf = ns.services.twofactor
+    real = tf._accounts
+
+    def interfere(aid):                           # recovery login consumes a code mid-regenerate
+        cur = real.get(aid)
+        import json
+        real.replace_recovery_hashes(aid, cur.recovery_hashes, json.dumps(json.loads(cur.recovery_hashes)[1:]))
+    tf._accounts = _RacingAccounts(real, lose=2, interfere=interfere)
+    r = c.post("/api/v1/account/totp/recovery-codes", headers=csrf,
+               json={"password": PW, "code": totp.code_at(secret, clock.t)})
+    assert r.status_code == 200, r.json
+    tf._accounts = real
+    assert boss(app).recovery_hashes and len(__import__("json").loads(boss(app).recovery_hashes)) == 10
+    for code in r.json["recovery_codes"]:                      # every returned code was really stored
+        assert totp.match_recovery_code(code, __import__("json").loads(boss(app).recovery_hashes)) is not None
+
+
+def test_regenerate_gives_409_and_no_codes_when_cas_keeps_losing(env, clock):
+    app, c, csrf = env
+    secret, old = enrol(c, csrf, clock)
+    tf = app.extensions["smsgw"].services.twofactor
+    real = tf._accounts
+    tf._accounts = _RacingAccounts(real, lose=99)
+    r = c.post("/api/v1/account/totp/recovery-codes", headers=csrf,
+               json={"password": PW, "code": totp.code_at(secret, clock.t)})
+    tf._accounts = real
+    assert r.status_code == 409 and "recovery_codes" not in r.json
+    a = app.test_client()                                       # the old codes are untouched and still work
+    assert a.post("/api/v1/auth/login/totp", json={"challenge": first_step(app, a, clock),
+                                                   "recovery_code": old[0]}).status_code == 200
+
+
+def test_confirm_after_concurrent_begin_cannot_enable_unconfirmed_secret(env, clock):
+    app, c, csrf = env
+    ns = app.extensions["smsgw"]
+    tf = ns.services.twofactor
+    acct = boss(app)
+    s1, _ = tf.begin(acct)
+    snapshot = boss(app)                                        # confirm reads the account...
+    s2, _ = tf.begin(boss(app))                                 # ...another tab begins again...
+    from smsgw.twofactor import EnrolmentConflict
+    with pytest.raises(EnrolmentConflict):                      # ...confirm of the old secret must not activate
+        tf.confirm(snapshot, totp.code_at(s1, clock.t))
+    a = boss(app)
+    assert a.totp_enabled is False
+    assert ns.services.crypto.decrypt(a.totp_secret_enc, a.id.encode() + b":totp").decode() == s2
+
+
+def test_two_concurrent_confirms_exactly_one_wins_and_its_codes_work(env, clock):
+    import threading
+    app, c, csrf = env
+    ns = app.extensions["smsgw"]
+    tf = ns.services.twofactor
+    secret, _ = tf.begin(boss(app))
+    snap = boss(app)
+    code = totp.code_at(secret, clock.t)
+    results, barrier = [], threading.Barrier(2)
+
+    def go():
+        barrier.wait()
+        try:
+            results.append(tf.confirm(snap, code))
+        except Exception as e:  # noqa: BLE001
+            results.append(e)
+
+    ts = [threading.Thread(target=go) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    from smsgw.twofactor import EnrolmentConflict
+    wins = [r for r in results if isinstance(r, list)]
+    assert len(wins) == 1 and sum(isinstance(r, EnrolmentConflict) for r in results) == 1
+    import json
+    stored = json.loads(boss(app).recovery_hashes)
+    assert len(stored) == 10 and all(totp.match_recovery_code(x, stored) is not None for x in wins[0])
+
+
+def test_confirm_endpoint_409_when_already_active(env, clock):
+    app, c, csrf = env
+    secret, _ = enrol(c, csrf, clock)
+    r = c.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, clock.t)})
+    assert r.status_code == 409
+
+
+def test_concurrent_wrong_codes_never_exceed_the_failure_window(env, clock):
+    import threading
+    app, c, csrf = env
+    enrol(c, csrf, clock)
+    tf = app.extensions["smsgw"].services.twofactor
+    ch = first_step(app, app.test_client(), clock)
+    acct, _ = tf.resolve_challenge(ch)
+    barrier, res = threading.Barrier(12), []
+
+    def go():
+        barrier.wait()
+        res.append(tf.check(acct.id, code="000000").ok)
+
+    ts = [threading.Thread(target=go) for _ in range(12)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert res == [False] * 12
+    a = boss(app)
+    assert a.failed_logins == 5 and a.locked_until is not None   # 5 verifications at most, then locked
+
+
+def test_password_reset_invalidates_outstanding_challenge(env, clock):
+    from smsgw.identity import hash_password
+    app, c, csrf = env
+    secret, _ = enrol(c, csrf, clock)
+    anon = app.test_client()
+    ch = first_step(app, anon, clock)
+    app.extensions["smsgw"].repos.accounts.set_password_hash(boss(app).id, hash_password("another passphrase", 1000))
+    r = anon.post("/api/v1/auth/login/totp", json={"challenge": ch, "code": totp.code_at(secret, clock.t)})
+    assert r.status_code == 401 and r.json["error"] == "invalid_challenge"
+
+
+def test_security_page_dashless_recovery_code_needs_explicit_toggle(env):
+    _, c, _ = env
+    html = c.get("/account/security").get_data(as_text=True)
+    assert 'name="recovery"' in html and "lost your device" in html

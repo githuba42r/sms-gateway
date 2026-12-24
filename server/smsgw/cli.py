@@ -1,8 +1,10 @@
 """Operator CLI: ``python -m smsgw admin <command>``.
 
 Opens the configured database directly (same environment variables as the server), starts no web server
-and works while the server is down. Needs the master key file to exist and be readable; it never creates
-one. Passwords are never printed or accepted as arguments.
+and works while the server is down. It names the database it opened on stderr, never creates a missing
+SQLite file (except ``admin create --init``), and never migrates a schema unless ``--migrate`` (or
+``--init``) is given: a behind schema is refused. Needs the master key file to exist and be readable; it
+never creates one. Passwords are never printed or accepted as arguments.
 
 Exit codes: 0 done, 1 refused / failed, 2 usage error.
 """
@@ -12,10 +14,13 @@ import argparse
 import getpass as _getpass
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Mapping, Optional, TextIO
 
-from .identity import FIREBASE_PREFIX, AccountService, hash_password
+from .crypto.envelope import EnvelopeCrypto
+from .identity import AccountService, hash_password
+from .twofactor import TwoFactorService
 
 OK, REFUSED, USAGE = 0, 1, 2
 
@@ -32,20 +37,22 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="python -m smsgw admin", description="Administrator tools (offline, direct database access).")
     sub = p.add_subparsers(dest="cmd", parser_class=_Parser, required=True)
-    rp = sub.add_parser("reset-password", help="set a new password for a local account and clear its lockout")
+    migrate = argparse.ArgumentParser(add_help=False)
+    migrate.add_argument("--migrate", action="store_true",
+                         help="apply pending schema migrations (otherwise a behind schema is refused)")
+    rp = sub.add_parser("reset-password", parents=[migrate],
+                        help="set a new password for a local account and clear its lockout")
     rp.add_argument("username")
     rp.add_argument("--stdin", action="store_true", help="read the password from one line of stdin (scripting)")
-    cr = sub.add_parser("create", help="create the first administrator (only if none exists)")
+    cr = sub.add_parser("create", parents=[migrate], help="create the first administrator (only if none exists)")
     cr.add_argument("username")
+    cr.add_argument("--init", action="store_true",
+                    help="allow a database that does not exist yet (SQLite file) / is empty, and create the schema")
     cr.add_argument("--stdin", action="store_true", help="read the password from one line of stdin (scripting)")
-    sub.add_parser("list", help="list accounts")
-    dt = sub.add_parser("disable-totp", help="remove two-factor authentication from an account")
+    sub.add_parser("list", parents=[migrate], help="list accounts")
+    dt = sub.add_parser("disable-totp", parents=[migrate], help="remove two-factor authentication from an account")
     dt.add_argument("username")
     return p
-
-
-def _is_local(acct) -> bool:
-    return acct.external_id is None and not acct.username.lower().startswith(FIREBASE_PREFIX)
 
 
 def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Optional[TextIO] = None,
@@ -70,7 +77,9 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
         return USAGE
 
     try:
-        repos, settings = _open(env)
+        repos, settings, tf = _open(env, migrate=args.migrate or getattr(args, "init", False),
+                                    init=getattr(args, "init", False),
+                                    note=lambda m: print(m, file=stderr))
     except Exception as e:  # noqa: BLE001
         err(str(e))
         return REFUSED
@@ -95,10 +104,12 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
 
     accounts = repos.accounts
     if args.cmd == "list":
+        now = int(time.time())
         out("USERNAME\tROLE\tSTATUS\tKIND\tTOTP\tLOCKED")
         for a in accounts.list_all():
-            out("\t".join([a.username, a.role, a.status, "local" if _is_local(a) else "firebase",
-                           "on" if a.totp_enabled else "off", "yes" if a.locked_until else "no"]))
+            locked = a.locked_until is not None and a.locked_until > now
+            out("\t".join([a.username, a.role, a.status, "local" if tf.is_local(a) else "firebase",
+                           "on" if a.totp_enabled else "off", "yes" if locked else "no"]))
         return OK
 
     if args.cmd == "create":
@@ -130,13 +141,13 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
 
     if args.cmd == "disable-totp":
         was = acct.totp_enabled
-        accounts.disable_totp(acct.id)
+        tf.reset(acct.id)                  # same path as the web UI, so Task 21's notification hook sees it
         out(f"two-factor authentication removed for {acct.username}" if was
             else f"{acct.username} had no two-factor authentication enabled")
         return OK
 
     # reset-password
-    if not _is_local(acct):
+    if not tf.is_local(acct):
         err(f"{acct.username} signs in with Google/Firebase; it has no local password to reset")
         return REFUSED
     pw = read_password()
@@ -149,11 +160,16 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
     return OK
 
 
-def _open(env: Mapping[str, str]):
-    """(repos, settings). Never creates the master key; migrates the database like the server does."""
+def _open(env: Mapping[str, str], *, migrate: bool, init: bool, note: Callable[[str], None]):
+    """(repos, settings, TwoFactorService). Never creates the master key; names the database on stderr;
+    refuses a missing SQLite file (unless init) and a schema that is behind (unless migrate)."""
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy.engine import make_url
+
     from .app import load_master_key
     from .config import load_settings
-    from .db.engine import make_engine, run_migrations
+    from .db.engine import MIGRATIONS_DIR, make_engine, normalize_url, run_migrations
     from .db.sql_repos import build_repos
 
     settings = load_settings(env)
@@ -161,9 +177,25 @@ def _open(env: Mapping[str, str]):
     if not mk.is_file() or not os.access(mk, os.R_OK):
         raise RuntimeError(f"master key file {mk} is missing or not readable "
                            "(the CLI never creates it; run it as the server's user with the server's environment)")
-    load_master_key(mk)          # also enforces the 0600 permission check
-    run_migrations(settings.database_url)
-    return build_repos(make_engine(settings.database_url)), settings
+    master = load_master_key(mk)          # also enforces the 0600 permission check
+    url = make_url(normalize_url(settings.database_url))
+    note("using database " + url.render_as_string(hide_password=True))
+    if url.get_backend_name() == "sqlite" and url.database not in (None, "", ":memory:"):
+        if not Path(url.database).exists() and not init:
+            raise RuntimeError(f"SQLite database file {url.database} does not exist; refusing to create it "
+                               "(check DATABASE_URL; `admin create --init` initialises a new database)")
+    engine = make_engine(settings.database_url)
+    with engine.connect() as c:
+        current = MigrationContext.configure(c).get_current_revision()
+    head = ScriptDirectory(str(MIGRATIONS_DIR)).get_current_head()
+    if current != head:
+        if not migrate:
+            raise RuntimeError(f"database schema is at {current or 'nothing'}, this version needs {head}; "
+                               "start the server once or pass --migrate (do this deliberately: it changes the "
+                               "database)")
+        run_migrations(settings.database_url)
+    repos = build_repos(engine)
+    return repos, settings, TwoFactorService(repos.accounts, EnvelopeCrypto(master), master)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
