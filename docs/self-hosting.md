@@ -93,6 +93,37 @@ matter on day one:
 | `SMTP_*` | unset | See the SMTP section. |
 | `WAITRESS_THREADS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ACCOUNT` | `32`, `16`, `6` | Live updates (see *Live updates* below). Every open browser tab holds one live-update stream, and each stream holds one server worker thread; beyond the caps a new stream gets `429` and that tab falls back to polling. `WAITRESS_THREADS` must be at least `SSE_MAX_STREAMS + 8` (checked at start) so ordinary requests always find a free thread. `SSE_MAX_STREAMS=0` switches live updates off. |
 | `SSE_KEEPALIVE_S`, `SSE_MAX_STREAM_S` | `10`, `1800` | Live updates: a `ping` event (and keepalive comment) every `SSE_KEEPALIVE_S` seconds while a stream is idle (1-25; pages count a stream silent for 30 s as down), and the longest a stream stays open before the server ends it and the browser reconnects and resumes (`0` = no limit). |
+| `MMS_*`, `LEASE_MMS_S` | see below | MMS (picture messages): see *MMS attachments* below. |
+
+### MMS attachments
+
+Received and sent MMS attachments are stored **in the database** (table `attachment_blobs`, envelope-encrypted with the
+master key like message bodies; names and digests are encrypted too). Backups of the database therefore contain only
+ciphertext; keep the master key as safe as for the messages. Attachments follow their message: they go with the message, the
+device (removal) and the account. A sweep every 10 minutes deletes uploads that were never sent and anything left unreferenced.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MMS_ENABLED` | `true` | `false` switches MMS off server-wide (no attachment storage, no MMS sends; texts still work). |
+| `MMS_MAX_ATTACHMENT_BYTES`, `MMS_MAX_ATTACHMENTS` | `2097152` (2 MiB), `10` | One web upload; attachments per sent MMS. The browser shrinks photos to the phone's carrier limit first. |
+| `MMS_SEND_FALLBACK_LIMIT` | `307200` (300 KiB) | Size of a sent MMS when the phone did not report its SIM's carrier limit. |
+| `MMS_MAX_PART_BYTES`, `MMS_MAX_MESSAGE_BYTES` | `8388608` (8 MiB), `16777216` (16 MiB) | One received part; all parts of one received MMS. Larger parts are not uploaded (shown as not available). |
+| `MMS_QUOTA_BYTES` | `1073741824` (1 GiB) | Stored ciphertext per account. Over it, received parts are refused (the text is kept) and uploads get `quota_exceeded`. |
+| `MMS_STAGED_TTL_S` | `86400` | An upload that was never sent is deleted after this. |
+| `LEASE_MMS_S`, `MMS_SEND_RATE_PER_HOUR` | `600`, `30` | Lease of an MMS send job (download, encode and carrier round trip); MMS sends per account per hour. |
+
+**Storage sizing.** Plan for the quota times the number of active accounts at most; typical carrier MMS are 300 KiB to
+1 MiB, so 1,000 received photos are roughly 0.3-1 GB. SQLite works but grows the database file; PostgreSQL or MySQL suits
+many users. **MySQL/MariaDB:** the blob column is `LONGBLOB`; `max_allowed_packet` must exceed the largest part
+(`MMS_MAX_PART_BYTES` plus ~100 bytes of encryption overhead). The default of 64 MiB (MySQL 8.0, MariaDB 10.6+) is enough;
+older MariaDB defaults (16 MiB) are fine with the default 8 MiB cap.
+
+**Reverse proxy body size.** The full nginx and Caddy examples below cap request bodies at 1 MB. MMS needs more on exactly
+two routes: `POST /api/v1/attachments` (2 MiB) and `PUT /api/v1/device/messages/<id>/parts/<n>` (8 MiB). Allow them, for
+example in nginx with a `location = /api/v1/attachments { client_max_body_size 3m; ... }` and a
+`location ~ ^/api/v1/device/messages/[^/]+/parts/ { client_max_body_size 9m; ... }` block (each with the same `proxy_pass` and
+`proxy_set_header` lines as `location /`), or in Caddy by limiting `request_body` with a matcher that excludes those paths.
+The app enforces its own exact caps on every route either way.
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
 claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows the **Google** button

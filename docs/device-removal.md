@@ -5,7 +5,9 @@ Devices page, trash/unlink button, opens an in-page confirmation (tick "I unders
 
 1. The server rings a best-effort `unpair` doorbell (one attempt, 5 s timeout, no retries). The phone wipes its pairing on receipt.
 2. The device row is hard-deleted whatever its status, with SIMs, jobs, messages, message tombstones (the dedupe keys kept for messages the user deleted from the gateway, see
-   [api.md](api.md#delete-apiv1messagesentry_id)), synced contacts, bound webhooks and bound API tokens.
+   [api.md](api.md#delete-apiv1messagesentry_id)), synced contacts, bound webhooks and bound API tokens. MMS attachments of
+   its messages and jobs are deleted with them, and their encrypted blobs in the same transaction (a staged upload that was
+   never sent belongs to the account, not the phone, and expires on its own).
    The audit entry `device.remove` (with `phone_notified`) is the only trace.
 3. The answer says whether the phone was notified: `phone_notified: true`, or `false` with `reason` `fcm_unconfigured`, `push_failed`
    (error, timeout or FCM refusal) or `not_pushable` (no FCM token, FCM said unregistered, device blocked).

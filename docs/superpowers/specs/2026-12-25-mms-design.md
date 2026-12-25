@@ -31,6 +31,13 @@ Fixed context (decided by the user, not reopened here):
 | D10 | Delivery state | MMS jobs end at `sent` (MMSC accepted). No `delivered` in the MVP. |
 | D11 | Group MMS | Received group MMS are stored and shown (participants listed). Sending is one-to-one per recipient (like SMS today); group send / reply-all is deferred. |
 | D12 | Old apps | Server leases an MMS job only to a device that advertises `caps: ["mms_send"]`; an old app can never receive an MMS manifest and send just its text. |
+| D13 | Ship send in the MVP? (§10 Q1, user ruling) | **Yes, as "Beta", off by default per phone**: the app advertises `mms_send` only while its "MMS sending (Beta)" toggle is on; the server gates on that capability (`409 device_lacks_mms`, D12). |
+| D14 | Quota and part cap (§10 Q4) | **1 GiB per account, 8 MiB per received part** (the §3.2 defaults). No separate attachment retention: attachments follow the text (deleted with the message, tombstoned with it, removed with the device and the account). |
+| D15 | History/resync (§10 Q5) | History import and Resync **include MMS parts**; the phone uploads history parts on **Wi-Fi only by default** (live inbound parts on any network). |
+| D16 | "Send original" (§10 Q6) | **Never**: sent photos are always re-encoded in the browser (shrunk to the carrier limit, EXIF/GPS stripped). |
+| D17 | Group MMS (§10 Q7) | Shown **in the sender's thread with a participants line**; sending stays one-to-one per recipient. |
+| D18 | MMS delivery reports (§10 Q8) | **Stop at `sent`** in the MVP (D10); no `m-delivery-ind` parsing. |
+| D19 | Migration number | The data model below ships as migration **`0015_mms_attachments`** (0012-0014 are taken by conversation read/star, history sync and contacts work in parallel); the controller re-chains `down_revision` when merging. |
 
 ---
 
@@ -165,7 +172,7 @@ Hence: **MVP includes MMS send as "Beta"** (per-device toggle, default off, clea
 
 ## 3. Server and API
 
-### 3.1 Data model (migration `0013_mms_attachments`, SQLite/PG/MySQL)
+### 3.1 Data model (migration `0015_mms_attachments` (D19), SQLite/PG/MySQL)
 
 - `jobs`: `+ kind String(8) NOT NULL DEFAULT 'sms'` (`sms|mms`), `+ subject_enc LargeBinary NULL`, `+ mms_message_id_blind String(64) NULL`
   (HMAC of the MMSC Message-ID, for matching the phone's Sent copy).
@@ -440,7 +447,7 @@ contact; group MMS receive; video receive; behaviour after reboot with work pend
 |---|---|---|---|
 | **M0** | **S25 spike** (throwaway debug screen in the app): read a received MMS's parts with READ_SMS; receive `WAP_PUSH_RECEIVED`; send text+JPEG via a hand-built PDU (from the encoder's first cut) on SIM 1 and SIM 2; record `maxMessageSize`, Sent-copy visibility, data-off result. **Go/no-go for send.** | M | — |
 | M1 | Android `MmsPduEncoder` + `SendConfParser` + vectors file (pdu, send_conf, device_msg_id) | M | (feeds M0) |
-| S1 | Migration 0013, repos (`AttachmentsRepo`, `BlobStore` DB impl), orphan sweep, cascade tests on 3 backends | L | — |
+| S1 | Migration 0015 (D19), repos (`AttachmentsRepo`, `BlobStore` DB impl), orphan sweep, cascade tests on 3 backends | L | — |
 | S2 | `POST/DELETE/GET /api/v1/attachments`, sniffing, caps, quota, serving headers + `after_request` exemption, IDOR matrix | M | S1 |
 | S3 | MMS jobs: `POST /messages` attachments/subject, size check vs caps, `kind` in manifest, `mms_send` gating, MMS lease, device attachment GET, report fields, `mms_message_id_blind` | L | S1 |
 | S4 | Inbound MMS: device metadata upload, `parts_needed`, part PUT/missing, Message-ID matching, tombstones, `message.updated`, webhooks metadata | L | S1 |
@@ -485,7 +492,7 @@ a provider writer. Nothing in the MVP needs undoing.
 7. Storage growth on small self-hosted servers (quota, sizing doc).
 8. Group MMS shown in the sender's thread, not a true group thread, until group threads are designed.
 
-**Open questions only the user can answer**
+**Open questions only the user can answer** (answered 2026-12-25: D13-D18; Q2/Q3 are hardware facts for M0)
 1. **Ship MMS send in the MVP as "Beta" (default off per phone), or hold send until stage 2 and ship receive only?**
    (Recommendation: Beta, if M0 passes on your S25 and carrier.)
 2. Which carrier(s)/SIMs will be used (for M0 and the size limit), and is mobile data always on for the gateway phone?
