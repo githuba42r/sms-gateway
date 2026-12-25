@@ -472,7 +472,7 @@ body[data-page="conversations"] main { max-width: 80rem; }
 .conv-row[draggable="true"] { cursor: grab; }
 .conv-row[draggable="true"] .conv-more { cursor: pointer; }
 .conv-row.dragging { opacity: .45; cursor: grabbing; background: var(--bg); outline: 2px dashed var(--border-strong); outline-offset: -2px; }
-.conv-trash { position: sticky; bottom: .5rem; z-index: 5; display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 5rem; margin: .5rem; border: 3px dashed var(--danger);
+.conv-trash { position: fixed; bottom: 1rem; left: 0; right: 0; width: min(24rem, calc(100% - 2rem)); margin: 0 auto; z-index: 40; display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 5rem; border: 3px dashed var(--danger); box-shadow: 0 6px 20px rgba(0, 0, 0, .3);
   border-radius: 12px; background: var(--card); color: var(--danger); animation: trash-in .18s ease-out; }
 .conv-trash[hidden] { display: none; }
 .conv-trash .icon { width: 2.4rem; height: 2.4rem; pointer-events: none; transition: transform .12s; }
