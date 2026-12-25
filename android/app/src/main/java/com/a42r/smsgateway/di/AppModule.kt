@@ -165,6 +165,10 @@ object AppModule {
             override fun enqueueNow() = WorkScheduler.enqueueContactsNow(c)
             override fun enqueueIfChanged() = WorkScheduler.enqueueContactsIfChanged(c)
             override fun cancelAll() = WorkScheduler.cancelContactsOneTime(c)
+            override fun armTrigger() = WorkScheduler.armContactsTrigger(c, fromWorker = false)
+            override fun rearmTrigger() = WorkScheduler.armContactsTrigger(c, fromWorker = true)
+            override fun cancelTrigger() = WorkScheduler.cancelContactsTrigger(c)
+            override fun enqueueTrailing(delayMs: Long) = WorkScheduler.enqueueContactsTrailing(c, delayMs)
         },
         watcher = AndroidContactsWatcher(c) { self.get().onContactsChanged() }, store = cs)
     @Provides @Singleton fun contactsUploader(api: GatewayApi, reader: ContactsReader, cs: ContactsSyncStore, coordinator: dagger.Lazy<ContactsCoordinator>) =

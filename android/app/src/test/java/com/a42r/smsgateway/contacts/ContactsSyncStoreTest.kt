@@ -18,9 +18,9 @@ class ContactsSyncStoreTest {
     }
 
     @Test fun clearForgetsEverythingItWrote() {
-        store.record(ContactsSyncResult(10, 5, true, true, null)); store.lastObserverTriggerMs = 7; store.permissionWas = true
+        store.record(ContactsSyncResult(10, 5, true, true, null)); store.addTrigger(7, 8); store.trailingAtMs = 9; store.permissionWas = true
         store.clear()
-        assertNull(store.lastResult()); assertNull(store.lastOk()); assertNull(store.lastObserverTriggerMs); assertNull(store.permissionWas)
+        assertNull(store.lastResult()); assertNull(store.lastOk()); assertEquals(emptyList<Long>(), store.triggerTimes()); assertNull(store.trailingAtMs); assertNull(store.permissionWas)
         assertEquals(emptySet<String>(), kv.keys())
     }
 

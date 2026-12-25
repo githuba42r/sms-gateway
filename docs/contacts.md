@@ -100,8 +100,11 @@ contacts when the phone has finished.
 
 There is no separate opt-in switch in the phone app. If the owner grants the Android READ_CONTACTS permission (asked for in
 the app's Setup checklist, with the reason: contacts go to your own server only), the phone syncs by itself: after
-pairing, about once a day, and when the server rings the "sync contacts" push. If permission is denied nothing is uploaded
-and the app does not nag. *(The Android side is built in a later task; the server side and the web page already work.)*
+pairing, about once a day, when the server rings the "sync contacts" push, and **within about a minute of a change to the phone's
+contacts, even when the app is closed** (Android content-URI trigger; uploads are spaced at least 60 s apart, at most 8 an hour, with
+one trailing upload so the last edit always arrives; the server's limit is 12 snapshots an hour). Each completed snapshot refreshes open
+web pages. A phone that is offline uploads when it is back online; Android may batch the trigger in Doze or battery saver. If permission
+is denied or revoked nothing is uploaded and the app does not nag.
 
 On the **Devices** page each device card has a **Sync contacts from <device>** icon button. It asks that phone to sync now and
 shows the last sync ("Last synced <time> - N contacts") on the card. The card also has the **Forget synced contacts** button

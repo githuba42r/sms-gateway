@@ -5,13 +5,14 @@
   function load() {
     return SG.api("GET", "/api/v1/tokens").then(function (res) {
       var body = SG.clear(document.querySelector("#tokens tbody"));
-      ((res.data && res.data.tokens) || []).forEach(function (t) {
+      // A revoked token is gone for good: the page lists live tokens only (the API still reports revoked ones).
+      ((res.data && res.data.tokens) || []).filter(function (t) { return !t.revoked; }).forEach(function (t) {
         body.appendChild(SG.el("tr", {},
-          SG.el("td", { text: SG.clean(RL.tokenShownLabel(t)) + (t.revoked ? " (revoked)" : "") }),
+          SG.el("td", { text: SG.clean(RL.tokenShownLabel(t)) }),
           SG.el("td", { text: t.scopes.join(", ") }),
           SG.el("td", { text: t.device_id ? SG.clean(devNames[t.device_id] || t.device_id) : "any" }),
           SG.el("td", { text: SG.fmtTime(t.created_ts, false) }),
-          SG.el("td", { class: "actions-col" }, SG.el("div", { class: "row-actions" }, t.revoked ? null : SG.iconButton({ icon: "ban", label: RL.tokenRevokeLabel(t, SG.fmtTime, devNames, SG.clean), kind: "danger",
+          SG.el("td", { class: "actions-col" }, SG.el("div", { class: "row-actions" }, SG.iconButton({ icon: "ban", label: RL.tokenRevokeLabel(t, SG.fmtTime, devNames, SG.clean), kind: "danger",
             onclick: function () {
               if (window.confirm("Revoke this token? Clients using it stop working immediately.")) {
                 SG.api("DELETE", "/api/v1/tokens/" + t.id).then(function (r) { if (!r.ok) { SG.flash(SG.errorText(r)); } return load(); });
