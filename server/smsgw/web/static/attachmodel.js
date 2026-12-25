@@ -200,7 +200,14 @@
     mms_too_large: "Too large for the carrier",
     attachment_download_failed: "The phone could not download the attachment",
     interrupted_before_send: "Interrupted on the phone before sending: send it again",
-    device_lacks_mms: "The phone cannot send MMS (Beta toggle off)"
+    device_lacks_mms: "The phone cannot send MMS (Beta toggle off)",
+    // reported by the Android app (docs/test-vectors-mms.json contract.report.failed_reasons)
+    mms_disabled: "MMS sending (Beta) is switched off on the phone",
+    mms_unsupported: "The app on the phone cannot send MMS: update it",
+    encode_failed: "The phone could not build the MMS",
+    too_many_attachments: "Too many files for one MMS",
+    invalid_job: "The phone refused the message as invalid",
+    mms_error_unspecified: "The phone could not send the MMS (unspecified error)"
   };
   function reasonText(r) {
     if (REASONS[r]) { return REASONS[r]; }

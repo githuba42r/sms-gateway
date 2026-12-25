@@ -48,6 +48,10 @@ object MmsMapper {
     const val ADDR_BCC = 129; const val ADDR_CC = 130; const val ADDR_FROM = 137; const val ADDR_TO = 151
     const val MAX_CONTENT_PARTS = 10
     const val MAX_PARTICIPANTS = 19
+    /** The server refuses (422 `bad_subject`, the whole MMS parked) a received subject longer than this, so it is cut here. */
+    const val MAX_SUBJECT_CHARS = 200
+    /** The server refuses a part `content_type` longer than this (422 `bad_parts`); a longer one is sent as octet-stream. */
+    const val MAX_CONTENT_TYPE_CHARS = 100
     const val UNKNOWN_SENDER = "unknown"
     private const val INSERT_TOKEN = "insert-address-token"
 
@@ -98,10 +102,13 @@ object MmsMapper {
         val sorted = row.parts.sortedWith(compareBy({ it.seq }, { it.id }))
         val text = sorted.filter { isText(it) }.mapNotNull { it.text?.takeIf { t -> t.isNotBlank() } }.joinToString("\n")
         val media = sorted.filter { isMedia(it) }.take(MAX_CONTENT_PARTS)
-            .map { StoredPart(it.id, it.contentType!!.substringBefore(';').trim().lowercase(), cleanName(it.name)) }
-        return InboundMms(head.key, dir, address, participants, row.subject, truncate(text), row.subId?.takeIf { it >= 0 }, head.dateMs,
+            .map { StoredPart(it.id, contentType(it.contentType!!), cleanName(it.name)) }
+        return InboundMms(head.key, dir, address, participants, row.subject?.let { truncate(it, MAX_SUBJECT_CHARS) }, truncate(text), row.subId?.takeIf { it >= 0 }, head.dateMs,
             head.mId?.takeIf { it.isNotEmpty() }?.take(128), head.id, media)
     }
+
+    /** The part's media type without parameters, lower case; an implausibly long one becomes octet-stream (the server sniffs the bytes anyway). */
+    fun contentType(raw: String): String = raw.substringBefore(';').trim().lowercase().let { if (it.length > MAX_CONTENT_TYPE_CHARS) "application/octet-stream" else it }
 
     private fun base(p: MmsPartMeta) = p.contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
     private fun isText(p: MmsPartMeta) = base(p) == "text/plain"

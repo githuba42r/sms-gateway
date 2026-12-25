@@ -66,6 +66,14 @@ class MmsMapperTest {
         assertNull(MmsMapper.decodeSubject("  ", 106)); assertNull(MmsMapper.decodeSubject(null, 106))
     }
 
+    @Test fun subjectAndContentTypeStayWithinTheServersLimits() {
+        // server: received subject <= 200 chars, part content_type <= 100 chars (else 422 and the whole MMS is parked)
+        val m = MmsMapper.assemble(mmsRow(5, 1, media = listOf(Triple(501L, "image/" + "x".repeat(120), "a.bin"), Triple(502L, "IMAGE/PNG; name=a.png", "a.png")),
+            subject = "s".repeat(250)), own)
+        assertEquals(MmsMapper.MAX_SUBJECT_CHARS, m.subject!!.length)
+        assertEquals(listOf("application/octet-stream", "image/png"), m.parts.map { it.contentType })
+    }
+
     @Test fun sameNumberIgnoresFormattingAndCountryPrefix() {
         assertTrue(MmsMapper.sameNumber("+61 499 999 999", "0499999999")); assertTrue(MmsMapper.sameNumber("+61499999999", "61499999999"))
         assertFalse(MmsMapper.sameNumber("+61499999999", "+61499999998")); assertTrue(MmsMapper.sameNumber("ab@x.com", "AB@x.com"))

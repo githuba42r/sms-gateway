@@ -90,6 +90,11 @@ test("error and reason wording", () => {
   assert.strictEqual(A.sendErrorText("empty_text"), null);
   assert.strictEqual(A.reasonText("mms_error_data_disabled"), "Mobile data is off on the phone: MMS needs mobile data");
   assert.strictEqual(A.reasonText("mms_rejected_132"), "The carrier rejected the MMS (status 132)");
+  // every MMS reason the phone reports has a sentence (the phone may send other codes: those fall back to the code's words)
+  const C = JSON.parse(require("fs").readFileSync(require("path").join(__dirname, "../../../../docs/test-vectors-mms.json"), "utf8")).contract;
+  for (const r of C.report.failed_reasons.filter((x) => /^(mms_|attachment_|interrupted_|encode_|too_many_|invalid_job)/.test(x) && x !== "mms_error_77")) {
+    assert.ok(A.reasonText(r), r);
+  }
   assert.strictEqual(A.reasonText("no_service"), "");
 });
 

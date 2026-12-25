@@ -1179,6 +1179,14 @@ MMS jobs is the job's own Sent copy: not stored, counted in `matched`, `[]`. A p
 `MMS_MAX_MESSAGE_BYTES` for the message, is never requested (shown as not available). A new MMS fires `message.new` and (inbound)
 `message.received` at once; `message.updated` follows when its last part arrived.
 
+**Phone contract.** The exact request bodies the Android app sends (heartbeat/register `caps` and `sims[].mms_max_bytes`, the
+MMS metadata batch, part PUT and `/missing`, the MMS report with `mms_message_id` and its failure reasons) and the responses it
+parses (`parts_needed`, part status codes, the MMS manifest) are pinned in `docs/test-vectors-mms.json` (`contract`), asserted on
+both sides: `server/tests/mms/test_android_contract.py` and `android/.../mms/MmsContractTest.kt`. A job's `reason` is free text (at
+most 200 characters), never an allow-list: the phone also reports `mms_disabled` (its Beta switch is off), `encode_failed`,
+`mms_unsupported`, `invalid_job`, `mms_error_<name>` and `mms_rejected_<status>`. The phone cuts a received subject to 200
+characters and sends an implausible (over 100 characters) part type as `application/octet-stream`.
+
 ### `PUT /api/v1/device/messages/{device_msg_id}/parts/{ordinal}`
 
 Upload one part. **device** (signed: the body's SHA-256 is in the signature string, so the signature authenticates the bytes).

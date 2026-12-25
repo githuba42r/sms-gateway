@@ -460,5 +460,260 @@
       "family": "unknown",
       "content_type": "application/octet-stream"
     }
-  ]
+  ],
+  "contract": {
+    "about": "Exact wire shapes between the Android app and the server (spec 3.5). Kotlin MmsContractTest asserts the phone builds these request bodies (JSON equality) and parses these responses; the server's tests/mms/test_android_contract.py replays the same requests against the real app and asserts these responses. Signature strings: METHOD|path|sha256hex(body)|unix seconds.",
+    "constants": {
+      "fallback_limit_bytes": 307200,
+      "pdu_overhead_bytes": 2048,
+      "max_part_bytes": 8388608,
+      "max_message_bytes": 16777216,
+      "max_parts": 20,
+      "max_mms_message_id_chars": 128,
+      "max_reason_chars": 200,
+      "thumb_max_bytes": 65536
+    },
+    "heartbeat": {
+      "body": {
+        "battery": 50,
+        "network": "wifi",
+        "app_version": "1.2.3",
+        "unrestricted_battery": true,
+        "interval_s": 3600,
+        "sims": [
+          {
+            "subscription_id": 1,
+            "number": "+61400000009",
+            "label": "SIM 1",
+            "mms_max_bytes": 307200
+          },
+          {
+            "subscription_id": 2,
+            "number": "",
+            "label": null
+          }
+        ],
+        "caps": [
+          "mms_recv",
+          "mms_send"
+        ]
+      },
+      "caps_after": [
+        "mms_recv",
+        "mms_send"
+      ],
+      "sims_after": {
+        "1": 307200,
+        "2": null
+      },
+      "body_no_caps_granted": {
+        "network": "wifi",
+        "app_version": "1.2.3",
+        "unrestricted_battery": false,
+        "interval_s": 3600,
+        "caps": []
+      },
+      "caps_after_no_caps_granted": []
+    },
+    "register": {
+      "caps": [
+        "mms_recv"
+      ],
+      "sims": [
+        {
+          "subscription_id": 1,
+          "number": "+61400000009",
+          "mms_max_bytes": 500000
+        }
+      ]
+    },
+    "mms_upload": {
+      "body": {
+        "messages": [
+          {
+            "device_msg_id": "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+            "direction": "in",
+            "address": "+61412345678",
+            "body": "Here it is",
+            "sim_subscription_id": 1,
+            "ts_ms": 1766657700000,
+            "kind": "mms",
+            "subject": "The spot",
+            "participants": [
+              "+61433333333"
+            ],
+            "mms_message_id": "<ABC123@mmsc.example>",
+            "parts": [
+              {
+                "ordinal": 0,
+                "content_type": "image/jpeg",
+                "size": 86,
+                "name": "IMG_1.jpg",
+                "role": "content"
+              },
+              {
+                "ordinal": 1,
+                "content_type": "text/x-vcard",
+                "size": 49,
+                "name": "Ann Lee.vcf",
+                "role": "content"
+              },
+              {
+                "ordinal": 2,
+                "content_type": "image/jpeg",
+                "size": 35,
+                "role": "thumb",
+                "thumb_of": 0
+              }
+            ]
+          },
+          {
+            "device_msg_id": "926d73f646e17d6ff8bc5a4f31676b62efc79cd715b3878466139bdac1d920b5",
+            "direction": "out",
+            "address": "+61412345678",
+            "body": "",
+            "sim_subscription_id": null,
+            "ts_ms": 1766657701000,
+            "kind": "mms",
+            "mms_message_id": "<ABC123@mmsc.example>",
+            "parts": []
+          }
+        ]
+      },
+      "response": {
+        "acked": [
+          "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+          "926d73f646e17d6ff8bc5a4f31676b62efc79cd715b3878466139bdac1d920b5"
+        ],
+        "duplicates": 0,
+        "matched": 0,
+        "stored": 2,
+        "parts_needed": {
+          "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22": [
+            0,
+            1,
+            2
+          ],
+          "926d73f646e17d6ff8bc5a4f31676b62efc79cd715b3878466139bdac1d920b5": []
+        }
+      },
+      "response_again": {
+        "acked": [
+          "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+          "926d73f646e17d6ff8bc5a4f31676b62efc79cd715b3878466139bdac1d920b5"
+        ],
+        "duplicates": 2,
+        "matched": 0,
+        "stored": 0,
+        "parts_needed": {
+          "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22": [
+            0,
+            1,
+            2
+          ],
+          "926d73f646e17d6ff8bc5a4f31676b62efc79cd715b3878466139bdac1d920b5": []
+        }
+      }
+    },
+    "part_put": {
+      "device_msg_id": "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+      "ordinal": 0,
+      "body_hex": "ffd8ffe000104a46494600010100000100010000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fffd9",
+      "sha256": "7038c303e5a32f8fcf9f9c3cc58137eb9418dac2bb187a0f5be0300cb653a085",
+      "path": "/api/v1/device/messages/4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22/parts/0",
+      "response": {
+        "stored": true
+      },
+      "response_again": {
+        "duplicate": true
+      }
+    },
+    "thumb_put": {
+      "device_msg_id": "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+      "ordinal": 2,
+      "body_hex": "ffd8ffe000104a4649460001010000000000000000000000000000000000000000ffd9",
+      "path": "/api/v1/device/messages/4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22/parts/2",
+      "response": {
+        "stored": true
+      }
+    },
+    "part_missing": {
+      "device_msg_id": "4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22",
+      "ordinal": 1,
+      "path": "/api/v1/device/messages/4576c3b252c3316107fcbbce44586eb9de61dba24178d10fd83e24afc27e0b22/parts/1/missing",
+      "response": {
+        "missing": true
+      }
+    },
+    "part_status": {
+      "deleted": 410,
+      "unknown_message": 404,
+      "size_mismatch": 422,
+      "quota_exceeded": 507
+    },
+    "manifest": {
+      "keys": [
+        "attachments",
+        "challenge",
+        "job_id",
+        "kind",
+        "lease_expires",
+        "sim_subscription_id",
+        "subject",
+        "text",
+        "to"
+      ],
+      "attachment_keys": [
+        "content_type",
+        "id",
+        "name",
+        "sha256",
+        "size"
+      ],
+      "example": {
+        "attachments": [
+          {
+            "content_type": "image/jpeg",
+            "id": "0123456789abcdef0123456789abcdef",
+            "name": "beach.jpg",
+            "sha256": "7038c303e5a32f8fcf9f9c3cc58137eb9418dac2bb187a0f5be0300cb653a085",
+            "size": 86
+          }
+        ],
+        "challenge": "8rjWW7TP5EET3JwRCl+OEQ==",
+        "job_id": "c8152a97911149bea8b19f51e7a9bc78",
+        "kind": "mms",
+        "lease_expires": 1798175866,
+        "sim_subscription_id": 1,
+        "subject": null,
+        "text": "",
+        "to": "+61412345678"
+      }
+    },
+    "report": {
+      "sent": {
+        "state": "sent",
+        "mms_message_id": "<sent1@mmsc.example>"
+      },
+      "failed_reasons": [
+        "mms_disabled",
+        "mms_too_large",
+        "attachment_download_failed",
+        "interrupted_before_send",
+        "too_many_attachments",
+        "encode_failed",
+        "mms_unsupported",
+        "invalid_job",
+        "empty_text",
+        "invalid_number",
+        "permission_denied",
+        "invalid_subscription",
+        "send_exception",
+        "mms_error_data_disabled",
+        "mms_error_unspecified",
+        "mms_error_77",
+        "mms_rejected_132"
+      ]
+    }
+  }
 }

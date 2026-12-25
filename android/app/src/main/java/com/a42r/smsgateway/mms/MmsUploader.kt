@@ -145,7 +145,7 @@ class MmsUploader(
                 }
             }
         }
-        val item = MmsUploadItem(row.key, row.direction, row.address, row.body, row.subId, row.tsMs, row.subject, store.participants(row), row.mmsMessageId, decls)
+        val item = MmsUploadItem(row.key, row.direction, row.address, row.body, row.subId, row.tsMs, row.subject?.let { MmsMapper.truncate(it, MmsMapper.MAX_SUBJECT_CHARS) }, store.participants(row), row.mmsMessageId, decls)
         return Prepared(row, item, content, thumbBytes)
     }
 
