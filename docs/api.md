@@ -898,8 +898,8 @@ the TOTP code (an approval with `uv=false` on a two-factor account).
 **Identifier.** One string: containing `@` it is an email (matched case-insensitively against the account email);
 otherwise a phone number in any format, normalised with `DEFAULT_REGION` to E.164 and matched against the account's
 [mobile number](#get-apiv1accountmobile) **and** the SIM numbers its non-revoked devices report. It must resolve to
-**exactly one** account; zero or several are a no-match. Only an active local `user` account (with a password; Google-only
-accounts do not match), not suspended, under 10 rings per hour, with at least one *ringable* phone (status `active`, push
+**exactly one** account; zero or several are a no-match. Only an active `user` account (local or Google-linked; administrators and
+accounts that are not `active` do not match), not suspended, under 10 rings per hour, with at least one *ringable* phone (status `active`, push
 token and key, capability `phone_auth`; at most 5 ring) gets a real request. **Every other case gets the identical answer**
 through a *phantom* request that can only expire: the response never says whether an account or a phone exists, and the
 FCM ring is sent from a background executor, never inside the request.

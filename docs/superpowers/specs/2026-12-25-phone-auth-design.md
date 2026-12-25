@@ -60,7 +60,7 @@ Fixed context (from the existing design and code; not reopened here):
 | D1 | Identifier | One text field, "Email or mobile number". If it contains `@` it is an email (`normalise_email`, match `accounts.email_norm`). Otherwise it is parsed with `phonenumbers` + `DEFAULT_REGION` into E.164 and matched against (a) `accounts.mobile` and (b) the `sims.number` of the account's **non-removed devices** (any status except revoked, so a phone that is briefly offline still identifies its account). |
 | D2 | Match rule | The identifier must resolve to **exactly one account**. Zero matches, or more than one account (the same SIM on two accounts, or A's mobile field equal to B's SIM), is a **no-match**. A no-match takes the phantom path (D6). |
 | D3 | Who can be rung | The account is `role=user` and `status=active`, phone sign-in is not suspended for it, and it is under the hourly ring cap. It has ≥ 1 *ringable* device: `status=active`, not blocked, FCM token + push key present, and heartbeat cap `phone_auth` (the app's "Approve sign-ins on this phone" is on). At most 5 devices are rung. Anything else is a phantom. |
-| D4 | Google/Firebase mode | Phone sign-in works on any server for accounts that have a local password. Google-linked accounts (`external_id` set, no password) are not matched in this release, because their identity belongs to Google. |
+| D4 | Google/Firebase mode | **Revised (task 70, user ruling):** "the auth is for existing accounts only with already registered devices: the email address or the mobile attached to an existing account." Phone sign-in works for any existing active `user` account with a ringable phone, **including Google-linked accounts** (`external_id` set, no local password): they have an email, so identifier resolution works. Approval on the phone is the whole sign-in for them (they have no local TOTP; `uv=false` does not ask for a code). `complete` creates the same cookie session as a Google sign-in. Admins stay excluded, as do accounts not `active` (invited-but-unclaimed, pending, disabled). Setting the account mobile number still needs a password re-auth, so a Google-only account identifies by email or by a SIM number its phone reports. |
 | D5 | Storage of numbers | `accounts.mobile` is new, optional, E.164, envelope-encrypted (`mobile_enc`) and set on Account security. SIM numbers are already encrypted (`sims.number_enc`). Both get a **server-wide HMAC lookup index** (`login_bidx`, key `HKDF(master_key, "smsgw|login-bidx")`). It is server-wide because sign-in must find the account before it knows it. `accounts.mobile` is unique per server. SIM indexes are not unique (two accounts can report one SIM; D2 handles it). |
 | D6 | Enumeration | `start` always answers `200` with the same shape and the same database work. A no-match or a non-ringable account stores a **phantom** request (`account_id` NULL), which can only end as `expired`. The FCM ring runs on a background executor, never inside the request. Invalid syntax (`422`) depends only on the string. |
 | D7 | Number matching | The server picks the correct number (10-99) and sends it in the push. The browser shows it as "Sign-in pending: **47**". The phone adds two **distinct random decoys** (10-99, ≠ the correct number), shuffles the three and shows them. A wrong pick is a **refusal**. |
@@ -79,7 +79,7 @@ Fixed context (from the existing design and code; not reopened here):
 | D20 | Login page | Tabs: **Phone** (default when enabled) and **Password** (username/password **and** Google). When disabled, the page is as today, with no tabs and Google below the form. |
 | D21 | Phone opt-in | App setting **"Approve sign-ins on this phone"**. It is **on by default** after the user's rule "existing accounts with already registered devices" (Q1). The app advertises `phone_auth` in the heartbeat `caps` while it is on. Turning it off removes the cap at the next heartbeat (sent at once). |
 | D22 | Several phones | All targets ring with their own `st`. **The first decision wins** (CAS). The others get `auth_resolved` and cancel. A late one gets `409 already_decided`. |
-| D23 | Out of scope | "Remember this browser", GeoIP, passkeys, phone sign-in for Google-linked or admin accounts, and password reset by phone. |
+| D23 | Out of scope | "Remember this browser", GeoIP, passkeys, phone sign-in for admin accounts, and password reset by phone. |
 | D24 | Migration | **`0016_phone_signin`** (re-chained on merge, as MMS D19). |
 
 ---
@@ -444,7 +444,7 @@ the master key does (the E.164 space is small), as for every blind index. This i
   - Identifiers: email; account mobile; SIM number (local format and E.164); a SIM number on two accounts; mobile on A equal to a SIM
     on B; a SIM of a revoked device; invalid.
   - Account cases: active user with a ringable phone; no phone; phone without `phone_auth`; blocked device; admin; pending; invited;
-    disabled; Google-linked; suspended; over the ring cap; nonexistent.
+    disabled; Google-linked (rings, completes); invited-unclaimed; suspended; over the ring cap; nonexistent.
   - Assert the identical status, keys and types. A ring happens only for "exactly one account and ringable", and only on the
     executor (a fake FCM records the thread).
 - *Push*: the `auth` payload fields and size; a fresh `push_id` per ring and resend; the same `st` on resend; a byte-identical seal
@@ -536,7 +536,7 @@ S0 lands first (the contract). A and E build against it with fakes, then integra
 ## 12. Later
 
 SSE for the waiting page. GeoIP on the phone. Passkeys. An admin policy "require user verification". A recent-requests list.
-Verifying `accounts.mobile` by SMS. Google-linked accounts. Persistent limiter for multi-replica.
+Verifying `accounts.mobile` by SMS. A Google-account mobile field (needs a re-auth other than a password). Persistent limiter for multi-replica.
 
 ## 13. Open questions
 

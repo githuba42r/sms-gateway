@@ -228,8 +228,6 @@ class PhoneAuthService:
         devices = self._r.devices.list_for_account(acct.id if acct is not None else "0" * 32)   # same work either way
         if acct is None or acct.role != "user" or acct.status != "active":
             return []
-        if not acct.password_hash or not self._tf.is_local(acct):           # D4: Google-only accounts are not matched
-            return []
         if acct.phone_auth_suspended_until and acct.phone_auth_suspended_until > now:
             return []
         rings, _ = self._r.login_requests.count_recent(acct.id, now - 3600)

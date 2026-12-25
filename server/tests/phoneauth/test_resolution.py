@@ -60,6 +60,9 @@ def _scenario(w, name):
         repos.devices.update_status(ph.dev.device_id, "blocked")
     elif name in ("pending", "invited", "disabled"):
         repos.accounts.set_status(acct.id, name)
+    elif name == "unclaimed":      # password-less, invited and never claimed: status is not active
+        _sql(w, s.accounts, s.accounts.c.id == acct.id, password_hash=None)
+        repos.accounts.set_status(acct.id, "invited")
     elif name == "google":
         _sql(w, s.accounts, s.accounts.c.id == acct.id, external_id="google-uid-1", password_hash=None)
     elif name == "suspended":
@@ -73,7 +76,8 @@ def _scenario(w, name):
 
 
 CASES = ["ringable", "nophone", "nocap", "blocked", "admin", "pending", "invited", "disabled", "google", "suspended",
-         "overcap", "nonexistent"]
+         "overcap", "nonexistent", "unclaimed"]
+RINGS = {"ringable", "google"}          # D4 (task 70): a Google-linked active user rings like a local one
 
 
 def test_resolution_matrix_answers_identically_and_rings_only_when_ringable(w):
@@ -87,9 +91,9 @@ def test_resolution_matrix_answers_identically_and_rings_only_when_ringable(w):
         shapes[name] = _shape(r)
         after = _auth_rings(w)
         rang = len(after) - before
-        assert rang == (1 if name == "ringable" else 0), name
+        assert rang == (1 if name in RINGS else 0), name
         req = w.ns.repos.login_requests.get(r.json["request_id"])
-        assert (req.account_id is not None) == (name == "ringable"), name
+        assert (req.account_id is not None) == (name in RINGS), name
     assert len(set(shapes.values())) == 1, shapes
     assert all(t.startswith("smsgw-phoneauth") for t in w.fcm.threads), set(w.fcm.threads)   # never in the request
 
@@ -189,3 +193,20 @@ def test_timing_shape_existing_vs_absent(w):
     w.wait()
     diff = abs(statistics.median(real) - statistics.median(absent))
     assert diff < 0.005, (statistics.median(real), statistics.median(absent))
+
+
+def test_google_linked_account_rings_and_completes(w):
+    """Task 70: a Google-linked active user (no local password) signs in by phone; approval alone is enough."""
+    _, _, ph = w.user("gina", "gina@example.com")
+    acct = w.ns.repos.accounts.by_username("gina")
+    _sql(w, s.accounts, s.accounts.c.id == acct.id, external_id="google-uid-9", password_hash=None)
+    b = w.browser()
+    assert b.start("gina@example.com").status_code == 200
+    ring = ph.last_auth()
+    assert ring["aid"] == acct.id
+    assert ph.decide(ring, uv=False).json == {"status": "approved"}
+    r = b.complete()
+    assert r.status_code == 200, r.json
+    assert r.json["account"]["username"] == "gina" and r.json["csrf_token"]
+    with b.c.session_transaction() as sess:
+        assert sess["account_id"] == acct.id and sess["amr"] == "phone"
