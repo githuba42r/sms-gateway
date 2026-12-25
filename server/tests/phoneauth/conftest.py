@@ -104,7 +104,7 @@ class PhoneWorld:
         extra = {}
         url = os.environ.get("TEST_DATABASE_URL")
         if url:
-            from conftest import _reset
+            from dbreset import _reset
             from smsgw.db.engine import make_engine
             eng = make_engine(url)
             _reset(eng)

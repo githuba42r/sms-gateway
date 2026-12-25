@@ -8,14 +8,7 @@ from smsgw.db.schema import metadata
 from smsgw.db.sql_repos import build_repos
 
 
-def _reset(engine):
-    with engine.begin() as c:
-        if engine.dialect.name == "mysql":
-            c.execute(text("SET FOREIGN_KEY_CHECKS=0"))
-        metadata.drop_all(c)
-        c.execute(text("DROP TABLE IF EXISTS alembic_version"))
-        if engine.dialect.name == "mysql":
-            c.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+from dbreset import _reset  # noqa: E402  (shared with the contacts / phoneauth conftests)
 
 
 @pytest.fixture

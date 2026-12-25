@@ -23,7 +23,7 @@ class World:
         extra = {}
         url = os.environ.get("TEST_DATABASE_URL")
         if url:          # run the API tests against PostgreSQL / MariaDB too
-            from conftest import _reset
+            from dbreset import _reset
             from smsgw.db.engine import make_engine
             eng = make_engine(url)
             _reset(eng)

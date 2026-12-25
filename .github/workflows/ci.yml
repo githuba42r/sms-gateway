@@ -34,7 +34,7 @@ jobs:
           --health-cmd "mysqladmin ping -ptest" --health-interval 5s
           --health-timeout 5s --health-retries 20
     env:
-      TEST_DATABASE_URL: ${{ matrix.db == 'sqlite' && 'sqlite://' || matrix.db == 'postgres' && 'postgresql+psycopg://postgres:test@localhost:5432/smsgw' || 'mysql+pymysql://root:test@localhost:3306/smsgw' }}
+      TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:test@localhost:5432/smsgw' || matrix.db == 'mysql' && 'mysql+pymysql://root:test@localhost:3306/smsgw' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -145,7 +145,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - if: ${{ hashFiles('android/gradlew') != '' }}
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
       - if: ${{ hashFiles('android/gradlew') != '' }}
         uses: gradle/actions/setup-gradle@v4
       - if: ${{ hashFiles('android/gradlew') != '' }}
