@@ -13,7 +13,7 @@ from .sql_jobs import SqlJobRepo
 from .sql_messages import SqlMessageRepo
 from .sql_numbers import SqlNumberNoticeRepo
 from .sql_phoneauth import SqlLoginRequestRepo
-from .sql_webhooks import SqlPairingRepo, SqlTokenRepo, SqlWebhookRepo
+from .sql_webhooks import SqlOAuthCodeRepo, SqlPairingRepo, SqlTokenRepo, SqlWebhookRepo
 
 
 def build_repos(engine: Engine) -> Repos:
@@ -24,5 +24,5 @@ def build_repos(engine: Engine) -> Repos:
         account_tokens=SqlAccountTokenRepo(engine), outbox=SqlOutboxRepo(engine), audit=SqlAuditRepo(engine),
         contacts=SqlContactRepo(engine), contact_book=SqlContactBookRepo(engine),
         attachments=SqlAttachmentRepo(engine), blobs=SqlBlobStore(engine), login_requests=SqlLoginRequestRepo(engine),
-        number_notices=SqlNumberNoticeRepo(engine),
+        number_notices=SqlNumberNoticeRepo(engine), oauth_codes=SqlOAuthCodeRepo(engine),
     )

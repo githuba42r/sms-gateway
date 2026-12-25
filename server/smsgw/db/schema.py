@@ -317,6 +317,27 @@ api_tokens = Table(
     Column("label", String(150)),
     Column("revoked", Boolean, nullable=False, server_default=false()),
     Column("created_ts", BigInteger, nullable=False),
+    # extension OAuth (0020): the public key (65-byte P-256 point, base64url) every request with this token must be signed with;
+    # NULL = an unbound token. ``kind``: api (scripts, the web form) | extension (OAuth / phone sign-in, route allow-list)
+    Column("bound_key", String(128)),
+    Column("kind", String(10), nullable=False, server_default="api"),
+)
+
+# extension OAuth (0020): one-time authorization codes (SHA-256 only, 60 s, single use). The OAuth ``state`` is never stored.
+oauth_codes = Table(
+    "oauth_codes", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("code_hash", String(64), nullable=False, unique=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False, index=True),
+    Column("code_challenge", String(64), nullable=False),
+    Column("key_thumbprint", String(64), nullable=False),
+    Column("redirect_uri", String(255), nullable=False),
+    Column("label", String(40)),
+    Column("scopes", String(32), nullable=False),
+    Column("expires_ts", BigInteger, nullable=False),
+    Column("used_ts", BigInteger),
+    Column("token_id", _ID),           # the token this code produced (no FK: a code-reuse revokes it by id)
+    Column("created_ts", BigInteger, nullable=False, index=True),
 )
 
 pairing_tokens = Table(
