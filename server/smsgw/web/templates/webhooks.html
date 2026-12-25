@@ -9,7 +9,7 @@
 <form id="hook-form">
   <label>URL (https) <input name="url" type="url" required placeholder="https://example.com/hook"></label>
   <fieldset><legend>Events</legend><div id="events" class="checks"></div></fieldset>
-  <label>Template (optional JSON; placeholders such as {{ '{{' }}text{{ '}}' }}) <textarea name="template" rows="3"></textarea></label>
+  <label>Template (optional JSON; placeholders: {{ '{{' }}from{{ '}}' }} {{ '{{' }}to{{ '}}' }} {{ '{{' }}text{{ '}}' }} {{ '{{' }}device{{ '}}' }} {{ '{{' }}event{{ '}}' }} {{ '{{' }}sim{{ '}}' }} {{ '{{' }}attachment_count{{ '}}' }}) <textarea name="template" rows="3"></textarea></label>
   <div class="row">
     <label>Only for device <select name="device" id="hook-device"><option value="">Any device</option></select></label>
     <label>Only for SIM number (optional) <input name="sim_number" placeholder="+61400000000" autocomplete="off"></label>

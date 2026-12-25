@@ -376,6 +376,12 @@
 
   // Redraw only when something drawn changed. keepFrom: "bottom" keeps the view pinned to the newest message when it was there
   // (or on the first draw); "earlier" keeps the same messages in view after older ones were put above them.
+  function reconcile(parent, want) {
+    var keep = new Set(want);
+    Array.prototype.slice.call(parent.childNodes).forEach(function (n) { if (!keep.has(n)) { parent.removeChild(n); } });
+    var cur = parent.firstChild;
+    want.forEach(function (n) { if (n === cur) { cur = cur.nextSibling; } else { parent.insertBefore(n, cur); } });
+  }
   function render(mode) {
     var s = number + "|" + M.signature(entries);
     $("thread-empty").hidden = entries.length > 0;
@@ -387,11 +393,21 @@
     var oldHeight = scrollEl.scrollHeight, mark = focusMark(threadEl, "li.msg", "data-id");
     var newest = entries.length ? entries[entries.length - 1].id : null;
     sig = s;
-    SG.clear(threadEl);
+    // Reconcile instead of rebuilding: a bubble whose own signature is unchanged keeps its DOM node, so a playing <video> or
+    // <audio> (and a decoded image, a text selection) survives a refresh. Reused nodes are never re-inserted (a media element
+    // that is removed from the document pauses), only new ones are put between them.
+    var have = {};
+    Array.prototype.forEach.call(threadEl.querySelectorAll("li.msg"), function (li) { have[li.getAttribute("data-id")] = li; });
+    var want = [];
     M.groupByDay(entries, Date.now()).forEach(function (g) {
-      threadEl.appendChild(SG.el("li", { class: "day-head" }, SG.el("h3", { text: g.label })));
-      g.items.forEach(function (m) { threadEl.appendChild(bubble(m)); });
+      want.push(SG.el("li", { class: "day-head" }, SG.el("h3", { text: g.label })));
+      g.items.forEach(function (m) {
+        var k = M.entrySignature(m), li = have[m.id];
+        if (!li || li.sgSig !== k) { li = bubble(m); li.sgSig = k; }
+        want.push(li);
+      });
     });
+    reconcile(threadEl, want);
     marked();
     focusBack(threadEl, "li.msg", "data-id", mark);
     if (mode === "earlier") { scrollEl.scrollTop += scrollEl.scrollHeight - oldHeight; }

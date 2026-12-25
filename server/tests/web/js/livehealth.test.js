@@ -287,3 +287,24 @@ test("hostOf gives host[:port] only, what the app's Server host field takes", ()
   assert.strictEqual(P.hostOf(" sms.example.com "), "sms.example.com");
   assert.strictEqual(P.hostOf(""), "");
 });
+
+// L1 (task 72): a tab hidden for 60 s closes its stream; becoming visible reopens it from the last id and asks pages to resync.
+test("watchVisibility: hidden 60 s closes the stream, visible reopens with last id and a resync", () => {
+  const w = world();
+  const s = E.createStream({ url: "/e", factory: (u) => { const src = { url: u, closed: false, ls: {}, addEventListener(t, f) { (this.ls[t] = this.ls[t] || []).push(f); }, close() { this.closed = true; } }; w.sources.push(src); return src; }, timers: w.timers, now: w.clock, random: () => 0 });
+  const resyncs = []; s.on("resync", () => resyncs.push(1)); s.on("message.new", () => {});
+  s.start();
+  const first = w.sources[0]; first.onopen();
+  first.ls["message.new"][0]({ lastEventId: "42", data: "{}" });
+  const doc = { hidden: false, l: [], addEventListener(t, f) { this.l.push(f); }, removeEventListener(t, f) { this.l = this.l.filter((x) => x !== f); }, flip(h) { this.hidden = h; this.l.forEach((f) => f()); } };
+  const detach = E.watchVisibility(s, doc, 60000, w.timers);
+  const tick = (ms) => { for (let i = 0; i < ms / 5000; i++) { w.advance(5000); (first.ls.ping || []).forEach((f) => f()); } };   // the server pings every 10 s
+  doc.flip(true); tick(55000); assert.strictEqual(first.closed, false);
+  doc.flip(false); tick(5000); assert.strictEqual(first.closed, false, "a short hide never closes it");
+  doc.flip(true); tick(60000); assert.strictEqual(first.closed, true); assert.strictEqual(s.state(), "idle");
+  assert.strictEqual(w.sources.length, 1, "no reconnect while suspended");
+  doc.flip(false);
+  assert.strictEqual(w.sources.length, 2); assert.ok(/last_event_id=42|Last-Event/i.test(w.sources[1].url) || w.sources[1].url.includes("42"));
+  w.sources[1].onopen(); assert.strictEqual(resyncs.length, 1);
+  detach(); assert.strictEqual(doc.l.length, 0);
+});

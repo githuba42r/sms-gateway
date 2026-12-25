@@ -83,6 +83,7 @@
     var timers = o.timers || { setTimeout: function (f, d) { return setTimeout(f, d); }, clearTimeout: function (h) { clearTimeout(h); } };
     var now = o.now || function () { return Date.now(); };
     var handlers = {}, stateFns = [], src = null, state = "idle", lastId = null, attempt = 0, retryHandle = null;
+    var resyncOnOpen = false;
     var running = false, everOpen = false, wasDown = false, lastEventTs = null, connectTs = 0, watchHandle = null;
 
     function setState(s) {
@@ -131,7 +132,7 @@
         var reconnected = everOpen && wasDown;
         everOpen = true; wasDown = false;
         setState("open");
-        if (reconnected && !lastId) { dispatch("resync", {}, null); }
+        if ((reconnected && !lastId) || resyncOnOpen) { resyncOnOpen = false; dispatch("resync", {}, null); }
       };
       s.onerror = function () { if (s === src) { fail(); } };
     }
@@ -159,6 +160,11 @@
         if (src) { try { src.close(); } catch (e) { /* ignore */ } src = null; }
         setState("idle");
       },
+      // A hidden tab gives its connection back (the server allows few streams per account): suspend() closes it quietly, resume()
+      // reopens it from the last event id and tells the pages to resync, as events may have been missed meanwhile.
+      suspend: function () { if (!running) { return; } this.stop(); resyncOnOpen = true; },
+      resume: function () { if (running) { return; } this.start(); },
+      suspended: function () { return !running && resyncOnOpen; },
       state: function () { return state; },
       healthy: function () { return state === "open" && lastEventTs !== null && now() - lastEventTs < HEALTHY_MS; },
       lastEventTs: function () { return lastEventTs; },
@@ -167,7 +173,20 @@
     };
   }
 
-  var api = { createStream: createStream, parse: parse, parseData: parseData, backoff: backoff, withLastId: withLastId,
+  // Close `stream` after the tab has been hidden for hiddenMs; reopen it when the tab is visible again. Returns detach().
+  function watchVisibility(stream, doc, hiddenMs, timers) {
+    var t = timers || { setTimeout: function (f, d) { return setTimeout(f, d); }, clearTimeout: function (h) { clearTimeout(h); } };
+    var handle = null;
+    function onChange() {
+      if (handle !== null) { t.clearTimeout(handle); handle = null; }
+      if (doc.hidden) { handle = t.setTimeout(function () { handle = null; if (doc.hidden) { stream.suspend(); } }, hiddenMs); }
+      else if (stream.suspended()) { stream.resume(); }
+    }
+    doc.addEventListener("visibilitychange", onChange);
+    return function detach() { doc.removeEventListener("visibilitychange", onChange); if (handle !== null) { t.clearTimeout(handle); handle = null; } };
+  }
+
+  var api = { watchVisibility: watchVisibility, createStream: createStream, parse: parse, parseData: parseData, backoff: backoff, withLastId: withLastId,
               debounce: debounce, pollInterval: pollInterval, pollDue: pollDue, MIN_MS: MIN_MS, MAX_MS: MAX_MS, CLOSED: CLOSED,
               HEALTHY_MS: HEALTHY_MS, SILENT_MS: SILENT_MS };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGEvents = api; }

@@ -181,3 +181,10 @@ test("stars: request, local toggle, signature, delete copy says so", () => {
   assert.ok(M.deleteCopy({ starred: true }).startsWith("This message is starred. "));
   assert.ok(M.deleteCopy({ starred: true }).endsWith(M.DELETE_COPY));
 });
+
+test("entrySignature: per-entry, changes with state or star, not with its neighbours (task 72 media-preserving redraw)", () => {
+  const a = { id: "a", direction: "in", body: "x", ts_ms: 1 }, b = { id: "b", direction: "in", body: "y", ts_ms: 2 };
+  assert.strictEqual(M.entrySignature(a), M.entrySignature(Object.assign({}, a)));
+  assert.notStrictEqual(M.entrySignature(a), M.entrySignature(Object.assign({}, a, { starred: true })));
+  assert.strictEqual(M.signature([a, b]), M.entrySignature(a) + "," + M.entrySignature(b));
+});

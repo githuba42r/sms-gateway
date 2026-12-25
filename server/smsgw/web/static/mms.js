@@ -89,13 +89,15 @@
   function dispatch(a, d) { d = d || cur; d.chips = A.reduce(d.chips, a); if (d === cur) { render(); } }
 
   // ---- fitting + upload ----
+  var csrfTok = null;      // one token for all uploads and thumbnails of the page; dropped when the server refuses it
   function csrf() {
-    return SG.api("GET", "/api/v1/auth/csrf").then(function (r) { return r.ok && r.data ? r.data.csrf_token : null; });
+    if (csrfTok) { return Promise.resolve(csrfTok); }
+    return SG.api("GET", "/api/v1/auth/csrf").then(function (r) { csrfTok = r.ok && r.data ? r.data.csrf_token : null; return csrfTok; });
   }
-  function upload(d, blob, type, name, thumbOf, onProgress) {
+  function upload(d, blob, type, name, thumbOf, onProgress, retried) {
     return csrf().then(function (tok) {
       return new Promise(function (resolve) {
-        var x = new XMLHttpRequest();
+        var x = new XMLHttpRequest(), dr = d;
         x.open("POST", "/api/v1/attachments" + (thumbOf ? "?thumb_of=" + encodeURIComponent(thumbOf) : ""));
         x.setRequestHeader("Content-Type", type);
         if (tok) { x.setRequestHeader("X-CSRF-Token", tok); }
@@ -104,6 +106,12 @@
         x.onload = function () {
           var d = null;
           try { d = JSON.parse(x.responseText); } catch (e) { d = null; }
+          if (x.status === 401) { window.location.href = "/login"; }        // the session ended: sign in again (like api.js)
+          if (x.status === 403 && !retried && d && /CSRF/i.test(d.error || "")) {   // stale token: fetch a fresh one, retry once
+            csrfTok = null;
+            resolve(upload(dr, blob, type, name, thumbOf, onProgress, true));
+            return;
+          }
           resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, data: d, xhr: x });
         };
         x.onerror = function () { resolve({ status: 0, ok: false, data: null }); };
@@ -427,6 +435,9 @@
 
   // Drops every staged file (and its server copy): the Contacts popover was closed without sending.
   function discard() { cur.chips.slice().forEach(function (c) { remove(c.key, false); }); if (cur.subjectOpen) { clearAll(); } }
+
+  // L3: leaving the page with staged (or uploading) attachments would silently drop them.
+  window.addEventListener("beforeunload", function (ev) { if (cur && cur.chips && cur.chips.length) { ev.preventDefault(); ev.returnValue = ""; } });
 
   window.SGMms = { mount: mount, discard: discard, swap: swap, dispose: dispose, isEmpty: isEmpty, isCurrent: function (d) { return d === cur; }, setTo: function (to) { cur.to = to || ""; }, count: function () { return cur.chips.length; }, composeOptions: composeOptions, decorate: decorate, addFiles: addFiles, refresh: render,
                    setLookup: function (fn) { if (ctx) { ctx.lookup = fn; } } };

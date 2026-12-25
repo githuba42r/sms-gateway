@@ -9,6 +9,7 @@
       if (k === "class") { n.className = v; }
       else if (k === "text") { n.textContent = v; }
       else if (k.indexOf("on") === 0 && typeof v === "function") { n.addEventListener(k.slice(2), v); }
+      else if (/^on/i.test(k)) { /* skipped */ }          // never an inline handler attribute from a string (the CSP would block it anyway)
       else if (v !== false && v !== null && v !== undefined) { n.setAttribute(k, v === true ? "" : v); }
     });
     for (var i = 2; i < arguments.length; i++) {

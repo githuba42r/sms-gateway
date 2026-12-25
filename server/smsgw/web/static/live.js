@@ -4,12 +4,14 @@
 (function () {
   "use strict";
   var SG = window.SG, E = window.SGEvents, stream = null;
+  var HIDDEN_CLOSE_MS = 60000;
   var SAFETY_POLL_MS = 60000, DOWN_POLL_MS = 15000;   // Task 50: pages poll faster while the stream is not healthy
 
   function ensure() {
     if (stream || typeof window.EventSource !== "function") { return stream; }
     stream = E.createStream({ url: "/api/v1/events", factory: function (u) { return new window.EventSource(u); } });
     stream.start();
+    E.watchVisibility(stream, document, HIDDEN_CLOSE_MS);     // L1: a background tab does not hold one of the account's few streams
     return stream;
   }
 

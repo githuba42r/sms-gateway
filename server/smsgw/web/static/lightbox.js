@@ -8,7 +8,7 @@
   if (!dlg) { window.SGLightbox = { open: function () {} }; return; }
   var img = $("lightbox-img"), pos = $("lightbox-pos"), prev = $("lightbox-prev"), next = $("lightbox-next"),
       down = $("lightbox-download"), closeBtn = $("lightbox-close");
-  var list = [], i = 0, opener = null;
+  var list = [], i = 0, opener = null, openerMsg = null;
 
   function label() { return "Image " + (i + 1) + " of " + list.length; }
   function show() {
@@ -25,6 +25,7 @@
   function open(items, idx, from) {
     if (!items || !items.length) { return; }
     list = items; i = Math.max(0, Math.min(idx || 0, items.length - 1)); opener = from || document.activeElement;
+    var li = opener && opener.closest ? opener.closest("li[data-id]") : null; openerMsg = li ? li.getAttribute("data-id") : null;
     show();
     if (typeof dlg.showModal === "function") { dlg.showModal(); } else { dlg.setAttribute("open", ""); }
     closeBtn.focus();
@@ -52,7 +53,10 @@
     img.removeAttribute("src");
     var back = opener;
     opener = null;
-    if (back && document.body.contains(back) && back.focus) { back.focus(); }
+    if (back && document.body.contains(back) && back.focus) { back.focus(); return; }
+    // a live refresh replaced the opener: land on its message again instead of <body>
+    var again = openerMsg ? document.querySelector('#thread li[data-id="' + openerMsg + '"]') : null;
+    if (again && again.focus) { again.focus(); }
   });
 
   window.SGLightbox = { open: open, close: close };

@@ -62,10 +62,8 @@
     return T().sorted(Object.keys(by).map(function (k) { return by[k]; }));
   }
   // Changes whenever anything drawn for the thread changes (ids, job state/segments).
-  function signature(entries) {
-    var t = T();
-    return entries.map(function (e) { return e.id + ":" + t.signature(e) + (e.starred ? "*" : ""); }).join(",");
-  }
+  function entrySignature(e) { return e.id + ":" + T().signature(e) + (e.starred ? "*" : ""); }
+  function signature(entries) { return entries.map(entrySignature).join(","); }
 
   // ---- routes ----
   function pathFor(number) { return number ? "/conversation/" + encodeURIComponent(number) : "/conversations"; }
@@ -227,7 +225,7 @@
               bulkCopy: bulkCopy, bulkDone: bulkDone, BULK_NOTE: BULK_NOTE, starRequest: starRequest, setStarred: setStarred, deleteCopy: deleteCopy,
               DELETE_COPY_STARRED: DELETE_COPY_STARRED, DELETE_TITLE: DELETE_TITLE, DELETE_COPY: DELETE_COPY, DELETED_FLASH: DELETED_FLASH, deleteRequest: deleteRequest,
               removeEntry: removeEntry, afterDelete: afterDelete, timeOfDay: timeOfDay, fullStamp: fullStamp, dayLabel: dayLabel, dayKey: dayKey, listTime: listTime, groupByDay: groupByDay,
-              merge: merge, signature: signature, pathFor: pathFor, numberFromPath: numberFromPath, nameIndex: nameIndex, convRow: convRow,
+              merge: merge, signature: signature, entrySignature: entrySignature, pathFor: pathFor, numberFromPath: numberFromPath, nameIndex: nameIndex, convRow: convRow,
               convRows: convRows, NARROW_QUERY: NARROW_QUERY, PAGE: PAGE };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGConv = api; }
 })(this);
