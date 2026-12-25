@@ -120,3 +120,12 @@ test("messageText: MMS shows subject and attachment count, SMS its body", () => 
   assert.strictEqual(C.messageText({ kind: "mms", subject: "Beach", body: "look", attachments: [{}] }), "Beach\n[Picture message: 1 attachment]\nlook");
   assert.strictEqual(C.messageText({ kind: "mms" }), "[Picture message]");
 });
+
+test("send() adds device_id and sim only when given", async () => {
+  const seen = {};
+  fakeFetch(202, { jobs: [] }, seen);
+  await C.send("+61412345678", "hi");
+  assert.deepStrictEqual(JSON.parse(seen.init.body), { to: "+61412345678", text: "hi" });
+  await C.send("+61412345678", "hi", { device_id: "d1", sim: 2 });
+  assert.deepStrictEqual(JSON.parse(seen.init.body), { to: "+61412345678", text: "hi", device_id: "d1", sim: 2 });
+});

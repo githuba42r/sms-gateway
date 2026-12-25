@@ -19,17 +19,23 @@
   <p><a href="#" id="use-token">Use an API token instead</a></p>
 </section>
 <section id="view-send">
-  <label>To <input id="to" type="tel" autocomplete="off" placeholder="+61412345678"></label>
+  <label>To <input id="to" type="text" inputmode="tel" autocomplete="off" placeholder="Name or +61412345678" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"></label>
+  <ul id="suggest" role="listbox" hidden></ul>
   <label>Message <textarea id="text" rows="5" maxlength="1600"></textarea></label>
+  <details id="adv" hidden>
+    <summary>Advanced</summary>
+    <label id="dev-row" hidden>Device <select id="dev"></select></label>
+    <label id="sim-row" hidden>Send from <select id="sim"></select></label>
+  </details>
   <button id="send" class="primary" aria-label="Send" title="Send">Send</button>
 </section>
 <section id="view-list" hidden><ul id="convs"></ul></section>
 <section id="view-thread" hidden>
-  <div class="bar"><button id="back" aria-label="Back to conversations" title="Back">&larr;</button><b id="thread-title"></b>
+  <div class="bar"><button id="back" aria-label="Back to conversations" title="Back">&larr;</button><b id="thread-title"></b> <small id="thread-number"></small>
     <button id="open-thread" aria-label="Open in the web app" title="Open in the web app">&#8599;</button></div>
   <button id="load-earlier" hidden aria-label="Load earlier messages" title="Load earlier messages">Load earlier</button>
   <ol id="msgs"></ol>
   <div class="reply"><input id="reply" aria-label="Reply" placeholder="Reply"><button id="reply-send" class="primary" aria-label="Send reply" title="Send reply">Send</button></div>
 </section>
-<script src="sanitize.js"></script><script src="client.js"></script><script src="popup.js"></script>
+<script src="sanitize.js"></script><script src="client.js"></script><script src="names.js"></script><script src="sendmodel.js"></script><script src="popup.js"></script>
 </body></html>

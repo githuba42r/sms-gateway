@@ -8,7 +8,7 @@ section{padding:10px} label{display:block;margin-bottom:8px;color:var(--mut)}
 input,textarea{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px}
 #status{margin:0;padding:6px 10px;color:var(--err)} #status.ok{color:var(--acc)}
 ul,ol{list-style:none;margin:0;padding:0} #convs li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;display:flex;justify-content:space-between}
-#convs small{color:var(--mut)}
+#convs small{color:var(--mut)} #convs li button span{display:flex;flex-direction:column} #convs li button span small{font-size:.85em} #thread-number{color:var(--mut)}
 #msgs{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:6px}
 #msgs li{max-width:85%;padding:6px 8px;border-radius:10px;background:var(--in);white-space:pre-wrap;overflow-wrap:anywhere}
 #msgs li.out{align-self:flex-end;background:var(--out)} #msgs small{display:block;color:var(--mut)}
@@ -17,3 +17,8 @@ ul,ol{list-style:none;margin:0;padding:0} #convs li button{width:100%;text-align
 
 #load-earlier{display:block;width:100%;margin-bottom:6px} #load-earlier[hidden]{display:none} button[aria-busy="true"]{opacity:.6;cursor:progress}
 body.options{width:auto;max-width:420px}
+
+#suggest{border:1px solid var(--line);border-radius:6px;margin:-4px 0 8px;max-height:150px;overflow:auto;background:var(--bg,#fff)}
+#suggest li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;display:flex;flex-direction:column}
+#suggest li button small{color:var(--mut)} #suggest li button[aria-selected="true"],#suggest li button:focus{outline:2px solid var(--focus,#06c);outline-offset:-2px}
+#adv{margin:0 0 8px} #adv summary{cursor:pointer;color:var(--mut)} #adv label{display:block;margin-top:6px} #adv select{width:100%}

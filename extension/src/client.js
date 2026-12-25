@@ -235,9 +235,21 @@
 
     messagesPath: messagesPath, inflight: inflight, describe: describe, call: call,
     normaliseServer: normaliseServer, serverProblem: serverProblem, load: load, save: save,
-    send: function (to, text) { return call("POST", "/api/v1/messages", { to: to, text: text }); },
+    send: function (to, text, opts) { return call("POST", "/api/v1/messages", Object.assign({ to: to, text: text }, opts || {})); },
+    devices: function () { return call("GET", "/api/v1/devices"); },
     conversations: function () { return call("GET", "/api/v1/conversations"); },
     messages: function (number, limit, after) { return call("GET", messagesPath(number, limit, after)); },
+    // Every page of the merged contact book (names for display); the caller treats any failure as "no names".
+    contacts: async function () {
+      var out = [], cursor = "";
+      for (var i = 0; i < 10; i++) {
+        var d = await call("GET", "/api/v1/contacts?limit=1000" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+        out = out.concat(d.contacts || []);
+        if (!d.next_cursor) { break; }
+        cursor = d.next_cursor;
+      }
+      return out;
+    },
     job: function (id) { return call("GET", "/api/v1/messages/" + encodeURIComponent(id)); },
     hasAccess: function (server) {
       return new Promise(function (ok) { api.permissions.contains({ origins: [server + "/*"] }, ok); });
