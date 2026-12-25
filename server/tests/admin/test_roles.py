@@ -68,6 +68,9 @@ ROUTES = {
     ("POST", "/api/v1/devices/<device_id>/probe"): "user", ("POST", "/api/v1/devices/<device_id>/resync"): "user",
     ("PUT", "/api/v1/account/default-device"): "user",
     ("GET", "/api/v1/contacts"): "user", ("DELETE", "/api/v1/contacts"): "user",
+    ("POST", "/api/v1/contacts"): "user", ("PUT", "/api/v1/contacts/<contact_id>"): "user", ("DELETE", "/api/v1/contacts/<contact_id>"): "user",
+    ("GET", "/contacts"): "user",
+    ("GET", "/api/v1/device/contacts/changes"): "device", ("POST", "/api/v1/device/contacts/changes/result"): "device",
     ("POST", "/api/v1/devices/<device_id>/contacts/sync"): "user",
     ("DELETE", "/api/v1/devices/<device_id>/contacts"): "user",
     ("POST", "/api/v1/messages"): "user", ("GET", "/api/v1/messages"): "user",
@@ -191,7 +194,7 @@ def test_admin_nav_has_only_users_and_settings(env):
 def test_user_nav_has_no_admin_entries(env):
     c, _ = env.user("u1")
     html = c.get("/").get_data(as_text=True)
-    assert _nav_hrefs(html) == ["/", "/conversations", "/devices", "/webhooks", "/tokens"]
+    assert _nav_hrefs(html) == ["/", "/conversations", "/contacts", "/devices", "/webhooks", "/tokens"]
     assert "/admin" not in re.search(r"<header.*?</header>", html, re.S).group(0)
 
 
