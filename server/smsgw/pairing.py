@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from .crypto.envelope import EnvelopeCrypto
-from .db.repos import Conflict, Device, PairingToken, Repos, Sim
+from .db.repos import Conflict, Device, NumberConflict, PairingSpent, PairingToken, Repos, Sim
 from .db.sql_common import new_id
 
 TTL_S = 15 * 60
@@ -86,6 +86,20 @@ class BadFcmToken(PairingError):
 class DeviceBlocked(PairingError):
     """Re-pairing a device an administrator blocked must not unblock it."""
     status = 403
+
+
+NUMBER_ELSEWHERE_MESSAGE = ("This phone number is already registered on another account. "
+                            "Contact the server administrator.")
+
+
+class NumberRegisteredElsewhere(PairingError):
+    """Task 74b: one of the phone's numbers (or the phone itself) is registered on another account. Nothing was written and the
+    pairing code stays unspent (the holder must remove the device first; the admin sees an audit entry)."""
+    status = 409
+
+    def __init__(self, holders=()):
+        super().__init__("number_registered_elsewhere")
+        self.holders = tuple(holders)
 
 
 @dataclass(frozen=True)
@@ -171,6 +185,7 @@ class PairingService:
         self._now = now
         self.live = None           # LiveHub (Task 48), attached by create_app
         self.region = "AU"         # DEFAULT_REGION for the SIM login index (phone sign-in), set by Services.build
+        self.conflicts = None      # NumberConflictService (Task 74b), attached by create_app
 
     def _publish(self, account_id: str, event: str, data: dict, device_id: Optional[str] = None) -> None:
         if self.live is not None:
@@ -267,42 +282,52 @@ class PairingService:
         existing = self._r.devices.by_hardware_id(pt.account_id, hw) if hw else None
         if existing is not None and existing.status == "blocked":
             raise DeviceBlocked("device_blocked")   # before the code is spent: the user can pair another phone
-        if not self._r.pairing.consume(pt.id, int(self._now())):
-            raise TokenUsedOrExpired("pairing token used or expired")
 
+        # Task 74b: the uniqueness check, the code's consumption and the device write are ONE transaction (number lock row):
+        # a refusal (number or phone registered on another account) writes nothing and leaves the code unspent
+        now = int(self._now())
         push_key = secrets.token_bytes(32)
         device_auth = DEVICE_AUTH_PREFIX + secrets.token_urlsafe(32)
-        for _ in range(3):
-            if existing is None:
-                device_id = new_id()
-                dev = Device(id=device_id, account_id=pt.account_id, name=name, fcm_token=fcm_token,
-                             device_pubkey=public_pem(key), device_auth_hash=sha256_hex(device_auth),
-                             push_key_enc=self._crypto.encrypt(push_key, device_id.encode()), status="active",
-                             default_sim=sims[0][0] if sims else None, created_ts=int(self._now()),
-                             hardware_id=hw, caps=caps)
-                try:
-                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None, limits),
-                                           claim_default=True, pairing_id=pt.id)
-                except Conflict:       # lost the race for this (account, hardware_id): update the winner
-                    existing = self._r.devices.by_hardware_id(pt.account_id, hw)
-                    continue
-                return self._paired(Registration(device_id, device_auth, base64.b64encode(push_key).decode(),
-                                                 pt.account_id, False, pt.id, name))
-            if existing.status == "blocked":
-                raise DeviceBlocked("device_blocked")
-            ids = {x[0] for x in sims}
-            default = existing.default_sim if existing.default_sim in ids else (sims[0][0] if sims else None)
-            values = dict(fcm_token=fcm_token, device_pubkey=public_pem(key),
-                          device_auth_hash=sha256_hex(device_auth),
-                          push_key_enc=self._crypto.encrypt(push_key, existing.id.encode()), status="active",
-                          default_sim=default, last_heartbeat_ts=None, heartbeat_interval_s=None, battery=None,
-                          network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
-                          offline_notified=False, caps=caps)
-            if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default, limits),
-                                      int(self._now()), claim_default_for=pt.account_id, pairing_id=pt.id):
-                return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
-                                                 pt.account_id, True, pt.id, name))
-            existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
+        try:
+            for _ in range(3):
+                if existing is None:
+                    device_id = new_id()
+                    dev = Device(id=device_id, account_id=pt.account_id, name=name, fcm_token=fcm_token,
+                                 device_pubkey=public_pem(key), device_auth_hash=sha256_hex(device_auth),
+                                 push_key_enc=self._crypto.encrypt(push_key, device_id.encode()), status="active",
+                                 default_sim=sims[0][0] if sims else None, created_ts=now,
+                                 hardware_id=hw, caps=caps)
+                    try:
+                        self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None, limits),
+                                               claim_default=True, pairing_id=pt.id, consume_at=now, exclusive=True)
+                    except Conflict:   # lost the race for this (account, hardware_id): update the winner
+                        existing = self._r.devices.by_hardware_id(pt.account_id, hw)
+                        continue
+                    return self._paired(Registration(device_id, device_auth, base64.b64encode(push_key).decode(),
+                                                     pt.account_id, False, pt.id, name))
+                if existing.status == "blocked":
+                    raise DeviceBlocked("device_blocked")
+                ids = {x[0] for x in sims}
+                default = existing.default_sim if existing.default_sim in ids else (sims[0][0] if sims else None)
+                values = dict(fcm_token=fcm_token, device_pubkey=public_pem(key),
+                              device_auth_hash=sha256_hex(device_auth),
+                              push_key_enc=self._crypto.encrypt(push_key, existing.id.encode()), status="active",
+                              default_sim=default, last_heartbeat_ts=None, heartbeat_interval_s=None, battery=None,
+                              network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
+                              offline_notified=False, caps=caps)
+                # the same hardware on the SAME account: an in-place update (the account's own numbers never conflict)
+                if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default, limits),
+                                          now, claim_default_for=pt.account_id, pairing_id=pt.id, consume_at=now,
+                                          exclusive_for=pt.account_id):
+                    return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
+                                                     pt.account_id, True, pt.id, name))
+                existing = self._r.devices.by_hardware_id(pt.account_id, hw)   # blocked or deleted meanwhile
+        except PairingSpent:
+            raise TokenUsedOrExpired("pairing token used or expired") from None
+        except NumberConflict as e:
+            if self.conflicts is not None:
+                self.conflicts.refused(pt.account_id, e.holders, "pairing")
+            raise NumberRegisteredElsewhere(e.holders) from None
         raise DeviceBlocked("device_blocked")  # pragma: no cover (three lost races in a row)
 
     def status(self, account_id: str, pairing_id: str) -> Optional[dict[str, Any]]:

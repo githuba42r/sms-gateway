@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, make_response, request, session
 
-from ..db.repos import Conflict
+from ..db.repos import Conflict, NumberConflict
 from ..deviceauth import failure_limiter, require_device
 from ..identity import verify_password
 from ..phoneauth import (APPROVED_WINDOW_S, CODE_WINDOW_S, LABEL_RE, REQUEST_TTL_S, TERMINAL, PhoneAuthError,
                          PhoneAuthService)
+from ..pairing import NUMBER_ELSEWHERE_MESSAGE
 from ..ratelimit import client_key, rate_limit
 from .admin import (Services, _public, abort_json, enforce_csrf, forbid_admin, resolve_principal,
                     start_session)
@@ -235,8 +236,12 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
             e164 = svc.set_account_mobile(acct, b.get("mobile"))
         except ValueError:
             return jsonify(error="invalid", detail="a valid mobile number is required"), 422
-        except Conflict:
-            return jsonify(error="mobile_in_use"), 409
+        except (NumberConflict, Conflict) as e:
+            # Task 74b: a number registered on another account (as a phone's SIM or its mobile field): refused, the admin is told
+            # (audit), the holder's phone gets a notice. One generic answer whoever holds it, and nothing about who.
+            if isinstance(e, NumberConflict) and services.conflicts is not None:
+                services.conflicts.refused(acct.id, e.holders, "mobile")
+            return jsonify(error="number_registered_elsewhere", message=NUMBER_ELSEWHERE_MESSAGE), 409
         services.audit.record(acct.id, "account.mobile.set", "account", acct.id)
         return jsonify(svc.account_summary(services.repos.accounts.get(acct.id)) | {"mobile": e164})
 

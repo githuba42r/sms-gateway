@@ -140,14 +140,20 @@ def test_reactivates_from_status(client, services, user, st):
     assert r.status_code == 201 and services.repos.devices.get(j1["device_id"]).status == "active"
 
 
-def test_other_account_same_hardware_id_is_separate(client, services, user, app):
+def test_other_account_same_hardware_id_is_refused(client, services, user, app):
+    """Task 74b (user design): the same phone (hardware_id) on ANOTHER account is refused until its holder removes it; nothing is
+    written and the code stays unspent. Revoked (removed) devices do not hold the phone."""
     from smsgw.identity import hash_password
     from .test_admin_api import PW, login
-    pair(client, user)
+    first, _ = pair(client, user)
     services.repos.accounts.create("second", status="active", now=1, password_hash=hash_password(PW, 1000))
     c2 = app.test_client()
     tok2 = login(c2, "second")
-    r, _ = pair(c2, tok2)
+    r, _ = pair(c2, tok2, sims=[{"subscription_id": 1, "number": "+61499111222", "label": "B"}])
+    assert r.status_code == 409 and r.get_json()["error"] == "number_registered_elsewhere"
+    assert len(devices(services)) == 1
+    services.repos.devices.update_status(first.get_json()["device_id"], "revoked")
+    r, _ = pair(c2, tok2, sims=[{"subscription_id": 1, "number": "+61499111222", "label": "B"}])
     assert r.status_code == 201 and not r.get_json().get("repaired")
     assert len(devices(services)) == 2
 

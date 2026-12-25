@@ -60,6 +60,24 @@ def make_app(tmp_path, clock, fcm=None, hook=None, **kw):
     return app, fcm, hook
 
 
+DEFAULT_NUMBER = "+61400000009"
+
+
+def default_number(client, proof):
+    """The SIM number a test phone reports by default. Task 74b: a number is registered on ONE account, so the first account
+    that pairs a default phone in an app gets ``+61400000009`` (what most tests expect) and every other account its own
+    ``+614990000NN``; phones of one account share their account's number."""
+    from smsgw.pairing import sha256_hex
+    ns = client.application.extensions["smsgw"]
+    pt = ns.repos.pairing.by_hash(sha256_hex(proof)) or ns.repos.pairing.by_code(ns.services.pairing._code_hash(proof))
+    if pt is None:
+        return DEFAULT_NUMBER
+    nums = client.application.config.setdefault("TEST_DEFAULT_NUMBERS", {})
+    if pt.account_id not in nums:
+        nums[pt.account_id] = DEFAULT_NUMBER if not nums else f"+61499{len(nums):06d}"
+    return nums[pt.account_id]
+
+
 class DeviceClient:
     """Signs requests the way the Android app will."""
 
@@ -73,7 +91,7 @@ class DeviceClient:
         fcm_token = fcm_token.ljust(20, "0")      # the server checks the FCM token alphabet and 20..4096 length
         body = {"token": proof, "fcm_token": fcm_token, "name": name,
                 "device_pubkey": self.key.pem(), "signature": self.key.sign(f"{fcm_token}|{proof}".encode()),
-                "sims": sims if sims is not None else [{"subscription_id": 1, "number": "+61400000009",
+                "sims": sims if sims is not None else [{"subscription_id": 1, "number": default_number(self.c, proof),
                                                        "label": "Main"}]}
         r = self.c.post("/api/v1/device/register", json=body)
         if r.status_code == 201:

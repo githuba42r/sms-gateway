@@ -83,6 +83,7 @@ ROUTES = {
     ("GET", "/api/v1/device/contacts/changes"): "device", ("POST", "/api/v1/device/contacts/changes/result"): "device",
     ("POST", "/api/v1/devices/<device_id>/contacts/sync"): "user",
     ("DELETE", "/api/v1/devices/<device_id>/contacts"): "user",
+    ("DELETE", "/api/v1/devices/<device_id>/alerts/<kind>"): "user",          # Task 74b
     ("POST", "/api/v1/messages"): "user", ("GET", "/api/v1/messages"): "user",
     ("GET", "/api/v1/messages/<job_id>"): "user",
     ("DELETE", "/api/v1/messages/<entry_id>"): "user", ("PUT", "/api/v1/messages/<entry_id>/star"): "user",

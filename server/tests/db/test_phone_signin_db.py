@@ -10,7 +10,7 @@ from sqlalchemy import inspect, insert, select
 from smsgw.crypto.envelope import EnvelopeCrypto
 from smsgw.db import schema as s
 from smsgw.db.engine import alembic_config, make_engine, run_migrations
-from smsgw.db.repos import Conflict, Device, LoginRequest, LoginTarget, Sim
+from smsgw.db.repos import Conflict, Device, LoginRequest, LoginTarget, NumberConflict, Sim
 from smsgw.db.sql_repos import build_repos
 
 MASTER = bytes(range(32))
@@ -99,8 +99,9 @@ def test_login_request_repo(repos, account, device):
 def test_account_mobile_unique_and_sim_lookup(repos, account):
     other = repos.accounts.create("bob", status="active")
     repos.accounts.set_mobile(account.id, b"enc", "x" * 64)
-    with pytest.raises(Conflict):
+    with pytest.raises(NumberConflict) as e:                                    # Task 74b: one account per number
         repos.accounts.set_mobile(other.id, b"enc", "x" * 64)
+    assert [(h.account_id, h.via) for h in e.value.holders] == [(account.id, "mobile")]
     repos.accounts.set_mobile(other.id, None, None)                             # many NULLs are fine
     repos.accounts.set_mobile(account.id, None, None)
     assert repos.accounts.ids_by_mobile_bidx("x" * 64) == []

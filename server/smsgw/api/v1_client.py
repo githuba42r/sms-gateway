@@ -303,6 +303,17 @@ def _register_devices(bp: Blueprint, services: Services, devsvc: DeviceService, 
         return jsonify(devsvc.view(services.repos.devices.get(d.id),
                                    services.repos.accounts.get(g.account.id).default_device_id))
 
+    @bp.delete("/api/v1/devices/<device_id>/alerts/<kind>")
+    def dismiss_alert(device_id, kind):
+        """Task 74b: the owner dismisses a device alert (number_conflict). 200 also when it was already dismissed."""
+        _need("send")
+        d = _mine(device_id)
+        try:
+            cleared = devsvc.dismiss_alert(d, kind)
+        except DeviceError as e:
+            return jsonify(error=e.code), e.status
+        return jsonify(ok=True, cleared=cleared)
+
     @bp.put("/api/v1/account/default-device")
     def default_device():
         _need("send")

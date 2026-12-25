@@ -40,6 +40,7 @@ class DeviceService:
         self._events, self._bell, self._now = events, bell, now
         self._audit = audit
         self._live = live          # LiveHub (Task 48) or None
+        self.conflicts = None      # NumberConflictService (Task 74b), attached by create_app
 
     # ---- live updates (published after the write; never raise) ----
     def publish_updated(self, device_id: Optional[str]) -> None:
@@ -110,10 +111,15 @@ class DeviceService:
         # authentication time; a block / unpair / UNREGISTERED that committed since then must never be overwritten.
         if device.status == "unreachable":
             self._r.devices.transition(device.id, ("unreachable",), "active")
-        if sims is not None:
-            self._replace_sims(device, sims, limits)
+        withheld = self._replace_sims(device, sims, limits) if sims is not None else []
         self.publish_updated(device.id)
         out = {"server_time": ts, "interval_s": interval or self._interval(device)}
+        if withheld:
+            # Task 74b: another account holds these numbers. The heartbeat succeeds; the SIM row is kept without its number
+            out["sims_withheld"] = sorted(sid for sid, _ in withheld)
+            if self.conflicts is not None:
+                from .db.sql_numbers import merge_holders
+                self.conflicts.refused(device.account_id, merge_holders(h for _, h in withheld), "heartbeat")
         if self._r.contact_book.has_pending(device.id):          # Task 58: a missed contacts_apply push still resyncs
             out["contacts_changes_pending"] = True
         acct = self._r.accounts.get(device.account_id)
@@ -158,7 +164,7 @@ class DeviceService:
             out.append((sid, num.strip(), label[:150] if label else None))
         return out
 
-    def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]], limits=None) -> None:
+    def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]], limits=None) -> list:
         """Replaces the SIM list. The default SIM survives while it still exists; when it is unset (or its SIM went
         away) the SIM flagged default, else the FIRST reported SIM (the app lists SIMs in slot order), becomes the
         default. A vanished default is audited as ``device.default_sim_changed``. Empty list: default cleared."""
@@ -175,12 +181,13 @@ class DeviceService:
                     label=label, is_default=(sid == new_default), mms_max_bytes=(limits or {}).get(sid),
                     login_bidx=sim_login_bidx(self._crypto, num, self._settings.default_region))
                 for sid, num, label in sims]
-        self._r.devices.replace_sims(device.id, rows)
+        withheld = self._r.devices.replace_sims(device.id, rows, account_id=device.account_id) or []
         if new_default != device.default_sim:
             self._r.devices.set_default_sim(device.id, new_default)
             if device.default_sim is not None and self._audit is not None:
                 self._audit.record(device.account_id, "device.default_sim_changed", "device", device.id,
                                    "reselected" if new_default is not None else "cleared")
+        return withheld
 
     def _first_sim_default(self, device_id: str) -> None:
         """Sets the default SIM to the first SIM when it is unset and the device has SIMs."""
@@ -256,7 +263,18 @@ class DeviceService:
                 "network": device.network, "app_version": device.app_version,
                 "unrestricted_battery": device.unrestricted_battery,
                 "default_sim": device.default_sim, "is_default": device.id == default_device_id,
-                "sims": sims, "caps": sorted(device_caps(device))}
+                "sims": sims, "caps": sorted(device_caps(device)),
+                # Task 74b: another account tried to register this phone's number (dismissed by the owner)
+                "alerts": ([{"kind": "number_conflict", "ts": device.number_alert_ts}]
+                           if device.number_alert_ts is not None else [])}
+
+    def dismiss_alert(self, device: Device, kind: str) -> bool:
+        if kind != "number_conflict":
+            raise DeviceError("not_found", status=404)
+        cleared = self._r.devices.clear_number_alert(device.id)
+        if cleared:
+            self.publish_updated(device.id)
+        return cleared
 
     def update(self, device: Device, body: dict) -> None:
         if "name" in body:

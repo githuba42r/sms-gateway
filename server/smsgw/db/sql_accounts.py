@@ -1,14 +1,20 @@
 """Accounts, devices (+SIMs) and settings repositories."""
 from __future__ import annotations
 
+import dataclasses
 from typing import Optional, Sequence
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 
 from . import schema as s
-from .repos import Account, AuditEntry, Conflict, Device, EmailTaken, Sim
+from .repos import Account, AuditEntry, Conflict, Device, EmailTaken, NumberConflict, PairingSpent, Sim
 from .sql_common import Base, new_id, now_s, to_entity, to_values
+from .sql_numbers import check_exclusive, ensure_number_lock, holders_by_bidx, take_number_lock
+
+
+class _Rollback(Exception):
+    """Internal: undo the whole transaction (a conditional step found nothing to do)."""
 
 
 class SqlAccountRepo(Base):
@@ -128,9 +134,26 @@ class SqlAccountRepo(Base):
 
     # ---- phone sign-in ----
     def set_mobile(self, account_id, mobile_enc, mobile_bidx):
+        """Task 74b: NumberConflict (nothing written) when another account holds the number as a SIM of a non-revoked device
+        or as its mobile field; checked under the number lock in the same transaction. The unique index stays the backstop."""
         t = s.accounts
         dup = select(t.c.id).where(t.c.mobile_bidx == mobile_bidx, t.c.id != account_id) if mobile_bidx else None
-        self._insert(update(t).where(t.c.id == account_id).values(mobile_enc=mobile_enc, mobile_bidx=mobile_bidx), dup)
+        if mobile_bidx:
+            ensure_number_lock(self.engine)
+        try:
+            with self.engine.begin() as c:
+                if mobile_bidx:
+                    take_number_lock(c)
+                    holders = check_exclusive(c, account_id, [mobile_bidx])
+                    if holders:
+                        raise NumberConflict(holders)
+                c.execute(update(t).where(t.c.id == account_id).values(mobile_enc=mobile_enc, mobile_bidx=mobile_bidx))
+        except IntegrityError as e:
+            if dup is not None:
+                with self.engine.connect() as c:
+                    if c.execute(dup).first() is not None:
+                        raise Conflict(str(e.orig)) from e
+            raise
 
     def ids_by_mobile_bidx(self, bidx):
         with self.engine.connect() as c:
@@ -306,12 +329,33 @@ class SqlDeviceRepo(Base):
             p = s.pairing_tokens
             c.execute(update(p).where(p.c.id == pairing_id).values(device_id=device_id, repaired=repaired))
 
+    @staticmethod
+    def _consume(c, pairing_id, now):
+        p = s.pairing_tokens
+        if not c.execute(update(p).where(p.c.id == pairing_id, p.c.used.is_(False), p.c.expires_ts > now)
+                         .values(used=True)).rowcount:
+            raise PairingSpent("pairing token used or expired")
+
+    def _exclusive(self, c, account_id, sims, hardware_id):
+        """Task 74b: inside the caller's transaction, AFTER take_number_lock (the first statement)."""
+        holders = check_exclusive(c, account_id, [x.login_bidx for x in sims if x.login_bidx], hardware_id)
+        if holders:
+            raise NumberConflict(holders)
+
     def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False,
-               pairing_id=None) -> Device:
+               pairing_id=None, consume_at=None, exclusive=False) -> Device:
+        if exclusive:
+            ensure_number_lock(self.engine)
         try:
             with self.engine.begin() as c:
+                if exclusive:
+                    take_number_lock(c)
                 if claim_default:
                     self._lock_account(c, device.account_id)
+                if exclusive:
+                    self._exclusive(c, device.account_id, sims, device.hardware_id)
+                if consume_at is not None:
+                    self._consume(c, pairing_id, consume_at)
                 c.execute(insert(s.devices).values(**to_values(device, s.devices)))
                 self._write_sims(c, device.id, sims)
                 if claim_default:
@@ -327,24 +371,40 @@ class SqlDeviceRepo(Base):
         return self._one(Device, select(s.devices).where(s.devices.c.account_id == account_id,
                                                          s.devices.c.hardware_id == hardware_id))
 
-    def repair(self, device_id, values, sims, now, *, claim_default_for=None, pairing_id=None):
+    def repair(self, device_id, values, sims, now, *, claim_default_for=None, pairing_id=None, consume_at=None,
+               exclusive_for=None):
         t = s.devices
-        with self.engine.begin() as c:
-            if claim_default_for:       # the lock comes BEFORE any read of devices (no REPEATABLE READ snapshot yet)
-                self._lock_account(c, claim_default_for)
-            r = c.execute(update(t).where(t.c.id == device_id, t.c.status != "blocked").values(**values))
-            if not r.rowcount:
-                return False
-            if claim_default_for:
-                self._claim_default(c, device_id, claim_default_for)
-            c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
-            self._write_sims(c, device_id, sims)
-            j = s.jobs
-            for old, new in (("queued", "failed"), ("leased", "unknown")):
-                c.execute(update(j).where(j.c.device_id == device_id, j.c.state == old)
-                          .values(state=new, updated_ts=now, failure_reason="device_repaired"))
-            self._record_pairing(c, pairing_id, device_id, True)
+        if exclusive_for:
+            ensure_number_lock(self.engine)
+        try:
+            with self.engine.begin() as c:
+                if exclusive_for:
+                    take_number_lock(c)
+                if claim_default_for:       # the lock comes BEFORE any read of devices (no REPEATABLE READ snapshot yet)
+                    self._lock_account(c, claim_default_for)
+                if exclusive_for:
+                    hw = c.execute(select(t.c.hardware_id).where(t.c.id == device_id)).scalar_one_or_none()
+                    self._exclusive(c, exclusive_for, sims, hw)
+                if consume_at is not None:
+                    self._consume(c, pairing_id, consume_at)
+                r = c.execute(update(t).where(t.c.id == device_id, t.c.status != "blocked").values(**values))
+                if not r.rowcount:
+                    raise _Rollback()           # blocked or deleted meanwhile: the token stays unspent too
+                self._repair_rest(c, device_id, sims, now, claim_default_for, pairing_id)
+        except _Rollback:
+            return False
         return True
+
+    def _repair_rest(self, c, device_id, sims, now, claim_default_for, pairing_id):
+        if claim_default_for:
+            self._claim_default(c, device_id, claim_default_for)
+        c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
+        self._write_sims(c, device_id, sims)
+        j = s.jobs
+        for old, new in (("queued", "failed"), ("leased", "unknown")):
+            c.execute(update(j).where(j.c.device_id == device_id, j.c.state == old)
+                      .values(state=new, updated_ts=now, failure_reason="device_repaired"))
+        self._record_pairing(c, pairing_id, device_id, True)
 
     @staticmethod
     def _write_sims(c, device_id, sims):
@@ -462,10 +522,35 @@ class SqlDeviceRepo(Base):
     def record_probe(self, device_id, ts): self._set(device_id, probe_sent_ts=ts)
     def set_offline_notified(self, device_id, notified): self._set(device_id, offline_notified=notified)
 
-    def replace_sims(self, device_id, sims):
+    def replace_sims(self, device_id, sims, account_id=None):
+        guard = account_id is not None and any(x.login_bidx for x in sims)
+        if guard:
+            ensure_number_lock(self.engine)
+        withheld = []
         with self.engine.begin() as c:
+            if guard:
+                take_number_lock(c)
+                held = holders_by_bidx(c, account_id, [x.login_bidx for x in sims])
+                rows = []
+                for x in sims:
+                    if x.login_bidx in held:
+                        withheld.append((x.subscription_id, tuple(held[x.login_bidx])))
+                        x = dataclasses.replace(x, number_enc=None, login_bidx=None)
+                    rows.append(x)
+                sims = rows
             c.execute(delete(s.sims).where(s.sims.c.device_id == device_id))
             self._write_sims(c, device_id, sims)
+        return withheld
+
+    def set_number_alert(self, device_ids, ts):
+        ids = list(device_ids)
+        if ids:
+            self._exec(update(s.devices).where(s.devices.c.id.in_(ids)).values(number_alert_ts=ts))
+
+    def clear_number_alert(self, device_id):
+        t = s.devices
+        return self._exec(update(t).where(t.c.id == device_id, t.c.number_alert_ts.is_not(None))
+                          .values(number_alert_ts=None)) == 1
 
     def list_sims(self, device_id):
         return self._all(Sim, select(s.sims).where(s.sims.c.device_id == device_id)

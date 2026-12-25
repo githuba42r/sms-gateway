@@ -78,6 +78,7 @@ def _calls(w):
         ("DELETE", f"/api/v1/tokens/{t}", None, "/api/v1/tokens/<token_id>"),
         ("POST", f"/api/v1/devices/{d}/contacts/sync", {}, "/api/v1/devices/<device_id>/contacts/sync"),
         ("DELETE", f"/api/v1/devices/{d}/contacts", {"confirm": "forget"}, "/api/v1/devices/<device_id>/contacts"),
+        ("DELETE", f"/api/v1/devices/{d}/alerts/number_conflict", {}, "/api/v1/devices/<device_id>/alerts/<kind>"),
         ("GET", f"/api/v1/pairing/{p}", None, "/api/v1/pairing/<pairing_id>"),
         ("PUT", f"/api/v1/contacts/{w.bob_contact}", {"name": "pwned", "numbers": [{"number": "+61400999222"}]}, "/api/v1/contacts/<contact_id>"),
         ("DELETE", f"/api/v1/contacts/{w.bob_contact}", {"confirm": "delete"}, "/api/v1/contacts/<contact_id>"),

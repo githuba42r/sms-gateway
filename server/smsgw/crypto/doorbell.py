@@ -13,7 +13,7 @@ PAD_SIZE = 512
 # ``unpair`` (Task 43) tells the phone the owner removed it from the server: it wipes its local pairing.
 # ``auth`` / ``auth_resolved`` (phone sign-in, docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.5): a sign-in approval
 # request for the phone (carries rid, ts, aid, n, st, exp, m) and "that request is resolved, cancel its notification" (rid).
-DOORBELL_TYPES = ("send", "sync", "ping", "contacts", "contacts_apply", "unpair", "auth", "auth_resolved")
+DOORBELL_TYPES = ("send", "sync", "ping", "contacts", "contacts_apply", "unpair", "auth", "auth_resolved", "notice")
 
 
 def _iv(push_key: bytes, push_id: str) -> bytes:

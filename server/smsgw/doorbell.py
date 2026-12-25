@@ -12,9 +12,10 @@ from smsgw.fcm import FcmResult
 
 log = logging.getLogger(__name__)
 
-RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair", "auth", "auth_resolved"]
+RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair", "auth", "auth_resolved", "notice"]
 # fields a caller may add to the payload (phone sign-in); the base fields can never be overridden
-EXTRA_FIELDS = {"auth": ("rid", "ts", "aid", "n", "st", "exp", "m"), "auth_resolved": ("rid",)}
+EXTRA_FIELDS = {"auth": ("rid", "ts", "aid", "n", "st", "exp", "m"), "auth_resolved": ("rid",),
+                "notice": ("kind", "ts")}      # Task 74b: an information notice to the phone (kind number_conflict)
 
 # Task 66 (M1): the doorbell IV is HMAC(push_key, push_id)[:12] and the send doorbell's retries reuse push_id = job id, so
 # the sealed plaintext must be a pure function of (push_key, push_id): a fresh random challenge_key per ring encrypted

@@ -129,10 +129,26 @@ def test_identifiers(w):
         assert r.status_code == 422 and r.json == {"error": "invalid_identifier"}, bad
 
 
-def test_same_sim_on_two_accounts_is_a_no_match(w):
+def _legacy_sim(w, device_id, number):
+    """A SIM row as a version before Task 74b could leave it: another account's number, written past the uniqueness rule."""
+    from sqlalchemy import insert as _ins
+    from smsgw.db.sql_common import new_id
+    with w.ns.engine.begin() as c:
+        c.execute(_ins(s.sims).values(id=new_id(), device_id=device_id, subscription_id=7, is_default=False,
+                                      login_bidx=w.ns.services.crypto.login_bidx(number)))
+
+
+def test_same_sim_on_two_accounts_is_refused_and_a_legacy_duplicate_is_a_no_match(w):
+    from e2e_helpers import DeviceClient
     shared = [{"subscription_id": 1, "number": "+61400111222", "label": "Main"}]
     _, _, a = w.user("ann", "ann@example.com", sims=shared)
-    _, _, b = w.user("ben", "ben@example.com", sims=shared)
+    bc, bh, b = w.user("ben", "ben@example.com", sims=[{"subscription_id": 1, "number": "+61400999888", "label": "B"}])
+    # Task 74b: a second account cannot register the number
+    p = bc.post("/api/v1/devices/pair", headers=bh).json
+    r = DeviceClient(w.app.test_client(), w.clock).register(p["token"], sims=shared)
+    assert r.status_code == 409 and r.json["error"] == "number_registered_elsewhere"
+    # data from before the rule (two accounts report one number): still zero-or-many = no match
+    _legacy_sim(w, b.dev.device_id, "+61400111222")
     r = w.browser().start("0400 111 222")
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is None
     # each still works by email
@@ -140,9 +156,12 @@ def test_same_sim_on_two_accounts_is_a_no_match(w):
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is not None
 
 
-def test_mobile_field_of_a_equal_to_sim_of_b_is_a_no_match(w):
+def test_mobile_field_of_a_equal_to_sim_of_b_is_refused_and_a_legacy_duplicate_is_a_no_match(w):
+    from smsgw.db.repos import NumberConflict
     _, _, b = w.user("ben", "ben@example.com", sims=[{"subscription_id": 1, "number": "+61400333444", "label": "M"}])
-    w.pa.set_account_mobile(w.acct, "+61400333444")
+    with pytest.raises(NumberConflict):                                                  # Task 74b
+        w.pa.set_account_mobile(w.acct, "+61400333444")
+    _sql(w, s.accounts, s.accounts.c.id == w.acct.id, mobile_bidx=w.ns.services.crypto.login_bidx("+61400333444"))
     r = w.browser().start("+61400333444")
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is None
 

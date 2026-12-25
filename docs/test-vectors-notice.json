@@ -1,0 +1,22 @@
+{
+  "doorbell": [
+    {
+      "expected": {
+        "i": "99b9wU7pysoGAX73",
+        "p": "QyCS6MtYkmCKSc4fReeMGbxYv6Rv7qERNjHlEn2lWoT+Q0n/Y3xcPVWosNP419f3/otEQCrKWdExv6Lr8IzGAwbB+H6j5+7UdqrZ2tDoT9yGf+kM5BcmO25uzEphVpmG8kuUKrV0owsUYaz+zFMUfLq0ev8oMW9wNFJf3tYykzG+lyeFRySw0M0qqjDKSWoa5pey/FLjR2ZbUO6kxBuYJMpfao0124W5OwhYt+HLR75CLSLf/8GpPV+NIs8FgW9x6Fl2jB41AOgT7Ey/osIX1DGfFQX2tCp9jTD0pYfBCNsK8tEiXiSfpIGvsb0GcKK79TtHho8W2FS/sPDhIVZITyKgYJ29T/48TWX8BAPWvbAgFG3QVsRU6R1kFenta/DgUENsZ6bczZT5g8tgAmnu7CcvfroXYCYjfeDKp5AxP5RkzCkHdwnszKyVHkXfTk87Vx51qKwSUfijg4cP37S3mLPc7S8/XlKKWTBHEnQJkdL0ZMYNfwrXQOUNObsVM5y5FQGTj+IVDyG5Z31opjfBxs96olfKX7vbZ8HmDGZ3f9AxtMozIK92uPha9s1Ot9zNU+utBkaG0hsYVjjgSEk54Vk6/rEW5GHl7PgZopHtWWmb83osIbGVTE8qH+VwKSudsGncjeRyJeo1inK84SKASKDV0L014WgFCFWRtG3vGUB6yh20Huc+bx4AIse4Dw2v"
+      },
+      "notes": "same sealing as docs/test-vectors.json; type=notice kind=number_conflict: someone on the server tried to register this phone's number (or this phone) on another account. No data about the other account.",
+      "payload": {
+        "challenge_key": "5CnPYy0oJVj5IxQJGMZF/Q==",
+        "kind": "number_conflict",
+        "push_id": "notice-0123456789abcdef0123456789abcdef",
+        "server_url": "https://sms.example.com",
+        "ts": 1767225600,
+        "type": "notice",
+        "v": 1
+      },
+      "push_id": "notice-0123456789abcdef0123456789abcdef",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ]
+}
