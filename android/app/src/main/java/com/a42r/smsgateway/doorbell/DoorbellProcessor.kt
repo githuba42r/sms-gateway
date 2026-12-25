@@ -26,6 +26,8 @@ interface DoorbellActions {
     fun requestAuth(ring: com.a42r.smsgateway.auth.AuthRing): Boolean = false
     /** `auth_resolved`: the request [rid] is over (another phone decided, the browser cancelled): cancel its notification. */
     fun resolveAuth(rid: String) {}
+    /** `notice` (Task 74b): a validated information notice (kind number_conflict): store the banner and notify. */
+    fun notice(n: com.a42r.smsgateway.notice.Notice) {}
 }
 
 sealed interface DoorbellResult {
@@ -66,6 +68,12 @@ class DoorbellProcessor(
             return DoorbellResult.Accepted("unpair")
         }
         if (bell.type == "auth" || bell.type == "auth_resolved") return authBell(bell.type, bell.pushId, fields)
+        if (bell.type == "notice") {
+            // Only the server's `notice-<random>` push id and a known kind with a time; anything else is dropped unseen.
+            val n = com.a42r.smsgateway.notice.AccountNotice.parse(bell.pushId, fields) ?: return drop("bad_notice")
+            try { actions.notice(n) } catch (e: Exception) { return drop("enqueue_failed") }
+            return accepted(bell.type, bell.pushId)
+        }
         // Remember the push id only after the work was really enqueued: the server's doorbell retries reuse the push_id.
         try {
             when (bell.type) {

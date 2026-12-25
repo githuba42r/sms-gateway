@@ -25,7 +25,8 @@ class DoorbellException(val reason: String) : Exception(reason)
 object DoorbellCrypto {
     private const val PAD = 512
     /** `auth` / `auth_resolved`: phone-approved sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.5). */
-    private val TYPES = setOf("send", "sync", "ping", "unpair", "contacts", "contacts_apply", "auth", "auth_resolved")
+    /** `notice` (Task 74b): an information notice for the user (kind `number_conflict`), see notice/AccountNotice.kt. */
+    private val TYPES = setOf("send", "sync", "ping", "unpair", "contacts", "contacts_apply", "auth", "auth_resolved", "notice")
 
     fun open(pushKey: ByteArray, p: String, i: String): Doorbell = openWithFields(pushKey, p, i).first
 

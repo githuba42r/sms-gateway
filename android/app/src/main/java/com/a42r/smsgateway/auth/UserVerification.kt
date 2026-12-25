@@ -19,6 +19,11 @@ import androidx.compose.ui.platform.LocalContext
 /** True when the phone has a screen lock (PIN, pattern, password; biometrics need one). Without one, BiometricPrompt cannot run. */
 fun deviceSecure(c: Context): Boolean = c.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
 
+/** The screen-lock check as an injectable seam (JVM tests use a fake); [AndroidScreenLock] asks KeyguardManager. */
+fun interface ScreenLock { fun secure(): Boolean }
+
+class AndroidScreenLock(private val c: Context) : ScreenLock { override fun secure() = deviceSecure(c) }
+
 /**
  * "Confirm it is you" for D15 and for turning the fingerprint setting off.
  *
