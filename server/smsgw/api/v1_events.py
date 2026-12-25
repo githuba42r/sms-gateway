@@ -1,7 +1,9 @@
 """``GET /api/v1/events``: Server-Sent Events stream of live updates for the signed-in user (Task 48).
 
 Auth: the browser session cookie, or an API token with scope ``read`` (a device-restricted token only sees events of
-its device). Administrators get 403 (there are no admin events). Every ``recheck_s`` seconds the stream re-reads the
+its device). An extension token (key proof checked at connect, like any request) gets ONLY ``contacts.synced`` and
+``contacts.changed`` (spec 2026-12-26-extension-oauth-design.md §8.2; filtered in the subscriber, so no other event can
+reach it), comment-only keepalives and ``contacts.changed {"reason":"resync"}`` in place of ``resync``. Administrators get 403 (there are no admin events). Every ``recheck_s`` seconds the stream re-reads the
 account (and the token): a blocked / disabled / deleted account, a role change to admin or a revoked token ends it.
 
 Each open stream holds one waitress worker thread; ``SSE_MAX_STREAMS`` (server) and ``SSE_MAX_STREAMS_PER_ACCOUNT``
@@ -21,9 +23,9 @@ from typing import Callable
 
 from flask import Blueprint, Response, g, jsonify, request
 
-from ..live import LiveHub, TooManyStreams, frame, monotonic
+from ..live import EXTENSION_EVENTS, LiveHub, TooManyStreams, frame, monotonic
 from ..ratelimit import client_key
-from .admin import Services, abort_json, forbid_admin, resolve_principal
+from .admin import Services, abort_json, forbid_admin, is_extension_token, resolve_principal
 
 log = logging.getLogger(__name__)
 RETRY_MS = 3000
@@ -31,6 +33,12 @@ PAD_BYTES = 2048
 PING = "event: ping\ndata: {}\n\n"           # no id: never moves the client's resume point
 GREETING = f"retry: {RETRY_MS}\n:{' ' * PAD_BYTES}\n: connected\n\n" + PING
 KEEPALIVE = ": keepalive\n" + PING
+# Extension-token streams (spec 2026-12-26-extension-oauth-design.md §8.2) carry no event type but contacts.synced and
+# contacts.changed: their greeting and keepalive are comments only (no `ping` event), and a needed `resync` is sent as
+# contacts.changed {"reason":"resync"} (the extension re-reads its contacts conditionally).
+EXT_GREETING = f"retry: {RETRY_MS}\n:{' ' * PAD_BYTES}\n: connected\n\n"
+EXT_KEEPALIVE = ": keepalive\n\n"
+EXT_RESYNC = ("contacts.changed", '{"reason":"resync"}')
 
 
 def ua_family(ua: str) -> str:
@@ -55,15 +63,22 @@ def make_events_blueprint(services: Services, hub: LiveHub,
         if g.account is None:
             abort_json(401, "authentication required")
         forbid_admin()
-        token_id, restrict = None, None
+        token_id, restrict, only = None, None, None
         if g.auth_via == "token":
             if "read" not in g.api_token.scopes:
                 abort_json(403, "token lacks read scope")
             token_id, restrict = g.api_token.id, g.api_token.device_id
+            if is_extension_token(g.api_token):
+                only = EXTENSION_EVENTS            # the filter lives in the subscriber: replay and live dispatch
+        ext = only is not None
+        greeting, keepalive = (EXT_GREETING, EXT_KEEPALIVE) if ext else (GREETING, KEEPALIVE)
+
+        def resync_frame() -> str:
+            return frame(*EXT_RESYNC, hub.current_id()) if ext else frame("resync", "{}", hub.current_id())
         account_id = g.account.id
         last = request.headers.get("Last-Event-ID") or request.args.get("last_event_id") or None
         try:
-            sub, replay, resync = hub.subscribe(account_id, restrict, last, ip=client_key())
+            sub, replay, resync = hub.subscribe(account_id, restrict, last, ip=client_key(), only_events=only)
         except TooManyStreams as e:
             log.info("live stream refused: account=%s too many streams (%s)", account_id[:8], e.scope)
             resp = jsonify(error="too_many_streams", scope=e.scope)
@@ -75,7 +90,7 @@ def make_events_blueprint(services: Services, hub: LiveHub,
         short = account_id[:8]
         log.info("live stream opened: account=%s ua=%s resumed=%s resync=%s via=%s", short,
                  ua_family(request.headers.get("User-Agent", "")), "yes" if last else "no",
-                 "yes" if resync else "no", g.auth_via)
+                 "yes" if resync else "no", "extension" if ext else g.auth_via)
         t0 = clock()
         st = {"reason": "client_disconnect", "events": 0, "logged": False}
 
@@ -102,10 +117,10 @@ def make_events_blueprint(services: Services, hub: LiveHub,
                 # ONE chunk, written and flushed at once: the reconnect delay, a ~2 KB comment (pushes proxies with a
                 # small buffering threshold to pass the stream on) and a first ping, so the page knows the stream
                 # works as soon as it is really delivered.
-                yield GREETING
+                yield greeting
                 if resync:
                     st["events"] += 1
-                    yield frame("resync", "{}", hub.current_id())
+                    yield resync_frame()
                 for ev in replay:
                     st["events"] += 1
                     yield frame(ev.event, ev.data, hub.event_id(ev.seq))
@@ -117,7 +132,7 @@ def make_events_blueprint(services: Services, hub: LiveHub,
                         return
                     if rs:
                         st["events"] += 1
-                        yield frame("resync", "{}", hub.current_id())
+                        yield resync_frame()
                     for ev in items:
                         st["events"] += 1
                         yield frame(ev.event, ev.data, hub.event_id(ev.seq))
@@ -137,7 +152,7 @@ def make_events_blueprint(services: Services, hub: LiveHub,
                         return
                     if t - last_out >= hub.keepalive_s:
                         last_out = t
-                        yield KEEPALIVE
+                        yield keepalive
             finally:
                 hub.unsubscribe(sub)
                 closed()

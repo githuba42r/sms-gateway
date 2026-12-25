@@ -137,8 +137,14 @@ EXTENSION_ROUTES = frozenset({
     ("GET", "/api/v1/contacts"),                # read-only: names for numbers, recipient suggestions
     ("GET", "/api/v1/devices"),                 # the Send tab's device / SIM choice
     ("DELETE", "/api/v1/tokens/current"),       # sign out
+    ("GET", "/api/v1/events"),                  # §8.2: live contacts.synced / contacts.changed ONLY (v1_events filters)
 })
 EXTENSION_ORIGINS = ("chrome-extension://", "moz-extension://")
+
+
+def is_extension_token(tok) -> bool:
+    """A token under the extension rules (§6.3): kind ``extension``, or any key-bound token (only OAuth mints those)."""
+    return tok is not None and (tok.kind == "extension" or bool(tok.bound_key))
 
 
 def _bearer_token(services: Services, raw: str):
@@ -165,7 +171,7 @@ def admit_token(services: Services, tok) -> None:
                                        request.get_data(), services.now(), tok.id)
         if err is not None:
             abort_json(401, err)
-    if tok.kind == "extension" or tok.bound_key:
+    if is_extension_token(tok):
         origin = request.headers.get("Origin")
         if origin is not None and not origin.startswith(EXTENSION_ORIGINS):
             abort_json(403, "extension_token_origin")

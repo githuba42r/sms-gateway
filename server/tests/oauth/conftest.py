@@ -86,7 +86,7 @@ class Ext:
         self.token_id = r.json["token_id"]
         return r
 
-    def call(self, method, path, payload=None, proof=True, extra=None, ts=None, client=None):
+    def call(self, method, path, payload=None, proof=True, extra=None, ts=None, client=None, **kw):
         body = b"" if payload is None else json.dumps(payload).encode()
         h = {"Authorization": "Bearer " + self.token}
         if payload is not None:
@@ -94,7 +94,7 @@ class Ext:
         if proof:
             h.update(self.sign(method, path, body, ts))
         h.update(extra or {})
-        return (client or self.w.app.test_client()).open(path, method=method, data=body, headers=h)
+        return (client or self.w.app.test_client()).open(path, method=method, data=body, headers=h, **kw)
 
 
 @pytest.fixture

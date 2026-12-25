@@ -448,7 +448,8 @@ defaults and never has none while a promotable device exists. Re-pairing the sam
 ### `GET /api/v1/events`
 
 Server-Sent Events stream of changes for the signed-in user (Task 48). **session or token** (scope `read`; a device-bound
-token only receives events of its device; a token without `read` gets `403`). Administrators get `403
+token only receives events of its device; a token without `read` gets `403`; an extension token receives only the contacts
+events, see [Extension-token streams](#extension-token-streams)). Administrators get `403
 admin_cannot_use_user_features` (there are no admin events). Anonymous: `401`.
 
 Response `200`, `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-store, no-transform`,
@@ -490,6 +491,19 @@ disconnected), and on server shutdown. Every open and close is logged at INFO (`
 ua=<browser family> resumed=yes|no ...`, `live stream closed: ... duration=<s> events=<n>
 reason=client_disconnect|server_cap|account_blocked|token_revoked|shutdown`).
 Events are in-process only (see *Live updates* in docs/self-hosting.md for proxies and multi-process deployments).
+
+#### Extension-token streams
+
+An [extension token](#extension-token-allow-list) may open this stream (the key proof is checked at connect like on any request,
+over the request target as sent, including `?last_event_id=`; `EventSource` cannot send headers, so the extension reads it with
+`fetch` and a `ReadableStream`). Such a stream receives **only** `contacts.synced` and `contacts.changed`: the filter is applied
+by the server where the stream subscribes (replayed events) and where events are dispatched to it (live events), so no other
+event type (`message.*`, `job.*`, `device.*`, `conversation.*`, `pairing.*`, or any type added later) ever reaches it, whatever is
+published. Its framing differs in two ways so that nothing else appears on the wire: the greeting and the keepalive are comments
+only (no `ping` event), and when a `resync` would be due it is sent as `contacts.changed` `{"reason":"resync"}` (re-read the
+contacts conditionally with `If-None-Match`; only `{"reason":"forgotten"}` means the cached copy must be wiped). The same caps
+(per account, per IP, server), the 15 s re-check (a revoked token or an inactive account ends the stream), `SSE_MAX_STREAM_S` and
+the open/close log lines (`via=extension`) apply. Tests: `server/tests/oauth/test_extension_events.py`.
 
 ## Contacts
 
@@ -547,7 +561,8 @@ sent), `web_only` (not written to any phone). `id` is an opaque server id. Only 
 `include_invalid=1` (then each number also has `"valid": bool`); contacts left without a number are omitted.
 Pages are sorted by name (case- and accent-insensitive, then id); the cursor is a keyset on that order, so it never repeats a
 contact and never skips one that still exists. Every response carries `Cache-Control: no-store` and an `ETag` (a hash of the
-response body); `If-None-Match` with it gets `304`. With `q` (max 100 chars) the server searches instead and returns at most 50
+response body); `If-None-Match` with it gets `304` (also through an [extension token](#key-bound-tokens): the header is not
+part of the signing string, the proof is still required). With `q` (max 100 chars) the server searches instead and returns at most 50
 contacts (no cursor), best first: every query word a prefix of a name word, then the query inside the name, then the query's
 digits inside a number (a leading national `0` is ignored); case- and accent-insensitive. `404 not_found` (a device that is
 not yours), `400` (`bad_cursor`, bad `limit`, empty `q`).
@@ -1184,6 +1199,7 @@ call exactly:
 | `GET /api/v1/contacts` (with `q`, `cursor`, `limit`) | read-only: names for numbers, recipient suggestions |
 | `GET /api/v1/devices` | the device / SIM choice when sending |
 | `DELETE /api/v1/tokens/current` | sign out |
+| `GET /api/v1/events` | live contacts updates: **only** `contacts.synced` and `contacts.changed` (see [the extension stream](#extension-token-streams)) |
 
 Everything else (every other `/api/v1` route, the web pages, `/oauth/*`, `/healthz`) answers
 `403 {"error":"extension_token_route_not_allowed"}`. When the request carries an `Origin` header whose scheme is not

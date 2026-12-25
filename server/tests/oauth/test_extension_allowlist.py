@@ -1,4 +1,4 @@
-"""Spec §6.3: an extension token reaches exactly the allow-listed (method, route) pairs. Walks EVERY registered /api/v1 route and
+"""Spec §6.3 (+ §8.2: GET /api/v1/events): an extension token reaches exactly the allow-listed (method, route) pairs. Walks EVERY registered /api/v1 route and
 method with a valid, freshly signed extension token: a new route is denied until it is added to EXTENSION_ROUTES on purpose."""
 import re
 
@@ -7,7 +7,7 @@ from smsgw.api.admin import EXTENSION_ROUTES
 DENIED = {"error": "extension_token_route_not_allowed"}
 EXPECTED = {("POST", "/api/v1/messages"), ("GET", "/api/v1/messages"), ("GET", "/api/v1/messages/<job_id>"),
             ("GET", "/api/v1/conversations"), ("GET", "/api/v1/contacts"), ("GET", "/api/v1/devices"),
-            ("DELETE", "/api/v1/tokens/current")}
+            ("DELETE", "/api/v1/tokens/current"), ("GET", "/api/v1/events")}
 
 
 def test_the_allow_list_is_exactly_the_spec_table():
@@ -23,6 +23,11 @@ def test_every_api_v1_route_and_method(w, ext):
     for rule, method in rules:
         if (method, rule) == ("DELETE", "/api/v1/tokens/current"):
             continue                                            # signs the token out: checked last
+        if (method, rule) == ("GET", "/api/v1/events"):
+            r = ext.call(method, rule, buffered=False)           # a stream: never read to its end
+            (allowed if r.status_code == 200 else denied).add((method, rule))
+            r.close()
+            continue
         path = re.sub(r"<(?:[a-z]+:)?([a-z_]+)>", lambda m: "0" if m.group(1) == "ordinal" else "f" * 32, rule)
         r = ext.call(method, path, {} if method in ("POST", "PUT", "PATCH") else None)
         assert r.status_code != 401, (method, rule, r.json)      # the proof itself was always good
@@ -45,7 +50,9 @@ def test_allowed_routes_work_and_contacts_stay_read_only(w, ext):
     assert ext.call("GET", "/api/v1/messages/" + r.json["jobs"][0]["id"]).status_code == 200
     r = ext.call("POST", "/api/v1/messages", {"to": "+61412345678", "text": "", "attachments": ["a" * 32]})
     assert r.status_code == 403 and r.json == DENIED                      # text only
-    assert ext.call("GET", "/api/v1/events").json == DENIED
+    r = ext.call("GET", "/api/v1/events", buffered=False)              # §8.2: allowed, filtered (test_extension_events.py)
+    assert r.status_code == 200 and r.mimetype == "text/event-stream"
+    r.close()
     assert ext.call("GET", "/api/v1/tokens").json == DENIED
 
 
