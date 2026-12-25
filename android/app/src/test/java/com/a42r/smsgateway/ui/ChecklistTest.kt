@@ -10,7 +10,7 @@ import org.junit.Test
 class ChecklistTest {
     private fun perm(granted: Boolean, asked: Boolean = false, canAsk: Boolean = true) = PermissionSnapshot(granted, asked, canAsk)
     private val allGood = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true, contacts = perm(true),
-        receiveSms = perm(true), readSms = perm(true))
+        receiveSms = perm(true), readSms = perm(true), writeContacts = perm(true))
     private fun rows(i: ChecklistInputs) = Checklist.build(i).rows.associate { it.id to it.state }
 
     @Test fun everythingGrantedIsAllSet() {
@@ -55,7 +55,7 @@ class ChecklistTest {
     }
 
     @Test fun rowsAreInTheDocumentedOrderAndExtensible() {
-        assertEquals(listOf(Id.SendSms, Id.ReceiveSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.ReadSms, Id.RestrictedSettings),
+        assertEquals(listOf(Id.SendSms, Id.ReceiveSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.WriteContacts, Id.ReadSms, Id.RestrictedSettings),
             Checklist.build(allGood).rows.map { it.id })
         val extra = Checklist.build(allGood.copy(sdk = 31), extraRows = listOf(ChecklistRow(Id.Battery, State.NeedsAction)))
         assertFalse(extra.allSet); assertEquals(State.NeedsAction, extra.rows.last().state)
@@ -109,5 +109,16 @@ class ChecklistTest {
     @Test fun smsRowsDefaultToNotGrantedSoOlderCallersAreNotToldAllIsSet() {
         val i = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true)
         assertEquals(State.NeedsAction, rows(i)[Id.ReceiveSms]); assertFalse(Checklist.build(i).allSet)
+    }
+
+    // ---- Task 59: contact editing row (optional like Contacts) ----
+    @Test fun writeContactsRowIsOptionalNeverBlocksAllSetAndIsNotNagged() {
+        fun st(c: PermissionSnapshot) = rows(allGood.copy(writeContacts = c))[Id.WriteContacts]
+        assertEquals(State.Optional, st(perm(false, false, true))); assertEquals(State.NotAllowed, st(perm(false, true, true)))
+        assertEquals(State.PermanentlyDenied, st(perm(false, true, false))); assertEquals(State.Ok, st(perm(true)))
+        for (c in listOf(perm(false, false, true), perm(false, true, true), perm(false, true, false), perm(true))) {
+            val cl = Checklist.build(allGood.copy(writeContacts = c)); assertTrue(cl.allSet); assertFalse(cl.highlightRestricted)
+        }
+        assertTrue(Id.WriteContacts in Checklist.OPTIONAL)
     }
 }

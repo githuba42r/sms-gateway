@@ -137,6 +137,14 @@ fun ContactsSyncSection(ui: HeartbeatUi, onSyncNow: () -> Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.contacts_title), style = MaterialTheme.typography.titleMedium)
         Text(line, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("contacts_status"))
+        val (editLine, editError) = when (val e = ui.contactEdits) {
+            ContactEditsStatus.Off -> stringResource(R.string.contacts_edits_off) to false
+            ContactEditsStatus.NeedsRead -> stringResource(R.string.contacts_edits_needs_read) to false
+            ContactEditsStatus.Waiting -> stringResource(R.string.contacts_edits_waiting) to false
+            is ContactEditsStatus.Applied -> stringResource(R.string.contacts_edits_applied, n.format(e.total), relativeText(now, e.timeMs)) to false
+            is ContactEditsStatus.Failed -> stringResource(R.string.contacts_edits_failed, e.error, relativeText(now, e.timeMs)) to true
+        }
+        Text(editLine, color = if (editError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface, modifier = Modifier.testTag("contact_edits_status"))
         Button(onClick = { answer = onSyncNow() }, enabled = ui.contactsGranted, modifier = Modifier.fillMaxWidth().testTag("sync_contacts_now")) {
             Icon(Icons.Filled.Person, contentDescription = null); Text(stringResource(R.string.contacts_sync_now), Modifier.padding(start = 8.dp))
         }

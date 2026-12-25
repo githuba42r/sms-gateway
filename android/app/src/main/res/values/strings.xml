@@ -77,6 +77,15 @@
     <string name="step_contacts_why">Needed to let you pick recipients in the web app. Your contacts are uploaded ONLY to your own server, never anywhere else. Optional: without it nothing is uploaded. Take the permission away later to stop.</string>
     <string name="step_contacts_action">Allow contacts</string>
     <string name="step_contacts_denied_hint">Android will not ask again. If you want contacts in the web app, open App info, then Permissions, and allow Contacts.</string>
+    <string name="step_write_contacts_title">Allow contact editing</string>
+    <string name="step_write_contacts_why">Needed to apply contacts you add, edit or delete in the web app to this phone\'s address book. It also needs the Contacts permission above. New contacts are saved on the phone only (not in your Google account). Optional: without it, edits made in the web app are not applied.</string>
+    <string name="step_write_contacts_action">Allow contact editing</string>
+    <string name="step_write_contacts_denied_hint">Android will not ask again. If you want contact edits from the web app applied here, open App info, then Permissions, and allow Contacts.</string>
+    <string name="contacts_edits_off">Contact edits: Off: permission not granted</string>
+    <string name="contacts_edits_needs_read">Contact edits: Off: also allow Contacts in the Setup page</string>
+    <string name="contacts_edits_waiting">Contact edits: allowed, none yet</string>
+    <string name="contacts_edits_applied">Contact edits: applied %1$s · %2$s</string>
+    <string name="contacts_edits_failed">Contact edits: last run failed (%1$s) · %2$s</string>
     <string name="contacts_title">Contacts</string>
     <string name="contacts_off">Off: permission not granted</string>
     <string name="contacts_not_allowed">Not allowed</string>

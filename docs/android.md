@@ -355,6 +355,62 @@ checks). Without the permission it does nothing. Test vector: `docs/test-vectors
 **Manual check (after granting the permission):** open Menu, Heartbeat and status, press **Sync contacts now**; the status line
 becomes "Contacts: synced N · just now"; the web Devices page shows "Last synced ... N contacts".
 
+### Contact edits from the web (Task 59)
+
+**What it does.** Contacts you add, edit or delete on the web Contacts page are applied to this phone's address book (the choice "I want
+the contacts to update the phone contacts also"). The phone fetches the waiting edits over the signed device API, applies each one,
+tells the server what happened, and then, if the Contacts permission is granted, uploads a fresh contacts snapshot so the web page
+and the phone agree.
+
+**Permission.** A second optional permission, **Allow contact editing** (`WRITE_CONTACTS`), has its own row in the Setup checklist, with
+the same pattern as Contacts: offered once, never nagged, never blocks "All set", and after Android stops asking the row points to App
+info. It needs the **Contacts** permission (`READ_CONTACTS`) too, because finding a contact to change needs read access. Without
+both, every edit is answered `rejected` / `no_permission` (the web page then says "Allow contact editing in the app") and nothing is
+queued or applied later. There is no extra "restricted settings" guidance for this row (the existing guidance covers the SMS rows only).
+
+**When it runs.** One unique background job, `contacts-apply` (network required, expedited when Android allows, exponential backoff),
+queued by: the `contacts_apply` doorbell (same decryption, server check and de-duplication as every doorbell), a heartbeat answer with
+`contacts_changes_pending: true` (so a missed push is caught within one heartbeat period), and an app start (at most every 10 minutes).
+A request while a run is active appends exactly one follow-up. A run handles at most 500 changes; the rest go in a follow-up run.
+
+**How edits are applied** (`ContactsApplyRunner`, `ContactOpBuilder`, `AndroidContactsBook`; one atomic ContentProviderOperation batch
+per change):
+- **add**: a new raw contact in the **local, unsynced "Phone" account** (null account type and name), so a contact made in the web is
+  never pushed into your Google account. It gets the name, every number with its label (unknown labels become custom labels) and
+  the note, plus a marker (`SOURCE_ID = a42r:<server client id>`) and automatic aggregation switched off for it, so it never merges
+  with, and a later delete never takes, one of your own contacts. The answer carries `new_lookup_key`, the lookup key of the created
+  contact (the id the next snapshot uses).
+- **update**: the contact is found by its lookup key. Its name, **all** phone numbers and its note are replaced by the given values (an
+  empty name or note removes the row); e-mail addresses, photos, addresses and everything else are left alone. Where the aggregate has
+  several raw contacts, existing name and note rows are updated in place, and the new numbers go to the raw contact that holds the name.
+  Contact gone: `failed` / `not_found`.
+- **delete**: the raw contacts that the lookup key resolves to are deleted, and nothing else. Already gone counts as `applied`.
+- Anything else the phone cannot do is `failed` (`bad_change`, `error`) or `rejected` (`unsupported_op`).
+
+**Safe to repeat.** Each answer is first written to a small ledger (change id, state, reason code: no names, numbers, notes or lookup
+keys), so after a crash or a lost answer the same change is answered again from the ledger and never applied twice. An add whose batch
+ran but whose ledger write did not is found again by its marker before anything is inserted. Entries are dropped once the server has
+the answer (and after 31 days, or beyond 1,000). Unpair, "device removed", re-pair and a storage reset clear the ledger and the status
+with the rest of the contacts state; the shared device-removed handling is unchanged.
+
+**What you see.** Menu, Heartbeat and status shows a line under the contacts sync line: `Contact edits: applied N · 2 h ago` (N counts
+since pairing), `Off: permission not granted`, `Off: also allow Contacts in the Setup page`, `allowed, none yet` or the last error code.
+Logs carry counts and codes only, never a name or number.
+
+**Caveats.** If Android's own aggregation had already merged something into the contact, deleting it by lookup key deletes every raw
+contact the key resolves to (that is the protocol's rule); contacts created by the app are protected from merging as above. A contact
+whose lookup key changed because the user merged or split it in the Contacts app is followed by Android's own lookup (the key is
+re-resolved), and one that cannot be found is `not_found`.
+
+**Manual check on a phone (use a throwaway contact only).**
+1. Setup: allow Contacts and "Allow contact editing"; the row turns to done and "All set" is unchanged.
+2. In the web Contacts page add "Zz Test One" with two numbers (mobile, work) and a note: within seconds it appears in the phone's
+   Contacts app (under "Phone", not under Google) with both numbers and labels and the note; the web page shows it applied.
+3. Edit its name and replace a number in the web: the phone shows the new name and exactly the new numbers.
+4. Delete it in the web: it disappears on the phone. Check that no other contact changed.
+5. Take "Allow contact editing" away, add a contact in the web: the web shows "Allow contact editing in the app"; nothing is added.
+6. Airplane mode, edit in the web, then turn it off: the edit applies after the next heartbeat or app start.
+
 ### Received SMS: upload to your server, and history resync (Task 17)
 
 **Not the default SMS app.** SMS Gateway never asks to become the default SMS app and does not need to. Android delivers the

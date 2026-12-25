@@ -67,6 +67,7 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
             else PermissionSnapshot(true, false, false),
         batteryUnrestricted = ui.batteryUnrestricted,
         contacts = snapshot("contacts", arrayOf(Manifest.permission.READ_CONTACTS)),
+        writeContacts = snapshot("write_contacts", arrayOf(Manifest.permission.WRITE_CONTACTS)),
         receiveSms = snapshot("receive_sms", arrayOf(Manifest.permission.RECEIVE_SMS)),
         readSms = snapshot("read_sms", arrayOf(Manifest.permission.READ_SMS)),
     )
@@ -76,6 +77,7 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
     val phoneLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { hvm.markPermissionAsked("phone"); tick++ }
     // The answer starts (granted) or leaves off (denied) contacts sync through HeartbeatViewModel.refresh -> reconcilePermission.
     val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("contacts"); hvm.refresh(); tick++ }
+    val writeContactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("write_contacts"); hvm.refresh(); tick++ }
     val receiveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("receive_sms"); tick++ }
     val readSmsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("read_sms"); tick++ }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("notifications"); tick++ }
@@ -104,6 +106,8 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
                 }
                 Id.Contacts -> StepRow(row, R.string.step_contacts_title, R.string.step_contacts_why, "setup_contacts", R.string.step_contacts_action,
                     { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }, { openAppInfoSettings(context) })
+                Id.WriteContacts -> StepRow(row, R.string.step_write_contacts_title, R.string.step_write_contacts_why, "setup_write_contacts", R.string.step_write_contacts_action,
+                    { writeContactsLauncher.launch(Manifest.permission.WRITE_CONTACTS) }, { openAppInfoSettings(context) })
                 Id.RestrictedSettings -> Column(Modifier.testTag("setup_restricted"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.step_restricted_title), style = MaterialTheme.typography.titleMedium,
                         color = if (checklist.highlightRestricted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
@@ -151,7 +155,7 @@ private fun StepRow(
             State.NeedsAction -> if (row.id != Id.Battery) OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
                 else OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
             State.PermanentlyDenied -> {
-                Text(stringResource(when (row.id) { Id.Contacts -> R.string.step_contacts_denied_hint; Id.ReadSms -> R.string.step_readsms_denied_hint; else -> R.string.step_denied_hint }),
+                Text(stringResource(when (row.id) { Id.Contacts -> R.string.step_contacts_denied_hint; Id.ReadSms -> R.string.step_readsms_denied_hint; Id.WriteContacts -> R.string.step_write_contacts_denied_hint; else -> R.string.step_denied_hint }),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_app_info")) { Text(stringResource(R.string.step_open_app_info)) }
             }

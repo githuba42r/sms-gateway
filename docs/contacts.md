@@ -150,3 +150,11 @@ Everything below is device-authenticated (the same signed requests as `POST /api
 4. After applying, upload a fresh snapshot (the server then drops the applied changes). The snapshot upload is unchanged.
 5. The permission is optional and asked for only when the user first uses contact editing; reading (READ_CONTACTS) keeps working
    without it.
+
+### Android (Task 59)
+
+The Android app implements the protocol above: optional permission `WRITE_CONTACTS` ("Allow contact editing" in Setup; it also needs
+`READ_CONTACTS`), a unique `contacts-apply` job queued by the `contacts_apply` doorbell, `contacts_changes_pending` in the heartbeat answer
+and an app start, per-change results with an apply ledger (idempotent by change id), and a snapshot upload after anything was applied.
+Web-created contacts are saved in the phone's local, unsynced account, marked with the server's `client_id`. Details, limits and the
+manual check are in [android.md](android.md#contact-edits-from-the-web-task-59).
