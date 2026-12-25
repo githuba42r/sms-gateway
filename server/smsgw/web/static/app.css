@@ -377,3 +377,51 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .msg.job.sent .job-status, .msg.job.delivered .job-status { color: var(--ok); }
 .msg.job.failed .job-status, .msg.job.expired .job-status, .msg.job.unknown .job-status { color: var(--danger); }
 .msg.job.expired, .msg.job.unknown { border-color: var(--danger); }
+
+/* Task 54: Conversations page, two panes (list | thread) like Google Messages web; <=700px one pane at a time (data-view) */
+body[data-page="conversations"] main { max-width: 80rem; }
+.convs { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 1rem; height: calc(100vh - 7rem); height: calc(100dvh - 7rem); min-height: 24rem; }
+.convs .card { margin: 0; min-height: 0; }
+.conv-list { overflow-y: auto; padding: .25rem 0; }
+.conv-items { margin: 0; }
+.conv-items li { padding: 0; }
+.conv-item { display: block; padding: .6rem 1rem; text-decoration: none; color: var(--fg); border-left: 3px solid transparent; }
+.conv-item:hover { background: var(--bg); }
+.conv-item[aria-current="true"] { background: var(--bg); border-left-color: var(--accent); }
+.conv-item:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.conv-line { display: flex; justify-content: space-between; gap: .75rem; align-items: baseline; min-width: 0; }
+.conv-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-time { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.conv-sub, .conv-count { font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conv-count { white-space: nowrap; margin-left: auto; }
+.conv-list > p { padding: 0 1rem; }
+.conv-pane { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.conv-none { margin: auto; }
+.conv-open { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.conv-open[hidden], .conv-none[hidden] { display: none; }
+.conv-head { display: flex; align-items: center; gap: .5rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
+.conv-head h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; } .conv-head p { margin: 0; }
+.conv-head h2:focus { outline: none; }
+.conv-back { display: none; }
+.thread-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem; overscroll-behavior: contain; }
+.thread-scroll .thread { gap: .35rem; }
+.thread .day-head { align-self: center; margin: .75rem 0 .25rem; }
+.thread .day-head h3 { margin: 0; font-size: .8rem; font-weight: 600; color: var(--muted); padding: .1rem .75rem; border: 1px solid var(--line); border-radius: 999px; background: var(--card); }
+.load-earlier { text-align: center; margin: 0 0 .5rem; } .load-earlier[hidden] { display: none; }
+.msg .meta time { cursor: help; }
+.conv-compose { padding: .6rem 1rem; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: end; margin: 0; }
+.conv-compose textarea { width: 100%; resize: none; box-sizing: border-box; }
+.conv-compose .send-guard, .conv-compose .pop { grid-column: 1 / -1; }
+/* the reply row: the small title with the settings icon above the box (Task 52 keeps the icon right of the form title) */
+.conv-open > .page-head { margin: 0; padding: .35rem 1rem 0; border-top: 1px solid var(--line); }
+.conv-open > .page-head h2 { margin: 0; font-size: .9rem; color: var(--muted); }
+.conv-open > .page-head + .adv-summary, .conv-open > .page-head + .adv-hint { margin: 0; }
+.conv-compose { border-top: 0; padding-top: .25rem; }
+.conv-send { display: flex; gap: .25rem; align-items: center; }
+.conv-pane > .conv-open > .adv-hint, .conv-pane > .conv-open > .adv-summary { margin: 0; padding: .25rem 1rem 0; }
+@media (max-width: 700px) {
+  body[data-page="conversations"] main { padding: .4rem; }
+  .convs { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 6rem); height: calc(100dvh - 6rem); }
+  .convs[data-view="list"] .conv-pane, .convs[data-view="thread"] .conv-list { display: none; }
+  .conv-back { display: inline-flex; }
+}

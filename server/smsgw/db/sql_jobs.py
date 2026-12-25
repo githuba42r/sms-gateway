@@ -129,14 +129,24 @@ class SqlJobRepo(Base):
             stmt = stmt.where(t.c.device_id == device_id)
         return self._all(Job, stmt.order_by(t.c.created_ts.desc(), t.c.id).limit(limit))
 
-    def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50):
+    def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50, descending=False):
         """Ascending (created_ts*1000, id) page; ``after`` is the (ts_ms, id) keyset of the last entry already seen
-        (it may come from a message row, so ts_ms need not be a multiple of 1000)."""
+        (it may come from a message row, so ts_ms need not be a multiple of 1000). ``descending`` (Task 54): newest first,
+        ``after`` bounds from above (entries strictly older than it)."""
         stmt = select(t).where(t.c.account_id == account_id)
         if address_blind is not None:
             stmt = stmt.where(t.c.to_blind == address_blind)
         if device_id is not None:
             stmt = stmt.where(t.c.device_id == device_id)
+        if descending:
+            if after is not None:
+                ts, jid = after
+                secs = ts // 1000
+                if ts % 1000 == 0:
+                    stmt = stmt.where(or_(t.c.created_ts < secs, and_(t.c.created_ts == secs, t.c.id < jid)))
+                else:
+                    stmt = stmt.where(t.c.created_ts <= secs)      # created_ts*1000 < ts  <=>  created_ts <= ts//1000
+            return self._all(Job, stmt.order_by(t.c.created_ts.desc(), t.c.id.desc()).limit(limit))
         if after is not None:
             ts, jid = after
             secs = ts // 1000

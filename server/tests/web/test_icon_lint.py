@@ -60,7 +60,7 @@ VISIBLE_TEXT_ALLOWED_PATTERNS = [re.compile(r".+-reset-confirm$"),
     # Task 46: the six main-navigation links. They are icon-only on wide screens (CSS clips the word), but the word is part of the
     # link so the mobile hamburger menu can show icon + label (a bare glyph list is not understandable) and the accessible name
     # equals the visible word (WCAG 2.5.3). The hamburger itself (nav-toggle) is NOT in this list: it stays icon-only.
-    re.compile(r"^nav-(messages|devices|webhooks|tokens|users|settings)$")]
+    re.compile(r"^nav-(messages|conversations|devices|webhooks|tokens|users|settings)$")]
 # A tab (role="tab") is named by its visible words (nginx, Caddy ...) and is created through SG.tabButton, not an action button.
 NON_ICON_ROLES = {"tab"}
 

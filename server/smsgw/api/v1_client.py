@@ -107,7 +107,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
             msgs, nxt = messages.list_messages(
                 g.account.id, conversation=request.args.get("conversation") or None,
                 device_id=restrict or device_id, after=request.args.get("after") or None,
-                limit=limit)
+                limit=limit, order=request.args.get("order") or "asc")
         except MessageError as e:
             return jsonify(error=e.code, detail=e.detail), e.status
         return jsonify(messages=[_pub(m) for m in msgs], next_cursor=nxt)

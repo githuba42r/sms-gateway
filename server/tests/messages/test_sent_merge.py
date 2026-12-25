@@ -167,6 +167,44 @@ def test_cursor_after_job_with_ms_ts_between_seconds(client, jobs, msgs, account
     assert [e["body"] for e in r["messages"]] == ["b"] and r["next_cursor"] is None
 
 
+# ---- Task 54: order=desc (newest N, then walk back) ----
+def test_order_desc_is_the_exact_reverse_and_pages_back(client, jobs, msgs, account, device, token, clock):
+    msgs.ingest(device, [item(f"i{n}", "in", ts=NOW_MS + n * 1000, body=f"in{n}") for n in (0, 2, 4, 6)])
+    for n in (1, 3, 5):
+        send(jobs, account, device, f"out{n}", at=1_000_000 + n)
+    msgs.ingest(device, [item("tie", "in", ts=(1_000_000 + 3) * 1000, body="tie")])
+    msgs.ingest(device, [item("frac", "in", ts=NOW_MS + 4500, body="frac")])        # ms between two job seconds
+    want = [e["body"] for e in thread(client, token, limit=200)["messages"]]
+    assert [e["body"] for e in thread(client, token, limit=200, order="desc")["messages"]] == want[::-1]
+    r = thread(client, token, limit=3, order="desc")
+    assert [e["body"] for e in r["messages"]] == want[::-1][:3]        # the newest page in one call, newest first
+    got, cur = [], None
+    for _ in range(20):
+        r = thread(client, token, limit=2, order="desc", **({"after": cur} if cur else {}))
+        got += [e["body"] for e in r["messages"]]
+        cur = r["next_cursor"]
+        if not cur:
+            break
+    assert got == want[::-1]
+
+
+def test_order_desc_cursor_after_job_with_ms_ts_between_seconds(client, jobs, msgs, account, device, token, clock):
+    msgs.ingest(device, [item("a", "in", ts=NOW_MS - 1, body="a"), item("b", "in", ts=NOW_MS + 1, body="b")])
+    send(jobs, account, device, "j")
+    r = thread(client, token, limit=1, order="desc")
+    assert [e["body"] for e in r["messages"]] == ["b"]
+    r = thread(client, token, limit=1, order="desc", after=r["next_cursor"])
+    assert [e["body"] for e in r["messages"]] == ["j"]
+    r = thread(client, token, limit=1, order="desc", after=r["next_cursor"])
+    assert [e["body"] for e in r["messages"]] == ["a"] and r["next_cursor"] is None
+
+
+def test_order_must_be_asc_or_desc(client, token):
+    r = client.get("/api/v1/messages?order=sideways", headers=auth(token))
+    assert r.status_code == 400 and r.get_json()["error"] == "bad_order"
+    assert client.get("/api/v1/messages?order=asc", headers=auth(token)).status_code == 200
+
+
 # ---- dedupe: ingest time ----
 def test_ingest_skips_out_message_matching_a_job(client, jobs, msgs, account, device, token, repos):
     j = send(jobs, account, device, "hello")

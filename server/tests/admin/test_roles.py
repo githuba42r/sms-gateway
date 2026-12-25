@@ -62,7 +62,7 @@ ROUTES = {
     # ---- user ----
     ("GET", "/"): "user", ("GET", "/devices"): "user", ("GET", "/devices/pair"): "user",
     ("GET", "/api/v1/events"): "user", ("GET", "/api/v1/pairing/<pairing_id>"): "user",
-    ("GET", "/webhooks"): "user", ("GET", "/tokens"): "user", ("GET", "/conversation/<path:number>"): "user",
+    ("GET", "/webhooks"): "user", ("GET", "/tokens"): "user", ("GET", "/conversation/<path:number>"): "user", ("GET", "/conversations"): "user",
     ("POST", "/api/v1/devices/pair"): "user", ("GET", "/api/v1/devices"): "user",
     ("PATCH", "/api/v1/devices/<device_id>"): "user", ("DELETE", "/api/v1/devices/<device_id>"): "user",
     ("POST", "/api/v1/devices/<device_id>/probe"): "user", ("POST", "/api/v1/devices/<device_id>/resync"): "user",
@@ -161,7 +161,7 @@ def test_admin_pages_and_redirects(env):
     a = env.admin
     assert a.get("/admin").headers["Location"] == "/admin/users"
     assert a.get("/admin/accounts").headers["Location"] == "/admin/users"
-    for p in ("/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversation/+61400000001"):
+    for p in ("/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversations", "/conversation/+61400000001"):
         r = a.get(p)
         assert r.status_code == 302 and r.headers["Location"] == "/admin/users", p
     for p in ("/admin/users", "/admin/settings", "/admin/fcm", "/admin/auth", "/admin/email", "/admin/audit",
@@ -188,7 +188,7 @@ def test_admin_nav_has_only_users_and_settings(env):
 def test_user_nav_has_no_admin_entries(env):
     c, _ = env.user("u1")
     html = c.get("/").get_data(as_text=True)
-    assert _nav_hrefs(html) == ["/", "/devices", "/webhooks", "/tokens"]
+    assert _nav_hrefs(html) == ["/", "/conversations", "/devices", "/webhooks", "/tokens"]
     assert "/admin" not in re.search(r"<header.*?</header>", html, re.S).group(0)
 
 

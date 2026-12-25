@@ -91,7 +91,7 @@ def test_contacts_js_has_no_web_storage_no_html_strings_no_raw_buttons():
 
 def test_compose_js_still_posts_the_to_list_and_keeps_thread_number():
     js = (STATIC / "compose.js").read_text()
-    assert "opts.number || opts.recipients.recipients()" in js
+    assert "opts.number() : opts.number) || (opts.recipients && opts.recipients.recipients())" in js
     assert '"/api/v1/messages"' in js
 
 

@@ -79,7 +79,7 @@
     });
   }
 
-  // opts.number: fixed recipient (thread view) | opts.recipients: the recipient field (home); opts.onDevices(devices): after the
+  // opts.number: fixed recipient (thread view; a function when the thread can change, Task 54) | opts.recipients: the recipient field (home); opts.onDevices(devices): after the
   // device list loaded; opts.onJob(job, text): called per queued job.
   function mount(opts) {
     var form = document.getElementById("compose");
@@ -103,7 +103,7 @@
       ev.preventDefault();
       if (!applyGuard().canSend) { return; }
       // thread view: a fixed number. Home: the recipient field (chips; commits what is typed, or shows its own message).
-      var to = opts.number || opts.recipients.recipients();
+      var to = (typeof opts.number === "function" ? opts.number() : opts.number) || (opts.recipients && opts.recipients.recipients());
       if (!to) { return; }
       var text = document.getElementById("text").value;
       var dev = document.getElementById("device").value, sim = document.getElementById("sim").value;

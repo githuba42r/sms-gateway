@@ -29,7 +29,8 @@
       <li>{{ icon_link("/admin/users", "users", "Users", kind="subtle", text="Users", cls="nav-link", id="nav-users", extra_attrs={"aria-current": "page" if nav == 'users' else none}) }}</li>
       <li>{{ icon_link("/admin/settings", "settings", "Settings", kind="subtle", text="Settings", cls="nav-link", id="nav-settings", extra_attrs={"aria-current": "page" if nav == 'settings' else none}) }}</li>
     {% else %}
-      <li>{{ icon_link("/", "message", "Messages", kind="subtle", text="Messages", cls="nav-link", id="nav-messages", extra_attrs={"aria-current": "page" if path == '/' or path.startswith('/conversation') else none}) }}</li>
+      <li>{{ icon_link("/", "message", "Messages", kind="subtle", text="Messages", cls="nav-link", id="nav-messages", extra_attrs={"aria-current": "page" if path == '/' else none}) }}</li>
+      <li>{{ icon_link("/conversations", "message", "Conversations", kind="subtle", text="Conversations", cls="nav-link", id="nav-conversations", extra_attrs={"aria-current": "page" if path.startswith('/conversation') else none}) }}</li>
       <li>{{ icon_link("/devices", "phone", "Devices", kind="subtle", text="Devices", cls="nav-link", id="nav-devices", extra_attrs={"aria-current": "page" if path.startswith('/devices') else none}) }}</li>
       <li>{{ icon_link("/webhooks", "link", "Webhooks", kind="subtle", text="Webhooks", cls="nav-link", id="nav-webhooks", extra_attrs={"aria-current": "page" if path.startswith('/webhooks') else none}) }}</li>
       <li>{{ icon_link("/tokens", "key", "API tokens", kind="subtle", text="API tokens", cls="nav-link", id="nav-tokens", extra_attrs={"aria-current": "page" if path.startswith('/tokens') else none}) }}</li>

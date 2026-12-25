@@ -50,13 +50,19 @@ class SqlMessageRepo(Base):
             stmt = stmt.where(t.c.device_id == device_id)
         return self._all(Message, stmt.order_by(t.c.ts_ms.desc(), t.c.id).limit(limit))
 
-    def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50):
-        """Ascending (ts_ms, id) page; ``after`` is the (ts_ms, id) of the last row already seen."""
+    def list_page(self, account_id, *, address_blind=None, device_id=None, after=None, limit=50, descending=False):
+        """Ascending (ts_ms, id) page; ``after`` is the (ts_ms, id) of the last row already seen. ``descending`` (Task 54)
+        reverses the order: newest first, and ``after`` then bounds from above (rows strictly older than it)."""
         stmt = select(t).where(t.c.account_id == account_id)
         if address_blind is not None:
             stmt = stmt.where(t.c.address_blind == address_blind)
         if device_id is not None:
             stmt = stmt.where(t.c.device_id == device_id)
+        if descending:
+            if after is not None:
+                ts, mid = after
+                stmt = stmt.where(or_(t.c.ts_ms < ts, and_(t.c.ts_ms == ts, t.c.id < mid)))
+            return self._all(Message, stmt.order_by(t.c.ts_ms.desc(), t.c.id.desc()).limit(limit))
         if after is not None:
             ts, mid = after
             stmt = stmt.where(or_(t.c.ts_ms > ts, and_(t.c.ts_ms == ts, t.c.id > mid)))

@@ -200,9 +200,13 @@ Status of a send job. **session or token** (scope `read` or `send`).
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
 
-Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50).
+Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50), `order` (`asc`, the
+default, or `desc`; Task 54).
 `200 {"messages": [{"id","device_id","direction":"in"|"out","address","body","sim_subscription_id","ts_ms"}], "next_cursor": "..."|null}`.
 Pass `next_cursor` as `after` for the next page.
+`order=desc` returns the same stream newest first, and `after` then means "older than this cursor": `?conversation=X&order=desc&limit=50`
+is the latest 50 entries of a thread, and passing each `next_cursor` back as `after` walks back in time (a client reverses each
+page to show it oldest first). Any other `order` is `400 bad_order`.
 
 *Merged stream (Task 53).* Texts sent through the gateway (`POST /api/v1/messages`) appear as extra `direction:"out"` entries
 that also carry `job_id` (equal to `id`), `state` (`queued|leased|sent|delivered|failed|expired|unknown`), `failure_reason`,

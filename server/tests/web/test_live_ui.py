@@ -65,10 +65,10 @@ def test_pages_subscribe_and_poll_slowly():
     assert "SG.poll(load, 15000)" not in devices and "SG.live.pollDue(lastLoad)" in devices   # Task 50: 15 s down / 60 s healthy
     for ev in ("device.paired", "device.updated", "device.removed", "contacts.synced", "resync"):
         assert f'"{ev}"' in devices, ev
-    home = (STATIC / "home.js").read_text()
-    assert "SG.poll(load, 5000)" not in home and '"message.new"' in home and '"job.updated"' in home
+    conv = (STATIC / "conversations.js").read_text()      # Task 54: the conversation list and thread live on one page
+    assert "SG.poll(load, 5000)" not in conv and '"message.new"' in conv and '"job.updated"' in conv and "SG.live.pollDue(lastLoad)" in conv
+    assert '"message.new"' not in (STATIC / "home.js").read_text()
     assert '"job.updated"' in (STATIC / "compose.js").read_text()
-    assert '"message.new"' in (STATIC / "conversation.js").read_text()
     assert "SAFETY_POLL_MS = 60000" in (STATIC / "live.js").read_text()
 
 

@@ -268,19 +268,24 @@ class MessageService:
 
     def list_messages(self, account_id: str, *, conversation: Optional[str] = None,
                       device_id: Optional[str] = None, after: Optional[str] = None,
-                      limit: int = DEFAULT_PAGE) -> tuple[list[PlainMessage], Optional[str]]:
+                      limit: int = DEFAULT_PAGE, order: str = "asc") -> tuple[list[PlainMessage], Optional[str]]:
         """One stream of the phone's messages and the gateway's own jobs, ordered by (ts_ms, id); a single keyset
-        cursor works across both sources. Duplicate uploads of gateway-sent texts are left out (see _hidden_uploads)."""
+        cursor works across both sources. Duplicate uploads of gateway-sent texts are left out (see _hidden_uploads).
+        ``order="desc"`` (Task 54) is the same stream newest first; ``after`` then means "older than this cursor", so the
+        newest N entries are one call and ``next_cursor`` walks back in time."""
+        if order not in ("asc", "desc"):
+            raise MessageError(400, "bad_order")
+        desc = order == "desc"
         limit = max(1, min(limit, MAX_PAGE))
         blind = self.conversation_blind(account_id, conversation) if conversation else None
         cur = decode_cursor(after) if after else None
         hidden = self._hidden_uploads(account_id, device_id, blind)
         mrows = self._r.messages.list_page(account_id, address_blind=blind, device_id=device_id, after=cur,
-                                           limit=limit + 1 + len(hidden))
+                                           limit=limit + 1 + len(hidden), descending=desc)
         jrows = self._r.jobs.list_page(account_id, address_blind=blind, device_id=device_id, after=cur,
-                                       limit=limit + 1)
+                                       limit=limit + 1, descending=desc)
         merged = sorted([(m.ts_ms, m.id, m) for m in mrows if m.id not in hidden]
-                        + [(j.created_ts * 1000, j.id, j) for j in jrows], key=lambda x: x[:2])
+                        + [(j.created_ts * 1000, j.id, j) for j in jrows], key=lambda x: x[:2], reverse=desc)
         more = len(merged) > limit
         page = merged[:limit]
         nxt = encode_cursor(page[-1][0], page[-1][1]) if more else None
