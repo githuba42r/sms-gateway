@@ -17,10 +17,10 @@ MASTER = bytes(range(32))
 NEW = {"login_requests", "login_request_targets"}
 
 
-def _req(rid, account_id=None, status="pending", created=1000, rings=1):
+def _req(rid, account_id=None, status="pending", created=1000, rings=1, ident=None):
     return LoginRequest(id=rid, client="web", poll_secret_hash="a" * 64, number=47, via="email", status=status,
                         requester_ip="203.0.113.7", created_ts=created, expires_ts=created + 120, account_id=account_id,
-                        rings=rings, last_ring_ts=created)
+                        rings=rings, last_ring_ts=created, ident_bidx=ident)
 
 
 def test_fresh_database_has_the_new_schema(engine):
@@ -65,26 +65,33 @@ def test_upgrade_from_0015_backfills_and_downgrade_roundtrips(db_url):
 def test_login_request_repo(repos, account, device):
     r = repos.login_requests
     t = LoginTarget(request_id="r1", device_id=device.id, state_hash="b" * 64, state_enc=b"x")
-    assert r.create(_req("r1", account.id), [t]) == []
-    assert r.create(_req("p1"), []) == []                                       # phantom: no account, no targets
+    assert r.create(_req("r1", account.id, ident="e" * 64), [t]) == []
+    assert r.create(_req("p1", ident="p" * 64), []) == []                       # phantom: no account, no targets
     assert r.count_pending(1001) == 2 and r.count_pending(1120) == 0
     assert r.pending_for_device(device.id, 1001)[0].id == "r1"
-    # one active request per account: a new real start supersedes in the same transaction
+    # supersession is per identifier, phantom or real (review H1): a phantom supersedes the earlier phantom
+    assert r.create(_req("p0", ident="p" * 64, created=1001), []) == []
+    assert r.get("p1").status == "superseded" and r.get("p0").status == "pending"
+    # a real start by another identifier of the account retires r1 on the phones only: still pending, target used
     t2 = LoginTarget(request_id="r2", device_id=device.id, state_hash="c" * 64, state_enc=b"y")
-    assert r.create(_req("r2", account.id, created=1010), [t2]) == ["r1"]
-    assert r.get("r1").status == "superseded" and r.get("p1").status == "pending"
+    assert r.create(_req("r2", account.id, created=1010, ident="m" * 64), [t2]) == ["r1"]
+    assert r.get("r1").status == "pending" and r.targets("r1")[0].used is True
+    assert [x.id for x in r.pending_for_device(device.id, 1011)] == ["r2"]
+    # a phantom start for r1's identifier supersedes it (and returns it for auth_resolved), r2 is untouched
+    assert r.create(_req("p3", created=1011, ident="e" * 64), []) == ["r1"]
+    assert r.get("r1").status == "superseded" and r.get("r2").status == "pending"
     assert r.transition("r2", ("pending",), "approved", uv=False, decided_ts=1011)
     assert not r.transition("r2", ("pending",), "denied")                       # CAS
     assert r.get("r2").uv is False
     assert r.mark_target_used("r2", device.id) and not r.mark_target_used("r2", device.id)
     assert r.targets("r2")[0].used is True
     assert not r.ring("r2", 1100, 30, 3)                                        # not pending
-    assert r.ring("p1", 1031, 30, 3) and not r.ring("p1", 1040, 30, 3)          # cooldown
-    assert r.get("p1").rings == 2
+    assert r.ring("p0", 1031, 30, 3) and not r.ring("p0", 1040, 30, 3)          # cooldown
+    assert r.get("p0").rings == 2
     assert r.count_recent(account.id, 0) == (2, 0)
     assert r.transition("r1", ("superseded",), "denied", decided_ts=1012)
     assert r.count_recent(account.id, 0) == (2, 1)
-    assert r.purge_before(1005) == 2 and r.get("r1") is None and r.get("r2") is not None
+    assert r.purge_before(1005) == 3 and r.get("r1") is None and r.get("r2") is not None
     repos.devices.delete(device.id)
     assert r.targets("r2") == []                                                 # cascades with the device
 

@@ -14,18 +14,26 @@ _R, _T = s.login_requests, s.login_request_targets
 
 class SqlLoginRequestRepo(Base):
     def create(self, req: LoginRequest, targets: Sequence[LoginTarget]) -> list[str]:
-        superseded: list[str] = []
+        resolved: list[str] = []
         with self.engine.begin() as c:
-            if req.account_id is not None:
-                superseded = [r[0] for r in c.execute(select(_R.c.id).where(
-                    _R.c.account_id == req.account_id, _R.c.status == "pending"))]
-                if superseded:
-                    c.execute(update(_R).where(_R.c.id.in_(superseded), _R.c.status == "pending")
-                              .values(status="superseded"))
+            # the same statements run for a phantom and a real start (D6): supersede by identifier, never by account
+            same = c.execute(select(_R.c.id, _R.c.account_id).where(
+                _R.c.ident_bidx == req.ident_bidx, _R.c.status == "pending")).all() if req.ident_bidx else []
+            if same:
+                c.execute(update(_R).where(_R.c.id.in_([r[0] for r in same]), _R.c.status == "pending")
+                          .values(status="superseded"))
+                resolved += [r[0] for r in same if r[1] is not None]
+            # one ringing request per account: retire the other identifiers' requests on the phones only (the lookup also
+            # runs, matching nothing, for a phantom so both paths do the same database work)
+            retire = [r[0] for r in c.execute(select(_R.c.id).where(
+                _R.c.account_id == (req.account_id or "0" * 32), _R.c.status == "pending"))]
+            if retire:
+                c.execute(update(_T).where(_T.c.request_id.in_(retire), _T.c.used.is_(False)).values(used=True))
+                resolved += retire
             c.execute(insert(_R).values(**to_values(req, _R)))
             for t in targets:
                 c.execute(insert(_T).values(**to_values(t, _T)))
-        return superseded
+        return resolved
 
     def get(self, request_id):
         return self._one(LoginRequest, select(_R).where(_R.c.id == request_id))

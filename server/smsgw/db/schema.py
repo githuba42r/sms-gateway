@@ -418,6 +418,8 @@ attachment_blobs = Table(
 # re-sent on resend and in the device GET. Rows are purged 24 h after creation.
 #   status  pending | approved | awaiting_code | completed | denied | expired | cancelled | superseded
 #   reason  declined | wrong_number | not_me (denied only)
+# ``ident_bidx`` (0018) is the identifier's login index (the rate-limit bucket HMAC): a new start supersedes the pending requests
+# of the same identifier, phantom or real, never by account (supersession must not reveal an account or link identifiers).
 login_requests = Table(
     "login_requests", metadata,
     Column("id", _ID, primary_key=True),
@@ -441,7 +443,9 @@ login_requests = Table(
     Column("completed_ts", BigInteger),
     Column("code_deadline_ts", BigInteger),
     Column("decided_device_id", _ID),
+    Column("ident_bidx", String(64)),
     Index("ix_login_requests_account_status", "account_id", "status"),
+    Index("ix_login_requests_ident_status", "ident_bidx", "status"),
     Index("ix_login_requests_status_expires", "status", "expires_ts"),
     Index("ix_login_requests_created", "created_ts"),
 )

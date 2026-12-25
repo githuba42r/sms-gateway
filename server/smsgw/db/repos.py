@@ -179,6 +179,7 @@ class LoginRequest:
     completed_ts: Optional[int] = None
     code_deadline_ts: Optional[int] = None
     decided_device_id: Optional[str] = None
+    ident_bidx: Optional[str] = None          # the identifier's login index: supersession is per identifier (0018)
 
 
 @dataclass(frozen=True)
@@ -387,9 +388,11 @@ class AccountRepo(Protocol):
 
 class LoginRequestRepo(Protocol):
     """Phone sign-in requests (spec §8). Every status change is a compare-and-swap on the current status."""
-    # inserts the request and its targets in ONE transaction; for a real request (account_id set) every other pending
-    # request of the account becomes ``superseded`` in the same transaction (one active request per account); returns
-    # the superseded request ids
+    # inserts the request and its targets in ONE transaction. Every pending request with the same ident_bidx (phantom or
+    # real) becomes ``superseded``; for a real request (account_id set) the other pending requests of the account are
+    # *retired*: their targets are marked used so no phone can list or approve them, while their status stays ``pending``
+    # (to the browser they look exactly like a phantom and just expire). Returns the ids of the real requests superseded
+    # or retired (their phones get ``auth_resolved``).
     def create(self, req: LoginRequest, targets: Sequence[LoginTarget]) -> list[str]: ...
     def get(self, request_id: str) -> Optional[LoginRequest]: ...
     def transition(self, request_id: str, expect: Sequence[str], new: str, **values) -> bool: ...

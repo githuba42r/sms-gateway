@@ -904,7 +904,10 @@ token and key, capability `phone_auth`; at most 5 ring) gets a real request. **E
 through a *phantom* request that can only expire: the response never says whether an account or a phone exists, and the
 FCM ring is sent from a background executor, never inside the request.
 
-**Lifetime and states.** 120 s, single use; one active request per account (a new start makes the old one `superseded`).
+**Lifetime and states.** 120 s, single use; one active request per identifier: a new start with the same email or number
+makes the older pending request `superseded`, whether or not either matched an account, so superseding reveals nothing.
+Only one request per account rings: a start for the same account by its other identifier withdraws the older request from
+the phones (they get `auth_resolved`), and that older request then behaves like a no-match: it stays `pending` and expires.
 `pending -> approved -> completed`, `approved -> awaiting_code -> completed`, `pending -> denied | expired | cancelled |
 superseded`, `approved | awaiting_code -> expired` (`complete` must follow an approval within 60 s, a TOTP code within
 5 min). Rows are purged 24 h after creation.

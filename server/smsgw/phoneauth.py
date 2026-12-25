@@ -225,12 +225,13 @@ class PhoneAuthService:
 
     def _targets_for(self, acct: Optional[Account], now: int) -> list[Device]:
         """The ringable phones of a candidate (D3); [] for anything that must take the phantom path."""
-        devices = self._r.devices.list_for_account(acct.id if acct is not None else "0" * 32)   # same work either way
+        aid = acct.id if acct is not None else "0" * 32
+        devices = self._r.devices.list_for_account(aid)                       # same work either way (D6, review L1)
+        rings, _ = self._r.login_requests.count_recent(aid, now - 3600)
         if acct is None or acct.role != "user" or acct.status != "active":
             return []
         if acct.phone_auth_suspended_until and acct.phone_auth_suspended_until > now:
             return []
-        rings, _ = self._r.login_requests.count_recent(acct.id, now - 3600)
         if rings >= RING_CAP_PER_HOUR:
             return []
         out = [d for d in devices if self.ringable(d)]
@@ -265,8 +266,10 @@ class PhoneAuthService:
                            poll_secret_hash=sha256_hex(poll_secret), binding_hash=sha256_hex(binding) if binding else None,
                            number=number, via=ident.via, status="pending", requester_ip=ip[:45],
                            requester_ua=(ua_summary(ua) or "")[:80] or None, rings=1, last_ring_ts=now,
-                           created_ts=now, expires_ts=now + REQUEST_TTL_S)
+                           created_ts=now, expires_ts=now + REQUEST_TTL_S, ident_bidx=ident.bucket)
         targets = []
+        if not devices:     # a phantom does a throwaway target encryption too (review L1: narrows the timing gap)
+            self._crypto.encrypt(secrets.token_urlsafe(16).encode(), self._aad(rid, "0" * 32, "st"))
         for d in devices:
             st = secrets.token_urlsafe(16)
             m = ident.value if ident.via == "mobile" else self._default_sim_number(d)
@@ -274,11 +277,13 @@ class PhoneAuthService:
                 request_id=rid, device_id=d.id, state_hash=sha256_hex(st),
                 state_enc=self._crypto.encrypt(st.encode(), self._aad(rid, d.id, "st")),
                 mobile_enc=self._crypto.encrypt(m.encode(), self._aad(rid, d.id, "m")) if m else None))
-        superseded = self._r.login_requests.create(req, targets)
+        # supersession is per identifier for phantoms and real requests alike (review H1); the real requests it ends or
+        # retires (one ringing request per account) are resolved on their phones
+        resolved = self._r.login_requests.create(req, targets)
+        for old in resolved:
+            self._submit(self._ring_resolved, old, [t.device_id for t in self._r.login_requests.targets(old)])
         if real:
             self._submit(self._ring_auth, rid, [(t.device_id, self._auth_fields(req, t)) for t in targets])
-            for old in superseded:
-                self._submit(self._ring_resolved, old, [t.device_id for t in self._r.login_requests.targets(old)])
             log.info("phoneauth: rid=%s started targets=%d", rid[:8], len(targets))
         body = {"request_id": rid, "number_to_match": number, "expires_in": REQUEST_TTL_S,
                 "poll_secret": poll_secret, "poll_interval_ms": POLL_INTERVAL_MS}
