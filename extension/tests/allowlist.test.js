@@ -14,6 +14,9 @@ const ALLOWED = [
   ["GET", /^\/api\/v1\/conversations$/],
   ["GET", /^\/api\/v1\/contacts$/],
   ["GET", /^\/api\/v1\/devices$/],
+  // Spec 8.2: the live stream, for extension tokens filtered server-side to contacts.synced / contacts.changed only. The popup
+  // holds it (fetch + ReadableStream, key proof at connect) while open, to refresh the contact cache (live.js, client.openEvents).
+  ["GET", /^\/api\/v1\/events$/],
   ["DELETE", /^\/api\/v1\/tokens\/current$/]
 ];
 const allowed = (method, p) => ALLOWED.some(([m, re]) => m === method && re.test(p.split("?")[0]));
@@ -59,9 +62,10 @@ test("dynamic: every token-authenticated client function stays inside the allow-
   C.useKeystore(KS);
   const seen = scriptFetch([[200, { messages: [], conversations: [], contacts: [], devices: [], jobs: [], ok: true }]]);
   await C.send("+61412345678", "hi", { device_id: "d1", sim: 1 });
-  await C.devices(); await C.conversations(); await C.messages("+61412345678", 50, "c"); await C.contacts(); await C.job("j/1");
+  await C.devices(); await C.conversations(); await C.messages("+61412345678", 50, "c"); await C.contactsPage("", '"e1"'); await C.job("j/1");
+  await C.openEvents(new AbortController().signal);
   await C.signOut();
-  assert.strictEqual(seen.length, 7);
+  assert.strictEqual(seen.length, 8);
   for (const s of seen) {
     const u = new URL(s.url);
     assert.ok(allowed(s.init.method, u.pathname), s.init.method + " " + u.pathname);
