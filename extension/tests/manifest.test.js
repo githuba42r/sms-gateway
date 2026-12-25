@@ -27,9 +27,10 @@ for (const t of ["chrome", "firefox"]) {
 }
 
 for (const t of ["chrome", "firefox"]) {
-  test("manifest." + t + " adds no permissions for phone sign-in and does not expose signin.html", () => {
+  test("manifest." + t + ": only identity is added (account sign-in), no host permissions, signin.html not exposed", () => {
     const m = JSON.parse(fs.readFileSync(path.join(root, "manifest." + t + ".json"), "utf8"));
-    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus"]);
+    // identity: launchWebAuthFlow for "Sign in with your account" (OAuth + PKCE); it grants no host access
+    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus", "identity"]);
     assert.ok(!("web_accessible_resources" in m), "signin.html is opened by the extension itself, not exposed to pages");
     assert.ok(!("content_scripts" in m) && !("host_permissions" in m));
     assert.ok(!("content_security_policy" in m), "default MV3 CSP stays");
