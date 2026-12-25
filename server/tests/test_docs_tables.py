@@ -7,7 +7,7 @@ SELF_HOSTING = DOCS / "self-hosting.md"
 CONFIG_PY = Path(__file__).resolve().parents[1] / "smsgw" / "config.py"
 ENV_TABLE_NAMES = ["PUBLIC_URL", "DATABASE_URL", "MASTER_KEY_FILE", "SERVER_KEY_FILE", "IDENTITY_PROVIDER", "FIREBASE_PROJECT_ID",
                    "SIGNUP_ENABLED", "SIGNUP_REQUIRES_APPROVAL", "ALLOW_PRIVATE_WEBHOOKS", "TRUST_PROXY", "FCM_SERVICE_ACCOUNT",
-                   "SMTP_"]
+                   "SMTP_", "CONTACTS_REFRESH_S"]
 
 
 def _broken_tables(text: str) -> list[str]:

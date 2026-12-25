@@ -54,3 +54,12 @@ def test_signup_approval_and_firebase_project_settings():
     s = load_settings({**BASE, "SIGNUP_REQUIRES_APPROVAL": "false", "FIREBASE_PROJECT_ID": "proj-1"})
     assert s.signup_requires_approval is False
     assert s.firebase_project_id == "proj-1"
+
+
+def test_contacts_refresh_setting():
+    assert load_settings(BASE).contacts_refresh_s == 21600
+    assert load_settings({**BASE, "CONTACTS_REFRESH_S": "0"}).contacts_refresh_s == 0
+    assert load_settings({**BASE, "CONTACTS_REFRESH_S": "3600"}).contacts_refresh_s == 3600
+    for bad in ("-1", "599", "x"):
+        with pytest.raises(ValueError):
+            load_settings({**BASE, "CONTACTS_REFRESH_S": bad})

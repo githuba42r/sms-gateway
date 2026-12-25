@@ -303,5 +303,13 @@ class ContactService:
     def push_configured(self) -> bool:
         return self._bell.configured()
 
-    def ring(self, device: Device):
-        return self._bell.ring(device, "contacts", f"contacts-{uuid.uuid4().hex}")
+    def ring(self, device: Device, *, note: bool = True):
+        """Rings the ``contacts`` doorbell. ``note``: a successful ring is recorded as the device's last refresh ring, so the
+        periodic refresh (contactrefresh.py) does not ring again within its interval."""
+        res = self._bell.ring(device, "contacts", f"contacts-{uuid.uuid4().hex}")
+        if note and res.status == "ok":
+            try:
+                self._r.contacts.note_ring(device.id, int(self._now()))
+            except Exception as e:  # noqa: BLE001
+                log.error("contacts: ring bookkeeping failed: %s", e.__class__.__name__)
+        return res

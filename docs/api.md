@@ -626,7 +626,9 @@ is recorded). The phone's **next completed snapshot is the truth**: applied chan
 
 Ask the phone to upload its contacts (FCM doorbell type `contacts`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
 `409 device_not_pushable`, `502 push_failed`, `503 push_unavailable` (FCM not configured), `404 not_found`,
-`429 rate_limited` (6 per hour per device). The phone uploads only if its owner enabled Contacts sync.
+`429 rate_limited` (6 per hour per device). The phone uploads only if its owner enabled Contacts sync. The server also rings
+this doorbell by itself when a phone's last completed sync is older than `CONTACTS_REFRESH_S` (default 6 h, `0` = off; at
+most once per interval per phone, none while a ring is outstanding; a successful ring here counts as one; docs/contacts.md).
 
 ### `DELETE /api/v1/devices/{device_id}/contacts`
 
@@ -1617,7 +1619,7 @@ travels through Google.
   IV never seals two different plaintexts. Clients must not rely on its value.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
-  Contacts sync; `push_id` is a random id). `contacts_apply`: fetch and apply the contact changes made in the web app
+  Contacts sync; `push_id` is a random id; also rung periodically by the server, `CONTACTS_REFRESH_S`). `contacts_apply`: fetch and apply the contact changes made in the web app
   (`GET /api/v1/device/contacts/changes`, then report with `POST .../changes/result`; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
   pairing (no server call is needed or possible: the row is gone). `auth`: a [phone sign-in](#phone-sign-in) request; it
   also carries `rid`, `ts`, `aid`, `n`, `st`, `exp`, `m` (see [The `auth` doorbell](#the-auth-doorbell)). `auth_resolved`

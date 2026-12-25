@@ -45,6 +45,7 @@ from .mms import MmsService
 from .notify import SecurityNotifier
 from .oauth import OAuthService
 from .phoneauth import PhoneAuthService
+from .contactrefresh import ContactRefresh
 from .scheduler import Scheduler
 from .webhooks import WebhookService
 
@@ -190,13 +191,15 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
             return jsonify(ok=False, version=version), 503
         return jsonify(ok=True, version=version)
 
+    contacts_refresh = ContactRefresh(repos, contacts, settings.contacts_refresh_s)
     scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail,
-                          housekeeping=services.lifecycle, mms=mms, phoneauth=phoneauth)
+                          housekeeping=services.lifecycle, mms=mms, phoneauth=phoneauth, contacts_refresh=contacts_refresh)
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
         webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms,
-        phoneauth=phoneauth, conflicts=conflicts, oauth=oauth)
+        phoneauth=phoneauth, conflicts=conflicts, oauth=oauth,
+        contacts_refresh=contacts_refresh)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

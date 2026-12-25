@@ -108,6 +108,26 @@ shows the last sync ("Last synced <time> - N contacts") on the card. The card al
 (confirmation panel, see above). Messages for `202` (asked), `409` (phone offline or the push is not configured), `503`
 and `429` appear next to the card's button.
 
+### Periodic refresh by the server
+
+The server keeps the last synced copy (encrypted) and serves it to the web app and the browser extension. To keep that copy
+fresh it rings the same "sync contacts" push by itself when a phone's last **completed** sync is older than
+`CONTACTS_REFRESH_S` (default `21600` = 6 hours; `0` switches it off; see docs/self-hosting.md). Rules:
+
+- only phones that have completed a contacts sync before (a phone without the permission is never asked), that are active
+  (not blocked, unreachable, unregistered or removed), whose owner is active and that the server can push to;
+- at most one ring per interval per phone, and none while one is outstanding: after a ring (also a **Sync contacts** press on
+  the Devices page) the next one comes an interval later at the earliest, unless the phone completes a sync first, which
+  restarts the interval. An upload that is under way is not interrupted;
+- a fixed per-phone delay of up to a tenth of the interval (at most 30 minutes) spreads phones that synced at the same time;
+  at most 25 phones are asked per minute;
+- **Forget synced contacts** stops it for that phone until it syncs again;
+- the log line is `contacts refresh: due=<n> rang=<n> failed=<n>` (counts only, plus the doorbell's usual
+  `doorbell: device=<id> type=contacts` line); never a name or a number.
+
+When a sync completes, open web pages and a signed-in browser extension get the `contacts.synced` live event and re-read the
+contacts (the extension's stream receives only `contacts.synced` and `contacts.changed`, see docs/api.md).
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
