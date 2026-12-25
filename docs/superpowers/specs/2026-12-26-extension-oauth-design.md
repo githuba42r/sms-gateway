@@ -118,3 +118,39 @@ phone-path binding, token list shows `bound`, 10-token cap, rate limits, audit r
 `docs/api.md` route coverage test. Shared test vectors file `docs/test-vectors-extension-oauth.json` (a fixed P-256 key, verifier -> challenge, request -> signing string -> signature) consumed by the
 server tests and the extension tests (same pattern as the other `docs/test-vectors-*.json`). Extension: pkce/challenge vectors, `parseRedirect`, proof header construction, `client.call` adds proofs and maps the new
 401 codes, keystore with a fake `crypto.subtle`/IndexedDB, signin flow reducer.
+
+## 6. Amendment (user, 2026-12-26): extension tokens are a separate kind with a tiny API surface
+
+*"separate the extension token from api tokens, 2 tabs on the api tokens page, extension tokens always restricted to use from an extension as best as possible; the extension API should only allow sending and receiving messages and syncing contacts for the purposes of sending a message or reporting the name associated with a number for the messages list."*
+
+**6.1 Kind.** `api_tokens.kind` (`'api'` default | `'extension'`, NOT NULL) in migration 0020. Every token minted by the OAuth flow (§3.3) or by phone-approved sign-in with `client=extension` is `extension`; `POST /api/v1/tokens` (the form on the web page) and every other path mint `api` only (a request body cannot ask for `extension`). The migration marks existing tokens whose label starts `Browser extension (` as `extension`. `GET /api/v1/tokens` returns `kind` on each row and accepts `?kind=api|extension`.
+
+**6.2 Phone path requires the key.** `POST /api/v1/auth/phone/start` with `client=extension` now **requires** `public_key` (`422 public_key_required` otherwise) and `complete` requires the proof (§3.5). No new unbound extension token can be created. Existing unbound extension tokens (legacy) keep working, under the route allow-list below, and are shown as "Not tied to a browser: sign in again from the extension".
+
+**6.3 Route allow-list (deny by default), enforced in ONE place** (the token-auth resolution used by every `/api/v1` route; not per-route decorators), after the token is verified and before the route runs. An `extension` token may call exactly:
+
+| Method + route | Why |
+|---|---|
+| `POST /api/v1/messages` | send an SMS (text only: a body with `attachments` is `403`) |
+| `GET /api/v1/messages`, `GET /api/v1/messages/<id>` | read a conversation, check a job |
+| `GET /api/v1/conversations` | the messages list |
+| `GET /api/v1/contacts` (incl. `?q=`, `cursor`, `limit`) | read-only: names for numbers and recipient suggestions |
+| `GET /api/v1/devices` | the Send tab's device / SIM choice (read-only) |
+| `DELETE /api/v1/tokens/current` | sign out |
+
+Everything else answers `403 {"error":"extension_token_route_not_allowed"}` (tokens list/create/revoke other tokens, webhooks, device changes, pairing, contact writes and
+contact-sync doorbells, attachments, message delete/star/mark-read, account, admin, SSE, search, security). The extension token's scopes stay `read`+`send`; the allow-list is
+in addition. A matrix test walks **every registered `/api/v1` route and method** and asserts allowed = exactly the table above (so a new route is denied until added on purpose).
+
+**6.4 Extension-only use, as best as possible.** (a) Key binding (§1.2) is the main control and is mandatory for every new extension token. (b) Origin check: when an extension token is
+presented with an `Origin` header whose scheme is not `chrome-extension://` or `moz-extension://` (a web page's JavaScript, any `https://` or `http://` origin), the request is refused
+`403 extension_token_origin`. A missing `Origin` is not refused by this check (non-browser clients can set or omit anything; the key proof is what stops them). (c) Extension tokens
+never work as, or alongside, a session cookie, and are never accepted on the web UI routes. Document plainly that (b) is defence in depth, not a security boundary.
+
+**6.5 Web UI: the API tokens page gets two tabs** (ARIA tablist, keyboard arrows, the project's button rules): **API tokens** (the create form + the list of `kind=api`) and
+**Extension tokens** (list of `kind=extension`, revoke only, no create form; text: "Created when you sign in from the browser extension. Each one is tied to one browser and can only send
+messages, read messages and contact names. Revoke it to sign that browser out."; columns: label, tied-to-browser badge or the legacy warning, created, revoke). Revoked tokens are not listed in either tab
+(already done on this branch: `tokens.js` filters `revoked`). The tab choice is remembered per viewer only (try/catch around localStorage).
+
+**6.6 Extension side.** Nothing new is requested of the server beyond §6.3. The extension must work entirely inside the allow-list (it uses messages, conversations, contacts, devices, tokens/current only). The options page's
+manual "API token" entry stays (it is an ordinary unrestricted API token the user pasted; label it "API token (not restricted to the extension)"). The popup shows `extension_token_route_not_allowed`/`extension_token_origin` as "This token cannot do that."
