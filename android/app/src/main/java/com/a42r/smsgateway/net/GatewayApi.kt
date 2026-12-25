@@ -37,6 +37,12 @@ data class SignedJob(
     val serverDateS: Long? = null,
     /** `elapsedRealtime` (ms) when that response arrived. */
     val receivedAtMs: Long = 0,
+    /** `sms` (manifest without `kind`) or `mms`. An MMS job's [text] may be empty. */
+    val kind: String = "sms",
+    /** MMS only: the subject (message content, never log it), null = none. */
+    val subject: String? = null,
+    /** MMS only: the attachments to fetch, each bound to its SHA-256 by the signed manifest. */
+    val attachments: List<com.a42r.smsgateway.mms.MmsAttachmentRef> = emptyList(),
 )
 
 data class Segments(val total: Int, val sent: Int, val delivered: Int, val failed: Int)
@@ -137,6 +143,10 @@ interface GatewayApi {
     suspend fun pullJob(): SignedJob?
     suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome
 
+    /** MMS jobs also report the MMSC's Message-ID (`mms_message_id`, at most 128 chars). Defaults to the plain report (SMS and fakes). */
+    suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?, mmsMessageId: String?): ReportOutcome =
+        report(jobId, state, segments, reason)
+
     /** `POST /api/v1/device/contacts`, one page of a snapshot. Personal data: never logged. 401 throws [PairingInvalidException]. */
     suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>): ContactsPageOutcome
     /** `POST /api/v1/device/messages`, at most 100 items. Message content: never logged. 401 throws [PairingInvalidException]. */
@@ -159,7 +169,7 @@ class OkHttpGatewayApi(
     private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val deviceGone: DeviceGoneHandler = DeviceGoneHandler {},
     private val onServerClock: (skewMs: Long) -> Unit = {},
-) : GatewayApi {
+) : GatewayApi, com.a42r.smsgateway.mms.MmsApi {
 
     override suspend fun pullJob(): SignedJob? = withContext(Dispatchers.IO) {
         val pairing = store.load() ?: throw NotPairedException()
@@ -188,7 +198,9 @@ class OkHttpGatewayApi(
         }
     }
 
-    override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = withContext(Dispatchers.IO) {
+    override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = report(jobId, state, segments, reason, null)
+
+    override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?, mmsMessageId: String?): ReportOutcome = withContext(Dispatchers.IO) {
         val pairing = store.load() ?: throw NotPairedException()
         if (!JOB_ID.matches(jobId)) return@withContext ReportOutcome.Rejected(400)
         val body = JsonObject(buildMap {
@@ -197,6 +209,7 @@ class OkHttpGatewayApi(
                 "total" to JsonPrimitive(s.total), "sent" to JsonPrimitive(s.sent),
                 "delivered" to JsonPrimitive(s.delivered), "failed" to JsonPrimitive(s.failed)))) }
             reason?.let { put("reason", JsonPrimitive(it.take(200))) }
+            mmsMessageId?.takeIf { it.isNotEmpty() }?.let { put("mms_message_id", JsonPrimitive(it.take(128))) }
         }).toString().toByteArray()
         val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", "/api/v1/device/jobs/$jobId/report", body) }
         catch (e: GatewayIoException) { return@withContext ReportOutcome.RetryLater }
@@ -339,9 +352,8 @@ class OkHttpGatewayApi(
             put("app_version", JsonPrimitive(payload.appVersion))
             put("unrestricted_battery", JsonPrimitive(payload.unrestrictedBattery))
             put("interval_s", JsonPrimitive(payload.intervalS))
-            payload.sims?.let { sims -> put("sims", kotlinx.serialization.json.JsonArray(sims.map { s -> JsonObject(mapOf(
-                "subscription_id" to JsonPrimitive(s.subscriptionId), "number" to JsonPrimitive(s.number),
-                "label" to (s.label?.let { l -> JsonPrimitive(l) } ?: JsonNull))) })) }
+            payload.sims?.let { sims -> put("sims", kotlinx.serialization.json.JsonArray(sims.map(::simJson))) }
+            put("caps", kotlinx.serialization.json.JsonArray(payload.caps.map { c -> JsonPrimitive(c) }))
         }).toString().toByteArray()
         val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", HEARTBEAT_PATH, body) }
         catch (e: GatewayIoException) { return@withContext HeartbeatOutcome.RetryLater(null) }
@@ -414,9 +426,127 @@ class OkHttpGatewayApi(
             val o = Json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
             fun s(k: String) = o[k]!!.jsonPrimitive.also { check(it.isString) }.content
             val sim = o["sim_subscription_id"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.int
-            SignedJob(s("job_id"), s("to"), s("text"), sim, o["lease_expires"]!!.jsonPrimitive.long, s("challenge"))
+            val kind = o["kind"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.also { check(it.isString) }?.content ?: "sms"
+            check(kind == "sms" || kind == "mms")
+            val subject = o["subject"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.also { check(it.isString) }?.content
+            val attachments = (o["attachments"]?.takeIf { it !is JsonNull } as? kotlinx.serialization.json.JsonArray)?.map { e ->
+                val a = e.jsonObject
+                fun f(k: String) = a[k]!!.jsonPrimitive.also { p -> check(p.isString) }.content
+                com.a42r.smsgateway.mms.MmsAttachmentRef(f("id"), f("content_type"), a["size"]!!.jsonPrimitive.long, f("sha256"), a["name"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content.orEmpty())
+            }.orEmpty()
+            check(kind == "mms" || attachments.isEmpty())
+            SignedJob(s("job_id"), s("to"), s("text"), sim, o["lease_expires"]!!.jsonPrimitive.long, s("challenge"), kind = kind, subject = subject, attachments = attachments)
         } catch (e: Exception) { bad("bad_manifest") }
     }
+
+    // ---- MMS (docs/superpowers/specs/2026-12-25-mms-design.md 3.5) ----
+
+    override suspend fun uploadMms(items: List<com.a42r.smsgateway.mms.MmsUploadItem>): com.a42r.smsgateway.mms.MmsMetaOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", MESSAGES_PATH, mmsMessagesJson(items)) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.mms.MmsMetaOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> parseMmsAck(it)
+                it.code == 409 && errorCode(it) == "duplicate" -> com.a42r.smsgateway.mms.MmsMetaOutcome.Duplicate
+                it.code == 413 -> com.a42r.smsgateway.mms.MmsMetaOutcome.TooLarge
+                it.code == 422 -> errorObject(it).let { o -> com.a42r.smsgateway.mms.MmsMetaOutcome.Invalid(o?.second?.let(::messageIndex), o?.first) }
+                it.code == 429 -> com.a42r.smsgateway.mms.MmsMetaOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> com.a42r.smsgateway.mms.MmsMetaOutcome.RetryLater(it.code)
+                else -> com.a42r.smsgateway.mms.MmsMetaOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    /** `acked` plus the optional `parts_needed` object; an unreadable body acknowledges nothing (the caller retries). */
+    private fun parseMmsAck(resp: okhttp3.Response): com.a42r.smsgateway.mms.MmsMetaOutcome = try {
+        val text = resp.peekBody(MAX_ACK_BODY + 1).string()
+        if (text.length > MAX_ACK_BODY) com.a42r.smsgateway.mms.MmsMetaOutcome.Ok(emptyList(), emptyMap())
+        else {
+            val o = Json.parseToJsonElement(text) as JsonObject
+            val acked = (o["acked"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.orEmpty()
+            val needed = (o["parts_needed"] as? JsonObject)?.mapValues { (_, v) ->
+                (v as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.intOrNull }.orEmpty()
+            }.orEmpty()
+            com.a42r.smsgateway.mms.MmsMetaOutcome.Ok(acked, needed)
+        }
+    } catch (e: Exception) { com.a42r.smsgateway.mms.MmsMetaOutcome.Ok(emptyList(), emptyMap()) }
+
+    override suspend fun putPart(deviceMsgId: String, ordinal: Int, body: com.a42r.smsgateway.mms.PartBody): com.a42r.smsgateway.mms.PartOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        if (!MSG_ID.matches(deviceMsgId) || ordinal < 0) return@withContext com.a42r.smsgateway.mms.PartOutcome.Rejected(400)
+        val path = "/api/v1/device/messages/$deviceMsgId/parts/$ordinal"
+        val base = pairing.serverUrl.trimEnd('/')
+        if (!base.startsWith("https://") && !allowInsecure) throw InsecureServerException()
+        val headers = try { DeviceAuthHeaders.buildWithDigest(pairing.deviceAuth, signer, "PUT", path, body.sha256Hex, now()) }
+        catch (e: Exception) { throw GatewayIoException("sign_failed", e) }
+        val req = Request.Builder().url(base + path).put(object : okhttp3.RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = body.size
+            override fun writeTo(sink: okio.BufferedSink) {
+                var sent = 0L
+                body.open().use { ins -> val buf = ByteArray(16 * 1024); while (true) { val n = ins.read(buf); if (n < 0) break; sink.write(buf, 0, n); sent += n } }
+                if (sent != body.size) throw IOException("part_changed")      // the provider changed under us: abandon, never send a short body
+            }
+        }).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        val resp = try { client.newCall(req).execute() } catch (e: IOException) { return@withContext com.a42r.smsgateway.mms.PartOutcome.RetryLater(null) }
+        resp.use { partOutcome(it, pairing.deviceId) }
+    }
+
+    override suspend fun putPartMissing(deviceMsgId: String, ordinal: Int): com.a42r.smsgateway.mms.PartOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        if (!MSG_ID.matches(deviceMsgId) || ordinal < 0) return@withContext com.a42r.smsgateway.mms.PartOutcome.Rejected(400)
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "PUT", "/api/v1/device/messages/$deviceMsgId/parts/$ordinal/missing", ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.mms.PartOutcome.RetryLater(null) }
+        resp.use { partOutcome(it, pairing.deviceId) }
+    }
+
+    private suspend fun partOutcome(it: okhttp3.Response, deviceId: String): com.a42r.smsgateway.mms.PartOutcome = when {
+        it.code == 401 -> unauthorized(it, deviceId)
+        it.isSuccessful -> { if (state.pairingInvalid) state.pairingInvalid = false; com.a42r.smsgateway.mms.PartOutcome.Stored }
+        it.code == 410 -> com.a42r.smsgateway.mms.PartOutcome.Deleted
+        it.code == 404 -> com.a42r.smsgateway.mms.PartOutcome.Unknown
+        it.code == 507 -> com.a42r.smsgateway.mms.PartOutcome.QuotaExceeded
+        it.code == 413 || it.code == 422 -> com.a42r.smsgateway.mms.PartOutcome.Refused(it.code, errorCode(it))
+        it.code == 429 -> com.a42r.smsgateway.mms.PartOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+        it.code >= 500 -> com.a42r.smsgateway.mms.PartOutcome.RetryLater(it.code)
+        else -> com.a42r.smsgateway.mms.PartOutcome.Rejected(it.code)
+    }
+
+    override suspend fun downloadAttachment(jobId: String, attachmentId: String, dest: java.io.File, maxBytes: Long): com.a42r.smsgateway.mms.DownloadOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        if (!JOB_ID.matches(jobId) || !JOB_ID.matches(attachmentId)) return@withContext com.a42r.smsgateway.mms.DownloadOutcome.Refused(400)
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", "/api/v1/device/jobs/$jobId/attachments/$attachmentId", ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.mms.DownloadOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.code == 403 || it.code == 404 || it.code == 410 -> com.a42r.smsgateway.mms.DownloadOutcome.Gone(it.code)
+                it.code >= 500 -> com.a42r.smsgateway.mms.DownloadOutcome.RetryLater(it.code)
+                !it.isSuccessful -> com.a42r.smsgateway.mms.DownloadOutcome.Refused(it.code)
+                (it.body?.contentLength() ?: -1) > maxBytes -> com.a42r.smsgateway.mms.DownloadOutcome.Refused(it.code)
+                else -> try {
+                    val md = java.security.MessageDigest.getInstance("SHA-256"); var total = 0L
+                    dest.outputStream().use { out ->
+                        val src = it.body!!.byteStream(); val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = src.read(buf); if (n < 0) break
+                            total += n; if (total > maxBytes) return@withContext com.a42r.smsgateway.mms.DownloadOutcome.Refused(it.code)
+                            md.update(buf, 0, n); out.write(buf, 0, n)
+                        }
+                    }
+                    com.a42r.smsgateway.mms.DownloadOutcome.Ok(total, md.digest().joinToString("") { b -> "%02x".format(b) })
+                } catch (e: IOException) { com.a42r.smsgateway.mms.DownloadOutcome.RetryLater(null) }
+            }
+        }
+    }
+
+    private fun simJson(s: com.a42r.smsgateway.pairing.SimInfo) = JsonObject(buildMap {
+        put("subscription_id", JsonPrimitive(s.subscriptionId)); put("number", JsonPrimitive(s.number))
+        put("label", s.label?.let { l -> JsonPrimitive(l) } ?: JsonNull)
+        s.mmsMaxBytes?.let { n -> put("mms_max_bytes", JsonPrimitive(n)) }
+    })
 
     companion object {
         const val PULL_PATH = "/api/v1/device/jobs/pull"
@@ -438,6 +568,27 @@ class OkHttpGatewayApi(
                 "address" to JsonPrimitive(m.address), "body" to JsonPrimitive(m.body),
                 "sim_subscription_id" to (m.simSubscriptionId?.let { JsonPrimitive(it) } ?: JsonNull), "ts_ms" to JsonPrimitive(m.tsMs),
             ))
+        }))).toString().toByteArray(Charsets.UTF_8)
+        private val MSG_ID = Regex("[A-Za-z0-9_-]{1,128}")
+
+        /** Compact JSON of an MMS batch: the SMS fields plus `kind`, `subject`, `participants`, `mms_message_id` and `parts`. */
+        fun mmsMessagesJson(items: List<com.a42r.smsgateway.mms.MmsUploadItem>): ByteArray = JsonObject(mapOf("messages" to kotlinx.serialization.json.JsonArray(items.map { m ->
+            JsonObject(buildMap {
+                put("device_msg_id", JsonPrimitive(m.deviceMsgId)); put("direction", JsonPrimitive(m.direction))
+                put("address", JsonPrimitive(m.address)); put("body", JsonPrimitive(m.body))
+                put("sim_subscription_id", m.simSubscriptionId?.let { JsonPrimitive(it) } ?: JsonNull); put("ts_ms", JsonPrimitive(m.tsMs))
+                put("kind", JsonPrimitive("mms"))
+                m.subject?.let { put("subject", JsonPrimitive(it)) }
+                if (m.participants.isNotEmpty()) put("participants", kotlinx.serialization.json.JsonArray(m.participants.map { p -> JsonPrimitive(p) }))
+                m.mmsMessageId?.let { put("mms_message_id", JsonPrimitive(it)) }
+                put("parts", kotlinx.serialization.json.JsonArray(m.parts.map { p ->
+                    JsonObject(buildMap {
+                        put("ordinal", JsonPrimitive(p.ordinal)); put("content_type", JsonPrimitive(p.contentType)); put("size", JsonPrimitive(p.size))
+                        p.name?.let { n -> put("name", JsonPrimitive(n)) }
+                        put("role", JsonPrimitive(p.role)); p.thumbOf?.let { t -> put("thumb_of", JsonPrimitive(t)) }
+                    })
+                }))
+            })
         }))).toString().toByteArray(Charsets.UTF_8)
         private const val MAX_BODY = 64 * 1024L
         private const val MAX_ERROR_BODY = 4 * 1024L

@@ -25,6 +25,8 @@ class SendRunner(
     private val maxJobs: Int = MAX_JOBS,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
     private val elapsedMs: () -> Long = { SystemClock.elapsedRealtime() },
+    /** MMS jobs (`kind` mms) go here; without it they are refused (`mms_unsupported`). */
+    private val mms: com.a42r.smsgateway.mms.MmsSendRunner? = null,
 ) {
     suspend fun run(): RunResult {
         recoverInterrupted()
@@ -46,7 +48,12 @@ class SendRunner(
                 if (!ledger.exists(job.jobId)) { ledger.fail(job.jobId, "lease_too_short", job.leaseExpires); state.setLastJob("failed"); safeFlush() }
                 continue
             }
-            when (val out = sender.send(job)) {
+            val sent = when {
+                job.kind != "mms" -> sender.send(job)
+                mms == null -> { ledger.fail(job.jobId, "mms_unsupported", job.leaseExpires); SendOutcome.Rejected("mms_unsupported") }
+                else -> mms.send(job)
+            }
+            when (val out = sent) {
                 is SendOutcome.Dispatched -> state.setLastJob("sending")
                 SendOutcome.AlreadyStarted -> state.count("job_duplicate_pull")
                 is SendOutcome.Rejected -> state.setLastJob("failed")
@@ -76,6 +83,7 @@ class SendRunner(
      */
     private fun recoverInterrupted() {
         for (rec in ledger.interrupted()) { ledger.abandon(rec.jobId); state.count("interrupted_abandoned") }
+        mms?.recover()
     }
 
     companion object { const val MAX_JOBS = 5; const val MIN_LEASE_S = 10; private const val TAG = "GwSend" }
