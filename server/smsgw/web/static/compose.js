@@ -108,9 +108,15 @@
       var text = document.getElementById("text").value;
       var dev = document.getElementById("device").value, sim = document.getElementById("sim").value;
       var body = { to: to, text: text, device_id: dev || null, sim: sim === "" ? null : parseInt(sim, 10) };
+      // MMS (mms.js): opts.extra() adds {attachments, subject}, or returns false to hold the send (it says why)
+      var extra = opts.extra ? opts.extra() : null;
+      if (extra === false) { return; }
+      Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
       SG.api("POST", "/api/v1/messages", body).then(function (res) {
         if (!res.ok) {
           var code = res.data && res.data.error;
+          var mmsText = opts.errorText && opts.errorText(code, res.data && res.data.detail);
+          if (mmsText) { loadDevices(true); return SG.flash("Not sent: " + mmsText); }
           if (opts.recipients && code === "bad_number") {
             return opts.recipients.showError("A recipient number was not accepted by the server. Check each number, including the country code.");
           }
@@ -120,6 +126,7 @@
         }
         SG.flash("", "ok");
         document.getElementById("text").value = "";
+        if (opts.onSent) { opts.onSent(res.data.jobs || []); }
         (res.data.jobs || []).forEach(function (j) { opts.onJob(j, text); });
       });
     });
@@ -146,5 +153,11 @@
     return stop;
   }
 
-  window.SGCompose = { mount: mount, track: track };
+  // The phone and SIM the form would send from (mms.js sizes attachments against that SIM's carrier limit).
+  function current() {
+    var id = selectedDeviceId(), sim = document.getElementById("sim");
+    return { device: devices.filter(function (d) { return d.id === id; })[0] || null, sim: sim ? sim.value : "" };
+  }
+
+  window.SGCompose = { mount: mount, track: track, current: current };
 })();

@@ -18,6 +18,8 @@
   function reasonText(r) {
     if (typeof r !== "string" || r === "") { return ""; }
     if (REASONS[r]) { return REASONS[r]; }
+    var mms = (typeof module !== "undefined" && module.exports) ? require("./attachmodel.js") : root.SGAttach;
+    if (mms && mms.reasonText(r)) { return mms.reasonText(r); }        // MMS failure codes in plain language
     return /^[a-z0-9_]+$/.test(r) ? r.replace(/_/g, " ") : r;
   }
 
@@ -54,7 +56,8 @@
 
   // Changes whenever what is drawn for an entry changes (messages from the phone never change).
   function signature(e) {
-    return [e.state, e.segments_total, e.segments_sent, e.segments_delivered, e.segments_failed, e.failure_reason].join("|");
+    return [e.state, e.segments_total, e.segments_sent, e.segments_delivered, e.segments_failed, e.failure_reason,
+            (e.attachments || []).map(function (a) { return a.id + ":" + a.state; }).join(";")].join("|");   // MMS parts arriving
   }
 
   function isActive(e) { return isJob(e) && !!ACTIVE[e.state]; }
