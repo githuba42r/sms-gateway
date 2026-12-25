@@ -68,7 +68,8 @@
           call("PUT", "/api/v1/account/default-device", { device_id: d.id }, "Default device set.");
         }),
         act("activity", "Probe " + name + " (ask the phone to answer)", "default", function () { call("POST", "/api/v1/devices/" + d.id + "/probe", {}, "Probe sent; the phone should answer shortly."); }),
-        act("refresh", "Resync " + name, "default", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {}, "Resync requested."); }),
+        act("refresh", "Resync " + name, "default", function () { call("POST", "/api/v1/devices/" + d.id + "/resync", {},
+          "Resync requested: the phone uploads its texts in the background (the first time, all of them) and they appear in Conversations. The phone needs Read existing messages allowed (app, Setup checklist); its Messages and history page shows the result."); }),
         syncBtn = act("users", D.syncLabel(name), "default", function () { if (!(cstate[d.id] && cstate[d.id].busy)) { startSync(d); } }),
         forgetBtn = act("trash", D.forgetLabel(name), "danger", function () {
           forget.open({ scope: name, request: { method: "DELETE", path: "/api/v1/devices/" + d.id + "/contacts" }, restoreFocus: forgetBtn,

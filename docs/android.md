@@ -437,9 +437,17 @@ it); the JVM tests keep the in-memory fake DAO.
 
 **History resync** (existing messages, inbox and sent box; never MMS; needs Read existing messages):
 - **Web Resync** (`POST /api/v1/devices/{id}/resync`): the server rings the phone with a `sync` doorbell. The phone flushes the
-  outbox, asks `GET /api/v1/device/sync-cursor` for the newest message time the server has, and uploads everything from **one day
-  before** that time (duplicates are harmless; the overlap catches texts that arrived late). A server with no messages yet gets
-  the last 30 days, not everything. A repeated doorbell (same `push_id`) is ignored, and a sync already queued or running is kept.
+  outbox and asks `GET /api/v1/device/sync-cursor` for the newest message time the server has. **The first Resync of a pairing
+  uploads everything** (all texts in the inbox and sent box), and so does one for a server that has nothing from this phone. Once a
+  run over everything has finished (from a Resync or from "All" below; a window, an error or a cancel does not count), a Resync
+  uploads everything from **one day before** the server's newest message (duplicates are harmless; the overlap catches texts that
+  arrived late). Unpair, re-pair and "removed from the server" forget that, so the next Resync is a full one again. A repeated
+  doorbell (same `push_id`) is ignored, and a sync already queued or running is kept.
+  (Task 57: before, the first Resync on an empty server took only the last 30 days and any later one only the last day before the
+  newest message, so a single live text on the server meant older texts could never arrive through Resync.)
+  The server logs every ring as `doorbell: device=<id> type=sync result=ok` (no content); the phone shows the result on Menu,
+  Messages and history ("Last upload: N messages"), or "Read existing messages is not allowed" when it lacks the permission. The
+  web page does not see that result.
 - **Menu, Messages and history, Upload existing messages**: choose 7 days, 30 days (default), 90 days or All, then Start. The page
   shows progress ("N uploaded so far") and a **Cancel** button; the last result stays visible. A new choice replaces a running one.
 - History is **never** uploaded automatically: not at pairing, not at app start.

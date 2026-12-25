@@ -151,7 +151,7 @@
     <string name="inbound_not_default">This app is not your default SMS app and does not need to be: your messages app still receives and shows every text. Picture messages (MMS) are not uploaded.</string>
     <string name="inbound_privacy">Texts go only to your own server. The phone keeps a text only until the server has confirmed it; nothing is logged or backed up. Unpairing deletes everything still waiting.</string>
     <string name="history_title">Upload existing messages</string>
-    <string name="history_intro">Uploads texts already on this phone (received and sent) to your server. Texts the server already has are not stored twice. This never happens automatically.</string>
+    <string name="history_intro">Uploads texts already on this phone (received and sent) to your server. Texts the server already has are not stored twice. This never happens automatically. The web app\'s Resync does the same: the first time all texts, afterwards only the newer ones.</string>
     <string name="history_all">All messages</string>
     <plurals name="history_days"><item quantity="one">Last %1$d day</item><item quantity="other">Last %1$d days</item></plurals>
     <string name="history_start">Start upload</string>

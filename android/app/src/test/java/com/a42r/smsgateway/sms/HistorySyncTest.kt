@@ -156,19 +156,66 @@ class HistorySyncTest {
         assertEquals(1, api.messages.calls.size); assertNull(status.historyProgress()); assertTrue(status.historyResult()!!.cancelled)
     }
 
+    /** A complete "All" upload of this pairing, so that a later web Resync goes by the server's cursor. */
+    private suspend fun completeFullUpload() {
+        assertEquals(HistoryOutcome.Done, sync.run(HistoryRequest.DaysBack(0)))
+        assertTrue(status.fullHistoryDone)
+        api.messages.calls.clear(); source.pages.clear()
+    }
+
     @Test fun serverCursorUploadsNewerThanTheCursorWithAnOverlap() = runTest {
         source.rows += listOf(row(1, 10.0), row(2, 3.5), row(3, 2.5), row(4, 1.0))
+        completeFullUpload()
         api.messages.cursor = CursorOutcome.Ok(clock.ms - 3 * day)
         sync.run(HistoryRequest.ServerCursor)
         assertEquals(listOf("m2", "m3", "m4"), uploadedIds())         // 1 day of overlap: duplicates are harmless
         assertEquals(clock.ms - 4 * day, source.pages.first().first)
     }
 
-    @Test fun serverWithNoMessagesGetsTheDefaultWindowNotEverything() = runTest {
+    // Task 57: the web Resync used to start at the server's newest message (minus a day), or the last 30 days on an empty server,
+    // so older texts already on the phone could never reach the server that way: one live text made the cursor "now".
+    @Test fun theFirstResyncOfAPairingUploadsEverythingEvenWhenALiveTextSetTheCursor() = runTest {
+        source.rows += listOf(row(1, 400.0), row(2, 40.0), row(3, 0.1))
+        api.messages.cursor = CursorOutcome.Ok(clock.ms - day / 10)       // one live text already on the server
+        assertEquals(HistoryOutcome.Done, sync.run(HistoryRequest.ServerCursor))
+        assertEquals(listOf("m1", "m2", "m3"), uploadedIds())
+        assertEquals(0L, source.pages.first().first)
+        assertTrue(status.fullHistoryDone)
+    }
+
+    @Test fun serverWithNoMessagesForThisPhoneGetsEverything() = runTest {
         source.rows += listOf(row(1, 40.0), row(2, 3.0))
+        completeFullUpload()
         api.messages.cursor = CursorOutcome.Ok(null)
         sync.run(HistoryRequest.ServerCursor)
+        assertEquals(listOf("m1", "m2"), uploadedIds())
+    }
+
+    @Test fun afterAFullUploadTheNextResyncGoesByTheCursor() = runTest {
+        source.rows += listOf(row(1, 400.0), row(2, 0.5))
+        api.messages.cursor = CursorOutcome.Ok(clock.ms - day / 2)
+        sync.run(HistoryRequest.ServerCursor)
+        api.messages.calls.clear(); source.pages.clear()
+        sync.run(HistoryRequest.ServerCursor)
         assertEquals(listOf("m2"), uploadedIds())
+        assertEquals(clock.ms - day / 2 - day, source.pages.first().first)
+    }
+
+    @Test fun onlyAFinishedRunOverEverythingCountsAsAFullUpload() = runTest {
+        source.rows += listOf(row(1, 400.0), row(2, 0.5))
+        sync.run(HistoryRequest.DaysBack(90))
+        assertFalse(status.fullHistoryDone)                               // a window is not everything
+        api.messages.outcomes += MessagesOutcome.Rejected(403)
+        sync.run(HistoryRequest.DaysBack(0))
+        assertFalse(status.fullHistoryDone)                               // stopped with an error
+        api.messages.default = { sync.cancel(); MessagesOutcome.Ok(emptyList()) }
+        sync.run(HistoryRequest.DaysBack(0))
+        assertFalse(status.fullHistoryDone)                               // cancelled
+        api.messages.default = { MessagesOutcome.Ok(emptyList()) }
+        sync.run(HistoryRequest.DaysBack(0))
+        assertTrue(status.fullHistoryDone)
+        status.clear()                                                    // unpair / re-pair / removed: the next Resync is full again
+        assertFalse(status.fullHistoryDone)
     }
 
     @Test fun cursorFailures() = runTest {

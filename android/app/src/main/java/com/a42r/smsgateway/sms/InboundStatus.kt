@@ -87,8 +87,15 @@ class InboundStatusStore(private val kv: KeyValueStore, private val now: () -> L
     }
     fun finishHistory(p: HistoryProgress, error: String?): Boolean = synchronized(lock) {
         if (p.gen != generation) return false
-        kv.remove(PROGRESS); writeResult(HistoryResult(now(), p.uploaded, p.skipped, error)); true
+        kv.remove(PROGRESS); writeResult(HistoryResult(now(), p.uploaded, p.skipped, error))
+        if (error == null && p.sinceMs == 0L) kv.put(FULL, now().toString())
+        true
     }
+    /**
+     * A run over everything (since 0) finished without error in this pairing (Task 57). Until then the web Resync uploads
+     * everything too; afterwards it goes by the server's cursor. Cleared with the other `in_*` keys by every wipe.
+     */
+    val fullHistoryDone: Boolean get() = kv.get(FULL) != null
     /** A failure before any progress existed (no permission, cursor refused). Leaves a running run alone. */
     fun recordHistoryError(error: String) = synchronized(lock) {
         if (kv.get(PROGRESS) == null) writeResult(HistoryResult(now(), 0, 0, error))
@@ -113,6 +120,6 @@ class InboundStatusStore(private val kv: KeyValueStore, private val now: () -> L
         const val LEGACY_LAST_KEY = "in_last_key"; const val LAST_ROW = "in_last_row"; const val RETRY_UNTIL = "in_retry_until"; const val LAST_MS = "in_last_ms"; const val LAST_STATE = "in_last_state"
         const val UP_MS = "in_up_ms"; const val UP_OK = "in_up_ok"; const val UP_ERR = "in_up_err"
         const val PARKED = "in_parked"; const val DROPPED = "in_dropped"; const val DROPPED_UNSEEN = "in_dropped_unseen"
-        const val GEN = "in_hist_gen"; const val PROGRESS = "in_hist_progress"; const val RESULT = "in_hist_result"
+        const val GEN = "in_hist_gen"; const val PROGRESS = "in_hist_progress"; const val RESULT = "in_hist_result"; const val FULL = "in_hist_full_ms"
     }
 }

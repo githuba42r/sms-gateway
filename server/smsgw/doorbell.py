@@ -48,8 +48,11 @@ class DoorbellService:
             if not self._handle_unregistered(device, device.fcm_token):
                 # the token changed while FCM was answering (a repair landed): this answer is stale
                 return FcmResult("retry", "token_changed")
-        elif result.status != "ok":
-            log.warning("doorbell: device=%s result=%s", device.id, result.status)
+        if result.status == "ok":
+            # Task 57: a content-free trace of every delivered ring (a web Resync left none, so "did it reach FCM?" was unanswerable)
+            log.info("doorbell: device=%s type=%s result=ok", device.id, type)
+        elif result.status != "unregistered":
+            log.warning("doorbell: device=%s type=%s result=%s", device.id, type, result.status)
         return result
 
     def _handle_unregistered(self, device, sent_token) -> bool:

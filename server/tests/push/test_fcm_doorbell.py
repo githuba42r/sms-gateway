@@ -284,6 +284,21 @@ def test_sent_data_keys_exact_and_no_secrets_logged(repos, world, caplog):
         assert secret not in text
 
 
+# ---- Task 57: a delivered doorbell leaves a content-free trace (a web Resync used to leave none) ----
+@pytest.mark.parametrize("status,body,expected", [(200, {}, "ok"), (500, {}, "retry")])
+def test_every_ring_is_logged_with_device_type_and_result_only(repos, world, caplog, status, body, expected):
+    import logging
+    crypto, acct, dev = world
+    t = FakeTransport(status, body)
+    with caplog.at_level(logging.INFO, logger="smsgw.doorbell"):
+        svc(repos, crypto, client(t)).ring(dev, "sync", "sync-abc")
+    lines = [r.getMessage() for r in caplog.records if r.name == "smsgw.doorbell"]
+    assert lines == [f"doorbell: device=dev1 type=sync result={expected}"]
+    data = t.calls[0][2]["message"]["data"]
+    for secret in ("tok-123", "FT", "sync-abc", data["p"], data["i"]):
+        assert secret not in caplog.text
+
+
 # ---- Task 38: UNREGISTERED is a compare-and-swap on the token the doorbell was sent to ----
 def _repair_during_send(repos, new_token):
     """FCM client whose UNREGISTERED answer arrives after the phone has already repaired its token."""

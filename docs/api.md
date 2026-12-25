@@ -332,7 +332,10 @@ not heartbeat within 60 s it becomes `unreachable` and a `device.offline` webhoo
 ### `POST /api/v1/devices/{device_id}/resync`
 
 Ask the phone to upload SMS it has not synced (FCM `sync`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
-errors as for probe (its own limit of 10 per minute per device).
+errors as for probe (its own limit of 10 per minute per device). `202` only means FCM accepted the doorbell; the upload happens
+later on the phone, and only if the app may read existing messages (Android `READ_SMS`). The Android app uploads **all** its texts
+on the first Resync of a pairing (and whenever the server has nothing from it), afterwards from one day before
+`GET /api/v1/device/sync-cursor` (see `docs/android.md`). Every ring is logged as `doorbell: device=<id> type=sync result=<status>`.
 
 **Default device and default SIM (automatic).** The first device an account registers (no other device row exists, also true
 after every device was deleted) becomes the account default device, and its default SIM is the first SIM it reports (the app
@@ -873,8 +876,9 @@ counts in `matched`, and it is still acked (re-uploading it is idempotent). `200
 
 ### `GET /api/v1/device/sync-cursor`
 
-**device.** `200 {"max_ts_ms": <latest message timestamp already stored for this device, or null>}`; the phone uploads only
-newer SMS when answering a `sync` doorbell.
+**device.** `200 {"max_ts_ms": <latest message timestamp already stored for this device, or null>}`; when answering a `sync`
+doorbell the phone uploads SMS from one day before it, once it has done one full upload in this pairing (everything before that,
+and when the value is `null`).
 
 ### `POST /api/v1/device/heartbeat`
 

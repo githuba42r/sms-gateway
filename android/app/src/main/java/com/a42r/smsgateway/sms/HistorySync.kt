@@ -22,7 +22,11 @@ sealed interface HistoryRequest {
     val wire: String
     /** The last [days] days; 0 = everything. The settings page's "Upload existing messages". */
     data class DaysBack(val days: Int) : HistoryRequest { override val wire get() = "days:$days" }
-    /** The `sync` doorbell (web Resync): everything newer than the server's cursor, with one day of overlap. */
+    /**
+     * The `sync` doorbell (web Resync). The first one of a pairing (until a run over everything has finished) and one for a server
+     * that has nothing from this phone upload everything; afterwards everything newer than the server's cursor, with one day of
+     * overlap (Task 57: before, a single live text made the cursor "now", so older texts never reached the server this way).
+     */
     object ServerCursor : HistoryRequest { override val wire get() = "cursor"; override fun toString() = "ServerCursor" }
 
     companion object {
@@ -122,7 +126,7 @@ class HistorySync(
         val since = when (request) {
             is HistoryRequest.DaysBack -> if (request.days == 0) 0L else t - request.days * DAY_MS
             HistoryRequest.ServerCursor -> when (val c = try { api.syncCursor() } catch (e: GatewayIoException) { CursorOutcome.RetryLater(null) }) {
-                is CursorOutcome.Ok -> c.maxTsMs?.let { (it - OVERLAP_MS).coerceAtLeast(0) } ?: (t - HistoryRequest.DEFAULT_DAYS * DAY_MS)
+                is CursorOutcome.Ok -> c.maxTsMs?.takeIf { status.fullHistoryDone }?.let { (it - OVERLAP_MS).coerceAtLeast(0) } ?: 0L
                 is CursorOutcome.RateLimited -> { lastOutcome = HistoryOutcome.RetryAfter(retryAfter(c.retryAfterS)); return null }
                 is CursorOutcome.RetryLater -> { lastOutcome = HistoryOutcome.Retry; return null }
                 is CursorOutcome.Rejected -> { end(null, "http_${c.http}"); lastOutcome = HistoryOutcome.Done; return null }
