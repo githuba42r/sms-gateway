@@ -86,3 +86,27 @@ def test_conversation_page_wires_menus_unread_and_stars():
     for needle in ('"conversation.updated"', "Menu.delegate(listEl", "Menu.delegate(threadEl", "/api/v1/conversations/read".split("/")[-1],
                    "M.bulkRequest(address, act, true)", "toggleStar", '"more"'):
         assert needle in js, needle
+
+
+# ---- Task 60: drag a conversation to the trash, confirms as popovers ----
+def test_trash_drop_zone_is_on_the_page_hidden_and_labelled(user_client):
+    html = get(user_client, "/conversations")
+    m = re.search(r'<div id="conv-trash"[^>]*>(.*?)</div>', html, re.S)
+    assert m, "drop zone missing"
+    tag = m.group(0)
+    assert 'aria-label="Delete all messages in a conversation (drop a conversation here)"' in tag and "hidden" in tag.split(">")[0]
+    assert '<use href="#i-trash"/>' in m.group(1) and "<button" not in tag          # icon-only, the existing sprite symbol
+    assert "convdel-panel confirm-pop" in html and "msgdel-panel confirm-pop" in html
+    order = [html.index(f"/{n}.js") for n in ("popmodel", "dragmodel", "menumodel", "menu", "conversations")]
+    assert order == sorted(order)
+    assert not lint_html(html, "/conversations")
+
+
+def test_drag_and_popover_scripts_are_csp_safe_and_carry_only_the_custom_type():
+    for name in ("dragmodel.js", "popmodel.js"):
+        code = "\n".join(l for l in (STATIC / name).read_text().splitlines() if not l.lstrip().startswith("//"))
+        assert not re.search(r"innerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|setAttribute\(\s*[\"']style|cssText|document\.|window\.", code), name
+    js = (STATIC / "conversations.js").read_text()
+    assert "application/x-smsgw-conversation" not in js and "text/plain" not in js and "text/uri-list" not in js   # the type lives in dragmodel.js
+    assert "clearData" in js and "D.payload" in js and 'M.parseAction("delete-all")' in js
+    assert "text/plain" not in (STATIC / "dragmodel.js").read_text().replace("no text/plain or text/uri-list", "")

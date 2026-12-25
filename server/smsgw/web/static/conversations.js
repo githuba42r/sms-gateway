@@ -5,7 +5,7 @@
   // newest page first (order=desc) and paged backwards with "load earlier". Picking a conversation swaps the thread in place and
   // pushes /conversation/<number>; /conversation/<number> renders this same page with that thread preselected. What is drawn is
   // decided in convmodel.js / threadmodel.js (node-tested); this file is the DOM glue.
-  var SG = window.SG, T = window.SGThread, M = window.SGConv, C = window.SGContacts, Menu = window.SGMenu;
+  var SG = window.SG, T = window.SGThread, M = window.SGConv, C = window.SGContacts, Menu = window.SGMenu, P = window.SGPop, D = window.SGDrag;
   var $ = function (id) { return document.getElementById(id); };
   var root = $("convs"), listEl = $("conversations"), scrollEl = $("thread-scroll"), threadEl = $("thread");
   var number = "", entries = [], older = null, sig = null, convs = [], lookup = function () { return ""; };
@@ -19,7 +19,9 @@
     for (var i = 0; i < as.length; i++) { if (as[i].getAttribute("data-number") === address) { return as[i]; } }
     return null;
   }
+  var listStale = false;      // a redraw wanted while a row is being dragged waits for the drag to end (the dragged row must stay in the page)
   function renderList() {
+    if (dragRow) { listStale = true; return; }
     var rows = M.convRows(convs, lookup, Date.now());
     SG.clear(listEl);
     $("conv-empty").hidden = rows.length > 0;
@@ -35,12 +37,16 @@
         tail.appendChild(SG.el("span", { class: "visually-hidden", text: r.unreadLabel }));
       }
       tail.appendChild(SG.el("span", { class: "conv-count", text: r.countText }));
+      a.setAttribute("draggable", "false");          // the row (not its link) is what is dragged: a link would carry its URL (the number)
       a.appendChild(SG.el("span", { class: "conv-line muted" }, SG.el("span", { class: "conv-sub", text: SG.clean(r.subtitle) }), tail));
       var more = SG.iconButton({ icon: "more", label: "Conversation actions for " + SG.clean(r.title), kind: "subtle", cls: "conv-more",
         attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
         onclick: function (ev) { Menu.openFromButton(ev.currentTarget, convSpec(r.address, more), ev); } });
-      listEl.appendChild(SG.el("li", { class: "conv-row", "data-number": r.address }, a, more));
+      var li = SG.el("li", { class: "conv-row", "data-number": r.address }, a, more);
+      if (dragOn()) { li.setAttribute("draggable", "true"); }
+      listEl.appendChild(li);
     });
+    keys.prune(rows.map(function (r) { return r.address; }));
   }
 
   // ---- Task 56: context menu of a conversation (right-click, ContextMenu / Shift+F10, long-press, the "more" button) ----
@@ -49,12 +55,12 @@
     if (!c) { return null; }
     return { items: M.convMenuItems(c), label: "Conversation actions",
              restore: function () { return (btn && document.body.contains(btn)) ? btn : convLink(address); },
-             onSelect: function (item) { convAction(address, M.parseAction(item.id)); } };
+             onSelect: function (item, anchor) { convAction(address, M.parseAction(item.id), anchor); } };
   }
-  function convAction(address, act) {
+  function convAction(address, act, anchor) {
     if (!act) { return; }
     if (act.type === "read") { markRead(address, true); SG.announce("Marked as read"); }
-    else { askBulk(address, act); }
+    else { askBulk(address, act, anchor); }
   }
   Menu.delegate(listEl, "li.conv-row", function (row) { return convSpec(row.getAttribute("data-number"), null); });
 
@@ -75,17 +81,45 @@
     }, 700);
   }
 
+  // ---- Task 60: the delete confirms are popovers where the user acted (popmodel.js decides where; <= 600 px a bottom sheet) ----
+  function vpSize() { return { w: document.documentElement.clientWidth || window.innerWidth, h: window.innerHeight }; }
+  function anchorOf(ev, el) {       // the anchor of a click on a control: the pointer, or (keyboard, detail 0) the control itself
+    var pointed = !!ev && ev.detail > 0;
+    return P.anchorFrom({ x: pointed ? ev.clientX : undefined, y: pointed ? ev.clientY : undefined, via: pointed ? "pointer" : "key",
+                          rect: el && el.getBoundingClientRect ? el.getBoundingClientRect() : null });
+  }
+  function popAt(panel, anchor) {      // shows `panel` (also re-places it when its text changed)
+    var s = panel.style, sheet = P.isSheet(vpSize());
+    panel.hidden = false;
+    panel.classList.toggle("sheet", sheet);
+    s.visibility = "hidden"; s.left = s.top = s.width = s.maxHeight = "";
+    if (!sheet) {
+      var r = panel.getBoundingClientRect(), pl = P.place(anchor, { w: r.width, h: r.height }, vpSize());
+      s.left = pl.left + "px"; s.top = pl.top + "px"; s.width = pl.width + "px"; s.maxHeight = pl.maxHeight + "px";
+    }
+    s.visibility = "";
+  }
+  function trapTab(panel, ok, no) {      // focus stays in the open confirm: Tab / Shift+Tab cycle its two buttons
+    panel.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Tab") { return; }
+      var list = [no, ok].filter(function (b) { return !b.hidden && !b.disabled; }), at = list.indexOf(document.activeElement);
+      if (!list.length) { return; }
+      ev.preventDefault();
+      list[(at + (ev.shiftKey ? -1 : 1) + list.length) % list.length].focus();
+    });
+  }
+
   // ---- bulk delete (Task 56): a dry run first shows the counts, then the confirm panel; the phone's own copy is never touched ----
   var bulk = { id: 0, address: null, action: null, ready: false, from: null };
   var bpanel = $("convdel-panel"), bOk = $("convdel-confirm"), bNo = $("convdel-cancel");
-  function askBulk(address, act) {
+  function askBulk(address, act, anchor) {
     var id = ++bulk.id, name = lookup(address) || address;
+    anchor = anchor || P.anchorFrom({ rect: (convLink(address) || listEl).getBoundingClientRect() });
     bulk = { id: id, address: address, action: act, ready: false, from: convLink(address) };
     $("convdel-title").textContent = M.bulkTitle(act);
     $("convdel-text").textContent = "Counting the messages for " + SG.clean(name) + "...";
-    bOk.hidden = true; bpanel.hidden = false;
-    bpanel.scrollIntoView({ block: "nearest" });
-    bpanel.focus();
+    bOk.hidden = true; popAt(bpanel, anchor);
+    bNo.focus();
     var req = M.bulkRequest(address, act, true);
     SG.api(req.method, req.path, req.body).then(function (res) {
       if (bulk.id !== id) { return; }
@@ -94,7 +128,7 @@
       SG.announce($("convdel-text").textContent);
       bulk.ready = res.data.deleted > 0;
       bOk.hidden = !bulk.ready;
-      (bulk.ready ? bOk : bNo).focus();
+      popAt(bpanel, anchor);       // the text changed: place it again (Cancel keeps the focus, so a double click cannot confirm)
     });
   }
   function closeBulk(focus) {
@@ -105,6 +139,7 @@
     var t = (from && document.body.contains(from)) ? from : (addr && convLink(addr)) || listEl.querySelector("a");
     if (t) { t.focus(); }
   }
+  trapTab(bpanel, bOk, bNo);
   bNo.addEventListener("click", function () { closeBulk(true); });
   bOk.addEventListener("click", function () {
     if (!bulk.ready) { return; }
@@ -124,6 +159,65 @@
       });
     });
   });
+
+  // ---- Task 60: drag a conversation row onto the trash zone = "Delete all" with the same confirm (askBulk). Mouse-like pointers only;
+  // keyboard and touch users keep the context menu / the "more" button. A drop opens the confirm and never deletes by itself. ----
+  var trash = $("conv-trash"), keys = D.createKeys(), drag = D.IDLE, dropped = false, downOnControl = false, dragRow = null;
+  function dragOn() { return !!(window.matchMedia && D.dragCapable({ hover: window.matchMedia("(hover: hover)").matches, finePointer: window.matchMedia("(pointer: fine)").matches })); }
+  function dragStep(ev) {
+    var r = D.step(drag, ev);
+    drag = r.state;
+    if (r.announce) { SG.announce(r.announce); }
+    trash.hidden = !r.zone;
+    trash.classList.toggle("over", drag.phase === "over" && drag.ok);
+    trash.classList.toggle("blocked", drag.phase === "over" && !drag.ok);
+    return r;
+  }
+  function dragEnd() {
+    if (dragRow) { dragRow.classList.remove("dragging"); dragRow = null; }
+    root.classList.remove("is-dragging");
+    if (listStale) { listStale = false; renderList(); }
+  }
+  listEl.addEventListener("pointerdown", function (ev) { downOnControl = !!(ev.target.closest && ev.target.closest(".icon-btn")); }, true);
+  document.addEventListener("pointerup", function () { downOnControl = false; }, true);
+  listEl.addEventListener("dragstart", function (ev) {
+    var row = ev.target.closest ? ev.target.closest("li.conv-row") : null;
+    if (!row || !ev.dataTransfer || !D.canStart({ onControl: downOnControl, confirmOpen: !!bulk.address || !!del.id })) { ev.preventDefault(); return; }
+    var address = row.getAttribute("data-number"), conv = convs.filter(function (c) { return c.address === address; })[0];
+    var p = D.payload(keys.keyFor(address)), rect = row.getBoundingClientRect();
+    ev.dataTransfer.clearData();                 // only our own type: no link URL, no text
+    ev.dataTransfer.setData(p.type, p.data);
+    ev.dataTransfer.effectAllowed = "move";
+    if (ev.dataTransfer.setDragImage) { ev.dataTransfer.setDragImage(row, Math.max(0, ev.clientX - rect.left), Math.max(0, ev.clientY - rect.top)); }
+    dragRow = row; dropped = false;
+    window.setTimeout(function () {        // after the browser took its drag image: the row gets its dragging look, the trash slides in
+      if (!dragRow) { return; }
+      row.classList.add("dragging"); root.classList.add("is-dragging");
+      dragStep({ type: "start", key: p.data, ok: D.canDelete(conv) });
+    }, 0);
+  });
+  listEl.addEventListener("dragend", function () { dragStep({ type: "end", dropped: dropped }); dragEnd(); });
+  trash.addEventListener("dragenter", function (ev) { if (D.acceptsDrop(ev.dataTransfer && ev.dataTransfer.types)) { ev.preventDefault(); dragStep({ type: "enter" }); } });
+  trash.addEventListener("dragover", function (ev) {
+    if (!D.acceptsDrop(ev.dataTransfer && ev.dataTransfer.types)) { return; }
+    if (drag.phase === "drag") { dragStep({ type: "enter" }); }
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = drag.ok ? "move" : "none";
+  });
+  trash.addEventListener("dragleave", function (ev) {       // moving onto the icon inside the zone also fires a leave: ignore those
+    if (!D.hit(trash.getBoundingClientRect(), ev.clientX, ev.clientY)) { dragStep({ type: "leave" }); }
+  });
+  trash.addEventListener("drop", function (ev) {
+    if (!D.acceptsDrop(ev.dataTransfer && ev.dataTransfer.types)) { return; }
+    ev.preventDefault();
+    var address = keys.addressFor(D.readKey(ev.dataTransfer.types, function (t) { return ev.dataTransfer.getData(t); }));
+    var r = dragStep({ type: "drop" });
+    dropped = true; dragEnd();
+    if (r.confirm && address && keys.addressFor(r.confirm) === address && convs.some(function (c) { return c.address === address; })) {
+      askBulk(address, M.parseAction("delete-all"), P.anchorFrom({ x: ev.clientX, y: ev.clientY, via: "pointer" }));
+    }
+  });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && drag.phase !== "idle") { dragStep({ type: "cancel" }); dragEnd(); } });
 
   // ---- stars ----
   function toggleStar(entry) {
@@ -149,9 +243,9 @@
     if (!entry) { return null; }
     return { items: M.msgMenuItems(entry), label: "Message actions",
              restore: function () { return (btn && document.body.contains(btn)) ? btn : rowOf(id); },
-             onSelect: function (item) {
+             onSelect: function (item, anchor) {
                if (item.id === "star") { toggleStar(entry); }
-               else if (item.id === "delete") { var li = rowOf(id); askDelete(id, li && li.querySelector(".msg-del")); }
+               else if (item.id === "delete") { var li = rowOf(id); askDelete(id, li && li.querySelector(".msg-del"), anchor); }
              } };
   }
   Menu.delegate(threadEl, "li.msg", function (row) { return msgSpec(row.getAttribute("data-id"), null); });
@@ -190,17 +284,18 @@
       onclick: function (ev) { Menu.openFromButton(ev.currentTarget, msgSpec(m.id, more), ev); } });
     meta.appendChild(more);
     meta.appendChild(SG.iconButton({ icon: "trash", label: "Delete message", kind: "subtle", cls: "msg-del",
-      onclick: function (ev) { askDelete(m.id, ev.currentTarget); } }));
+      onclick: function (ev) { askDelete(m.id, ev.currentTarget, anchorOf(ev, ev.currentTarget)); } }));
     return SG.el("li", { class: T.cssClass(m) + (m.starred ? " starred" : ""), "data-id": m.id, tabindex: "-1" }, SG.el("div", { class: "body", text: SG.clean(m.body) }), meta);
   }
 
   // ---- delete one message (Task 55): confirm panel, then DELETE; the phone's own copy is never touched ----
   var del = { id: null, btn: null }, panel = $("msgdel-panel"), delOk = $("msgdel-confirm"), delNo = $("msgdel-cancel");
   function marked() { Array.prototype.forEach.call(threadEl.querySelectorAll("li.msg"), function (li) { li.classList.toggle("del-target", li.getAttribute("data-id") === del.id); }); }
-  function askDelete(id, btn) {
+  function askDelete(id, btn, anchor) {
     del.id = id; del.btn = btn;
+    anchor = anchor || P.anchorFrom({ rect: (rowOf(id) || threadEl).getBoundingClientRect() });
     $("msgdel-text").textContent = M.deleteCopy(entries.filter(function (e) { return e.id === id; })[0]);   // a starred one says so
-    panel.hidden = false; marked(); panel.focus();
+    popAt(panel, anchor); marked(); delNo.focus();
   }
   function closeDelete(focus) {
     var id = del.id, b = del.btn;
@@ -219,6 +314,7 @@
     renderList();
     render("bottom");
   }
+  trapTab(panel, delOk, delNo);
   delNo.addEventListener("click", function () { closeDelete(true); });
   document.addEventListener("keydown", function (ev) {
     if (ev.key !== "Escape") { return; }

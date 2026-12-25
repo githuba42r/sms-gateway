@@ -6,7 +6,7 @@
 // the menu's items in place with a Back item first: that works at 375 px where a side flyout would not fit.
 (function () {
   "use strict";
-  var SG = window.SG, M = window.SGMenuModel, doc = document;
+  var SG = window.SG, M = window.SGMenuModel, P = window.SGPop, doc = document;
   var cur = null;            // { ul, stack: [{items, label}], onSelect, anchor, restore, pt, alignEnd, opened }
   var BACK = { id: "__back", label: "Back", icon: "arrow-left" };
 
@@ -25,7 +25,7 @@
       if (it.icon) { li.appendChild(SG.icon(it.icon)); }
       li.appendChild(SG.el("span", { class: "ctx-label", text: it.label }));
       if (it.submenu) { li.appendChild(SG.icon("chevron-right", "ctx-more")); }
-      li.addEventListener("click", function (ev) { ev.stopPropagation(); choose(c, i); });
+      li.addEventListener("click", function (ev) { ev.stopPropagation(); choose(c, i, ev); });
       li.addEventListener("mouseenter", function () { if (!it.disabled) { li.focus(); } });
       c.ul.appendChild(li);
     });
@@ -42,7 +42,8 @@
 
   function focusAt(c, i) { var li = lis(c)[i]; if (li) { li.focus({ preventScroll: true }); } }
 
-  function choose(c, i) {
+  // ev: the click that chose the item (absent for the keyboard). The anchor {x, y, rect, via} tells a confirm where the choice was made.
+  function choose(c, i, ev) {
     var a = M.activate(items(c), i);
     if (a.type === "submenu") {
       c.stack.push({ items: [BACK, { separator: true }].concat(a.items), label: a.item.label });
@@ -51,9 +52,11 @@
     } else if (a.type === "select") {
       if (a.item.id === BACK.id) { back(c); return; }
       if (c.touchOpen && Date.now() - c.opened < 350) { return; }       // the finger that long-pressed is still lifting
-      var done = c.onSelect;
+      var done = c.onSelect, li = lis(c)[i], pointed = !!ev && ev.detail > 0;
+      var anchor = P.anchorFrom({ x: pointed ? ev.clientX : undefined, y: pointed ? ev.clientY : undefined, via: pointed ? (c.touchOpen ? "touch" : "pointer") : "key",
+                                  rect: li ? li.getBoundingClientRect() : null });
       close(true);
-      if (done) { done(a.item); }
+      if (done) { done(a.item, anchor); }
     }
   }
 

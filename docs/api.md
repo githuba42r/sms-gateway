@@ -258,6 +258,14 @@ the bulk deletes skip it and report how many were kept; deleting one starred mes
 message is starred". (c) Read state is server-side per account and conversation. The menus open on right-click, the ContextMenu key or
 Shift+F10 on a focused row, a 500 ms touch long-press, or the visible "more" icon button of each conversation row and message bubble.
 
+*UI note (Task 60, no API change).* On a mouse-like pointer (hover and fine pointer) a conversation row can also be dragged onto a trash
+drop zone that slides in under the list while dragging; dropping opens the same "Delete all" confirm (dry-run counts, starred kept, the
+phone's copy is not deleted) and never deletes by itself. The drag carries only the custom type `application/x-smsgw-conversation` with
+an opaque key (no number, no text or URL). Escape or releasing elsewhere cancels. HTML5 drag and drop does not exist for keyboard or touch
+users: they use the context menu, Shift+F10 / the ContextMenu key, the long-press or the "more" button. Every delete confirm (menu
+choices, the bubble's trash, a drop) is a popover at the pointer or drop point (beside the focused element for the keyboard); at 600 px
+wide or less it is a bottom sheet. Cancel has the focus first so a double click cannot confirm.
+
 ### `GET /api/v1/messages`
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
