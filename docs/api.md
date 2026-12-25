@@ -24,7 +24,10 @@ Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | 
 - Errors are JSON `{"error": "<code or message>"}`, sometimes with `"detail"`. Framework-level 400/401/403/404/405/413
   also return JSON.
 - **Request size**: a body above 1 MiB is refused with `413` before it is read (the device message upload,
-  `POST /api/v1/device/messages`, allows 8 MiB; the contacts upload keeps its own 1 MiB cap).
+  `POST /api/v1/device/messages`, allows 8 MiB; the contacts upload keeps its own 1 MiB cap). Exactly two raw-body MMS routes
+  have their own cap, checked from `Content-Length` before reading and enforced while streaming: `POST /api/v1/attachments`
+  (`MMS_MAX_ATTACHMENT_BYTES`, 2 MiB) and `PUT /api/v1/device/messages/{device_msg_id}/parts/{ordinal}` (`MMS_MAX_PART_BYTES`,
+  8 MiB); both answer `413 payload_too_large`.
 - **429**: `{"error":"rate_limited"}` with a `Retry-After` header (seconds). Limits are per server process and are listed
   per endpoint below.
 - Phone numbers are normalised to E.164 using `DEFAULT_REGION`. API responses never return outbound numbers unmasked
@@ -189,6 +192,8 @@ Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_con
 Job states: `queued` -> `leased` (phone pulled it) -> `sent` -> `delivered`, or `failed`; `expired` (queued past
 `JOB_TTL_S`); `unknown` (lease ran out with no report; **never re-sent**, a late report from the phone corrects it).
 
+**MMS**: with `"attachments": [staged ids]` (and optional `"subject"`) the job is an MMS; see [MMS](#mms-picture-messages).
+
 ### `GET /api/v1/messages/{job_id}`
 
 Status of a send job. **session or token** (scope `read` or `send`).
@@ -212,7 +217,10 @@ deleted job the `device_msg_id` of the SENT-box upload that was matched to it, o
 recipient blind index, a keyed hash of the body and the time (the next equal upload within 10 minutes claims the tombstone and
 its key). `POST /api/v1/device/messages` skips tombstoned uploads (they are acknowledged in `acked` and counted in neither
 `stored` nor `duplicates`). A stored duplicate of a deleted job's text is deleted with the job. Tombstones go with their device
-(removing it) and with the account.
+(removing it) and with the account. MMS: a deleted entry's attachments and their bytes are removed in the same transaction (a blob
+still shared by another recipient's copy stays); a deleted MMS job's tombstone also keeps the blind index of its MMSC Message-ID, so
+the phone's Sent copy (`kind:"mms"`, same `mms_message_id`) is ignored, and an SMS upload never claims an MMS job's tombstone. The
+SENT-box matching of SMS uploads to jobs only considers SMS jobs (an MMS job is matched by its Message-ID, never by its text).
 
 ### `PUT, DELETE /api/v1/messages/{entry_id}/star`
 
@@ -244,7 +252,8 @@ Body `{"address", "scope":"all"|"older_than_days", "days": 7|30|90|180|365, "dry
 * Starred entries are **kept** (counted in `kept_starred`), and so are queued/leased jobs (`skipped_active`).
 * `dry_run:true` changes nothing (no tombstones, audit or event) and answers with the counts a real call would produce at that moment.
 * A real call deletes in one transaction and leaves the same tombstones as `DELETE /api/v1/messages/{entry_id}`, so the phone's
-  re-uploads do not bring the messages back; a stored SENT-box duplicate of a deleted job goes with it.
+  re-uploads do not bring the messages back; a stored SENT-box duplicate of a deleted job goes with it. MMS entries are deleted
+  like any other entry: their attachments and blobs go in the same transaction, and a starred MMS is kept with its attachments.
 * `200 {"ok":true,"dry_run":bool,"deleted":N,"kept_starred":M,"skipped_active":K}`. Audit `conversation.delete` (target type
   `conversation`, a truncated blind key, scope, days and the counts; never text or numbers). Event `conversation.updated`
   `{"reason":"deleted"}`.
@@ -433,7 +442,7 @@ as down, reconnects, and polls faster meanwhile. Clients should ignore `ping` ot
 | `contacts.synced` | `{"device_id","last_complete_ts","count"}` | a contacts snapshot completed (final page) |
 | `contacts.changed` | `{"reason":"forgotten","device_id"?}` | (Task 61) contacts were forgotten (one device, or all: no `device_id`); pages that show contact names re-read them. No names or numbers |
 | `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages: ONE event per upload batch, listing only the rows that were really stored (duplicates and echoes of gateway sends publish nothing) |
-| `message.updated` | `{"id","device_id"}` | reserved (Task 61) for a stored message that changed later (MMS attachments arriving); ids only. The Conversations page already handles it with the same refresh as `message.new`; nothing publishes it yet |
+| `message.updated` | `{"id","reason":"parts"}` | the last part of a received MMS arrived (a stored message changed later; ids only). The Conversations page re-fetches the thread with the same refresh as `message.new` |
 | `message.deleted` | `{"id","device_id","job_id"?}` | an entry was deleted from the gateway (`DELETE /api/v1/messages/{entry_id}`); `job_id` is present when it was a send job. Other tabs drop it from the thread and the list |
 | `conversation.updated` | `{"reason":"read"}`, `{"reason":"deleted"}` or `{"reason":"starred","id","starred"}` | read state, a bulk delete or a star changed (no address in the event; the web app re-reads the list, and for `deleted` rebuilds the open thread) |
 | `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
@@ -1048,6 +1057,142 @@ Errors: `400` body not a JSON object; `422 bad_fcm_token` (missing, not a string
 outside `A-Za-z0-9_:-`); `429 rate_limited` (10 per hour per device, `Retry-After`). Audited as `device.fcm_token.update`
 (device id and `changed=true|false`, never the token).
 
+## MMS (picture messages)
+
+Design: `docs/superpowers/specs/2026-12-25-mms-design.md`. MMS **receive** is a normal feature; MMS **send** is **Beta**, off
+on each phone until the user turns on "MMS sending (Beta)" in the app (the phone then advertises `mms_send`). The app is
+not the default SMS app: the phone's own messaging app downloads received MMS, the gateway reads them afterwards. Bytes
+travel as raw bodies (`application/octet-stream` or the file's type), never base64 inside JSON. Attachments are
+envelope-encrypted at rest (one ciphertext blob may serve several recipients' jobs), names and digests too; only the
+allow-listed type and the size are stored in plaintext. Administrators never see attachments, names or types
+(`GET /api/v1/admin/overview` shows only the server-wide `attachment_bytes`). `MMS_ENABLED=false` switches it all off
+(`403 mms_disabled`; received MMS keep their text, their parts show as not available).
+
+**Types.** Send allow-list: `image/jpeg`, `image/png`, `image/gif`, `image/webp`, `video/mp4`, `video/3gpp`, `audio/mpeg`,
+`audio/mp4`, `audio/aac`, `audio/amr`, `text/vcard` (`text/x-vcard` is accepted and stored as `text/vcard`), `text/plain`.
+HEIC/HEIF (and AVIF) are refused (`422 unsupported_type`, "convert it to JPEG"). The server sniffs magic bytes only (JPEG,
+PNG, GIF, RIFF-WEBP, ISO-BMFF `ftyp` brands, ID3/MPEG frame sync, ADTS, `#!AMR`, `BEGIN:VCARD`, UTF-8 text; vectors in
+`docs/test-vectors-mms.json`) and never decodes media: the declared type must agree with the sniffed family, else
+`422 type_mismatch`. A received part is stored with its declared allow-listed type when the bytes agree, else the type the bytes
+clearly are, else `application/octet-stream`; SVG, HTML, XML and anything script-capable always end up as
+`application/octet-stream`. Names are encrypted at rest and pass the shared display sanitiser when listed or served (path
+separators and control characters removed, at most 100 characters).
+
+**Limits** (environment, see docs/self-hosting.md): `MMS_MAX_ATTACHMENT_BYTES` (2 MiB, one upload), `MMS_MAX_ATTACHMENTS` (10 per
+MMS), `MMS_SEND_FALLBACK_LIMIT` (300 KiB when the SIM's carrier limit is unknown), `MMS_MAX_PART_BYTES` (8 MiB, one received part),
+`MMS_MAX_MESSAGE_BYTES` (16 MiB, all parts of one received MMS), `MMS_QUOTA_BYTES` (1 GiB ciphertext per account),
+`MMS_STAGED_TTL_S` (86400: an upload never sent is deleted), `LEASE_MMS_S` (600), `MMS_SEND_RATE_PER_HOUR` (30 per account,
+counted per recipient, on top of `SEND_RATE_PER_MIN`).
+
+**Retention.** Attachments follow their message: they are deleted with the message or job (`DELETE /api/v1/messages/{entry_id}`),
+with the device (removal) and with the account, and their blobs go in the same transaction unless another job of the same
+upload still uses them. A scheduler sweep every 10 minutes deletes expired uploads and any blob nothing references.
+
+### `POST /api/v1/attachments`
+
+Stage one file for an MMS. **session or token** (scope `send`; a session needs `X-CSRF-Token`). Rate limit 30 per minute per
+account. Body: the raw file bytes; headers `Content-Type` (the file's type) and optional `X-Filename` (percent-encoded UTF-8,
+at most 255 characters kept). Optional query `?thumb_of=<staged id>` uploads a browser-made thumbnail (`image/jpeg`, at most 64 KiB)
+for one of your staged uploads. The body cap (`MMS_MAX_ATTACHMENT_BYTES`) is checked from `Content-Length` before anything is
+read and enforced while a chunked body streams.
+
+`201 {"id","content_type","size","expires_ts"}` (the upload is deleted at `expires_ts` unless sent).
+Errors: `413 payload_too_large`; `422 unsupported_type | type_mismatch | empty | unknown_attachment` (bad `thumb_of`);
+`422 quota_exceeded`; `403 mms_disabled`; `403 token lacks send scope`; `401`; `403 admin_cannot_use_user_features`; `429`.
+
+### `DELETE /api/v1/attachments/{id}`
+
+Remove a staged upload (the chip's "x"), its thumbnail and its blob. **session or token** (scope `send`; CSRF). `200 {"ok":true}`;
+`404 not_found` (unknown, another account's); `409 in_use` once it was sent (the id then belongs to the first recipient's job).
+
+### `GET /api/v1/attachments/{id}`
+
+The plaintext bytes, owner only. **session or token** (scope `read`; a device-bound token sees only attachments of its
+device, never staged uploads). `?thumb=1` returns the thumbnail (`404` when there is none). `404 not_found` for another
+account, a part that has not arrived (`pending`) or is `missing`. Rate limit 600 per minute per account (thumbnails of a
+long thread load one request each). Supports one `Range: bytes=a-b` / `bytes=a-` / `bytes=-n` (`206` + `Content-Range`;
+`416` with `Content-Range: bytes */<size>` when unsatisfiable or for several ranges). Response headers, exactly (the
+app-wide security-header hook does not change them):
+
+| Header | Value |
+|---|---|
+| `Content-Type` | the stored type |
+| `Content-Disposition` | `inline` for allow-listed image/audio/video types, else `attachment`; `filename="<ASCII>"; filename*=UTF-8''<percent-encoded>` (RFC 6266) |
+| `Content-Security-Policy` | `sandbox; default-src 'none'; img-src 'self'; media-src 'self'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Cache-Control` | `private, no-store` |
+| `Accept-Ranges` | `bytes` |
+
+**Sending an MMS.** Upload each file (above), then `POST /api/v1/messages` with `"attachments": ["<staged id>", ...]` (at most
+`MMS_MAX_ATTACHMENTS`, in the order they should appear) and optional `"subject"` (at most 40 characters; a subject needs
+attachments). `text` may then be empty or absent. A `to` list creates one MMS job per recipient sharing the blobs; the first
+job takes over the staged ids. The total (sizes + UTF-8 text + subject + 2 KiB estimated PDU/SMIL overhead) must fit the SIM's
+carrier limit from the heartbeat (`sims[].mms_max_bytes`, else `MMS_SEND_FALLBACK_LIMIT`). An `Idempotency-Key` replay returns
+the same jobs and never takes the staged ids twice. New errors: `422 unknown_attachment` (unknown, another account's,
+expired, already sent, listed twice) | `too_many_attachments` | `mms_too_large` (`detail` = the limit in bytes) | `bad_subject`;
+`409 device_lacks_mms` (the phone does not advertise `mms_send`: an old app, or its Beta toggle is off); `403 mms_disabled`;
+`429` (hourly MMS limit). MMS jobs end at `sent` (the carrier's MMS centre accepted it); there is no `delivered` for MMS.
+Failure reasons from the phone: `mms_error_<name>` (Android `SmsManager.MMS_ERROR_*`, e.g. `mms_error_data_disabled`,
+`mms_error_no_data_network`, `mms_error_invalid_apn`), `mms_rejected_<status>`, `mms_too_large`,
+`attachment_download_failed`, `interrupted_before_send`; a queued MMS job whose phone never advertised `mms_send` fails
+`device_lacks_mms` at `JOB_TTL_S`.
+
+**Listing.** In `GET /api/v1/messages` and `GET /api/v1/search` an MMS entry (phone message or job) carries `"kind":"mms"`,
+`"subject"` (or `null`), `"participants"` (received group MMS only: the other numbers, sender excluded) and
+`"attachments":[{"id","content_type","size","name","state","has_thumb"}]` (never bytes; `state` `ready`, `pending` = still
+arriving from the phone, `missing` = not available: removed on the phone, too large or over quota). An entry without
+`kind` is an SMS. Webhooks `message.received|sent|failed` carry the same `kind`/`subject` and
+`attachments:[{"id","content_type","size","name","state","url"}]` with `url = PUBLIC_URL/api/v1/attachments/{id}` (fetch it
+with a `read` token; content never travels in the webhook). Templates get `{{attachment_count}}`.
+
+### `GET /api/v1/device/jobs/{job_id}/attachments/{attachment_id}`
+
+One attachment of an MMS job, for the phone that leased it. **device** (signed, empty body hash). Allowed only while the
+lease is live: `403 not_leasing_device` (another phone of the account), `410 lease_expired` (not leased, or the lease ran
+out), `404 not_found` (unknown job or attachment, another account's job). Rate limit 60 per minute per device.
+`200`, `application/octet-stream`, the plaintext bytes: check the length and the SHA-256 against the signed manifest.
+
+**Manifest.** For an MMS job `POST /api/v1/device/jobs/pull` adds
+`"kind":"mms","subject":"..."|null,"attachments":[{"id","content_type","size","sha256","name"}]` to the signed manifest
+(still compact JSON with sorted keys); each `sha256` is inside the signed body, so the bytes are bound to the server key.
+`kind` absent = SMS. MMS jobs are leased only to a phone that advertises `mms_send` (heartbeat or register `caps`), with
+`LEASE_MMS_S` (600 s) instead of `LEASE_S`. **Report** (`POST /api/v1/device/jobs/{job_id}/report`) takes an optional
+`"mms_message_id"` (the MMSC Message-ID from `m-send-conf`, at most 128 characters, stored only as a keyed blind index,
+`422 bad_mms_message_id` otherwise) and the reasons listed above.
+
+**Capabilities.** `POST /api/v1/device/heartbeat` and `POST /api/v1/device/register` accept `"caps": ["mms_recv","mms_send"]`
+(unknown values are ignored; absent = unchanged on a heartbeat; `mms_send` only while the Beta toggle is on) and
+`sims[].mms_max_bytes` (the carrier's MMS size limit, 1..67108864 or `null`). `GET /api/v1/devices` shows `caps` and
+`sims[].mms_max_bytes`.
+
+**Received MMS metadata.** `POST /api/v1/device/messages` items may be `"kind":"mms"` with `"subject"` (at most 200
+characters), `"participants"` (at most 20 addresses: everyone in a group MMS; the sender and duplicates are dropped),
+`"mms_message_id"` and `"parts":[{"ordinal","content_type","size","name"?,"role":"content"|"thumb","thumb_of"?}]` (at most 20
+parts, unique ordinals, a thumb's `thumb_of` is a content part's ordinal; text parts go in `body`, which may be empty). Bad
+fields are `422 bad_kind | bad_subject | bad_participants | bad_mms_message_id | bad_parts` (the batch is all-or-nothing).
+`device_msg_id` for MMS is the SHA-256 hex of `"mms-v1|" + direction + "|" + m_id` (else `"mms-v1p|" + direction + "|" + _id +
+"|" + date`; vectors in `docs/test-vectors-mms.json`). When the batch holds an MMS item the answer adds
+`"parts_needed":{"<device_msg_id>":[ordinals]}`: the parts still to upload. A re-upload returns the parts still missing
+(resumable); a deleted (tombstoned) message is acked with `[]`; an `out` MMS whose `mms_message_id` equals one of this device's
+MMS jobs is the job's own Sent copy: not stored, counted in `matched`, `[]`. A part larger than `MMS_MAX_PART_BYTES`, or beyond
+`MMS_MAX_MESSAGE_BYTES` for the message, is never requested (shown as not available). A new MMS fires `message.new` and (inbound)
+`message.received` at once; `message.updated` follows when its last part arrived.
+
+### `PUT /api/v1/device/messages/{device_msg_id}/parts/{ordinal}`
+
+Upload one part. **device** (signed: the body's SHA-256 is in the signature string, so the signature authenticates the bytes).
+Raw body, at most `MMS_MAX_PART_BYTES` (checked from `Content-Length` first), length equal to the declared `size`. Rate limit 120
+per minute per device (shared with `/missing`). `200 {"stored":true}` or `{"duplicate":true}` (already stored);
+`404 not_found` (unknown message or ordinal); `410 deleted` (the message was deleted from the gateway: drop it);
+`413 payload_too_large`; `422 size_mismatch`; `507 quota_exceeded` (the account is over `MMS_QUOTA_BYTES`: the text is kept, the
+part becomes `missing`; do not retry); `403 mms_disabled`.
+
+### `PUT /api/v1/device/messages/{device_msg_id}/parts/{ordinal}/missing`
+
+The provider part is gone (deleted on the phone): the part becomes `missing` ("not available"). **device** (signed, empty body).
+`200 {"missing":true}` (or `{"duplicate":true}` when it was already stored); `404`, `410` as above.
+
 ## Notes for client implementers
 
 - **Signed path.** The server signs Werkzeug's `request.full_path`: the **path** is percent-**decoded** but the **query
@@ -1105,7 +1250,8 @@ Default body (a webhook with a `template` receives the rendered template instead
              "ts_ms": 1798070000000, "id": "..."}}
 ```
 
-`device.offline` has no `message`. For outbound events (`message.sent|delivered|failed`) `message.from` is the SIM number
+`device.offline` has no `message`. MMS adds `message.kind`, `message.subject` and `message.attachments` (metadata and a `url`,
+never content; see [MMS](#mms-picture-messages)). For outbound events (`message.sent|delivered|failed`) `message.from` is the SIM number
 and `message.to` the recipient; `ts_ms` is the job's last update time (second resolution).
 
 Delivery succeeds on any 2xx. Otherwise it is retried: 6 attempts, waiting 10 s, 1 min, 5 min, 15 min, 30 min between them,

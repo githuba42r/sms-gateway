@@ -7,6 +7,7 @@ with the truth (sent/delivered/failed); the message is never resent.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import logging
 import secrets
@@ -79,6 +80,15 @@ class InvalidTransition(JobError):
     status, code = 409, "invalid_transition"
 
 
+class DeviceLacksMms(JobError):
+    """MMS: the chosen phone does not advertise ``mms_send`` (old app, or its "MMS sending (Beta)" toggle is off)."""
+    status, code = 409, "device_lacks_mms"
+
+
+class MmsDisabled(JobError):
+    status, code = 403, "mms_disabled"
+
+
 @dataclass(frozen=True)
 class SignedManifest:
     job_id: str
@@ -88,9 +98,10 @@ class SignedManifest:
 
 class JobService:
     def __init__(self, repos: Repos, crypto, settings, doorbell, events, server_key,
-                 now: Callable[[], float]):
+                 now: Callable[[], float], *, mms=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._bell, self._events, self._server_key, self._now = doorbell, events, server_key, now
+        self._mms = mms            # MmsService (MMS send jobs) or None
 
     # ---- helpers ----
     def _ts(self) -> int:
@@ -168,12 +179,23 @@ class JobService:
                                restrict_device_id=restrict_device_id)[0]
 
     def enqueue_ex(self, account: Account, to, text, device_id=None, sim=None,
-                   idempotency_key=None, *, restrict_device_id=None) -> tuple[list[Job], bool]:
-        """Returns (jobs, created). ``created`` is False when everything was an idempotent replay."""
+                   idempotency_key=None, *, restrict_device_id=None, attachments=None,
+                   subject=None) -> tuple[list[Job], bool]:
+        """Returns (jobs, created). ``created`` is False when everything was an idempotent replay.
+        ``attachments`` (staged upload ids) make it an MMS (one job per recipient sharing the blobs); text may then be empty."""
         if account.status != "active":
             raise Forbidden("account_inactive")
         recipients = self._validate_recipients(to)
-        if not isinstance(text, str) or not text.strip():
+        mms = attachments is not None and attachments != []
+        if text is None and mms:
+            text = ""
+        if subject is not None and (not isinstance(subject, str) or len(subject) > 40):
+            raise BadRequest("bad_subject", "subject must be a string of at most 40 characters")
+        if subject is not None and not mms:
+            raise BadRequest("bad_subject", "a subject needs attachments (it makes the message an MMS)")
+        if mms and self._mms is None:
+            raise MmsDisabled()
+        if not isinstance(text, str) or (not mms and not text.strip()):
             raise BadRequest("empty_text")
         if len(text) > MAX_TEXT_CHARS:
             raise BadRequest("text_too_long")
@@ -187,6 +209,8 @@ class JobService:
 
         device = self._resolve_device(account, device_id, restrict_device_id)
         sim_id = self._resolve_sim(device, sim)
+        plan = (self._mms.plan(account.id, device, sim_id, attachments, text, subject or None,
+                               [j.id for j in existing if j is not None]) if mms else None)
         if hasattr(self._bell, "configured") and not self._bell.configured():
             raise PushUnavailable()
 
@@ -197,7 +221,7 @@ class JobService:
                 jobs.append(prior)
                 continue
             try:
-                job = self._create(account, device, e164, text, sim_id, key)
+                job = self._create(account, device, e164, text, sim_id, key, plan, subject or None)
             except DeviceNotConnected:
                 if jobs:      # a multi-recipient send: the earlier jobs stand; the caller retries the rest by key
                     log.warning("enqueue: device=%s left active mid-request, %d of %d queued", device.id,
@@ -230,7 +254,7 @@ class JobService:
                 raise BadRequest("bad_number") from None
         return out
 
-    def _create(self, account, device, e164, text, sim_id, key) -> Optional[Job]:
+    def _create(self, account, device, e164, text, sim_id, key, plan=None, subject=None) -> Optional[Job]:
         jid, now = new_id(), self._ts()
         job = Job(id=jid, account_id=account.id, device_id=device.id,
                   to_enc=self._crypto.encrypt(e164.encode(), jid.encode()),
@@ -238,10 +262,16 @@ class JobService:
                   text_enc=self._crypto.encrypt(text.encode(), jid.encode()),
                   state="queued", sim_subscription_id=sim_id, idempotency_key=key,
                   created_ts=now, updated_ts=now)
+        if plan is not None:
+            job = dataclasses.replace(job, kind="mms", subject_enc=self._mms.encrypt_subject(jid, subject))
         try:
             # Task 39: written only while the device is still `active` (it may have been blocked, unpaired or flagged
             # unregistered since _resolve_device read it); never a queued job behind such a status change
-            if not self._r.jobs.create_if_device_active(job):
+            created = (self._mms.create_job(job, plan) if plan is not None
+                       else self._r.jobs.create_if_device_active(job))
+            if created and plan is not None:
+                self._r.jobs.announce([job.id])        # the live wrapper publishes job.updated (queued)
+            if not created:
                 raise DeviceNotConnected(detail="the phone is not connected; wait for it to come online or choose another")
         except Conflict:
             return None
@@ -291,29 +321,40 @@ class JobService:
         # a queued job past its ttl must never be leased, whether or not a sweep has run
         for j in self._r.jobs.list_stale_queued(now, self._settings.job_ttl_s):
             if j.device_id == device.id:
-                self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
-        job = self._r.jobs.lease_next(device.id, now, self._settings.lease_s)
+                self._expire_stale(j, now)
+        # MMS (D12): an MMS job is leased only to a phone that advertises mms_send, with its own longer lease
+        mms_ok = self._mms is not None and self._mms.can_send(device)
+        job = self._r.jobs.lease_next(device.id, now, self._settings.lease_s, allow_mms=mms_ok,
+                                      mms_lease_s=self._settings.lease_mms_s)
         if job is None:
             return None
         manifest = {"job_id": job.id, "to": self.decrypt_to(job), "text": self.decrypt_text(job),
                     "sim_subscription_id": job.sim_subscription_id,
                     "lease_expires": job.lease_expires_ts,
                     "challenge": base64.b64encode(secrets.token_bytes(16)).decode()}
+        if job.kind == "mms":
+            manifest.update(kind="mms", subject=self._mms.subject_of(job),
+                            attachments=self._mms.manifest_attachments(job))
         body = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         log.info("job %s leased device=%s", job.id, device.id)
         return SignedManifest(job.id, body, self._server_key.sign(body))
 
     # ---- report ----
     def report(self, device: Device, job_id: str, state: str,
-               segments: Optional[dict] = None, reason: Optional[str] = None) -> Job:
+               segments: Optional[dict] = None, reason: Optional[str] = None,
+               mms_message_id: Optional[str] = None) -> Job:
         if state not in _REPORT_STATES:
             raise BadRequest("bad_state")
+        if mms_message_id is not None and (not isinstance(mms_message_id, str) or not 0 < len(mms_message_id) <= 128):
+            raise BadRequest("bad_mms_message_id")
         seg = self._parse_segments(segments)
         job = self._r.jobs.get(job_id)
         if job is None:
             raise NotFound()
         if job.device_id != device.id:
             raise Forbidden("not_leasing_device")
+        if mms_message_id is not None and job.kind == "mms" and self._mms is not None:
+            self._mms.record_mms_id(job, mms_message_id)       # stored as a blind index only (Sent-copy matching)
         target = self._target_state(state, seg)
         now = self._ts()
         if target is None:  # partial multipart progress: record counts, keep state
@@ -388,6 +429,16 @@ class JobService:
         a = self._r.accounts.get(account_id)
         return a is None or a.status != "active"
 
+    def _expire_stale(self, j: Job, now: int) -> None:
+        """A queued job past its ttl: expired, or for an MMS job whose phone never advertised mms_send, failed
+        ``device_lacks_mms`` (it could never have been leased)."""
+        if j.kind == "mms":
+            d = self._r.devices.get(j.device_id)
+            if d is None or self._mms is None or not self._mms.can_send(d):
+                self._r.jobs.set_state(j.id, "failed", now, expect="queued", failure_reason="device_lacks_mms")
+                return
+        self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
+
     def expire_sweep(self, now: int) -> None:
         # queued jobs of locked-out owners are failed, never rung or leased
         for a in self._r.accounts.list_all():
@@ -398,7 +449,7 @@ class JobService:
                     self._r.jobs.set_state(j.id, "failed", now, expect="queued",
                                            failure_reason="owner_disabled")
         for j in self._r.jobs.list_stale_queued(now, self._settings.job_ttl_s):
-            self._r.jobs.set_state(j.id, "expired", now, expect="queued", failure_reason="ttl")
+            self._expire_stale(j, now)
         # A lapsed lease means the phone may or may not have sent: unknown, never retried.
         for j in self._r.jobs.list_expired_leases(now):
             if self._r.jobs.set_state(j.id, "unknown", now, expect="leased",

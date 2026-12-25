@@ -2,6 +2,8 @@
 {% from "_macros.html" import icon_button, icon_link, icon %}
 {% from "_send_guard.html" import send_guard %}
 {% from "_compose_advanced.html" import settings_button, settings_status, settings_popup %}
+{% from "_mms.html" import mms_overlay, mms_compose, mms_buttons, mms_lightbox %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('web.static', filename='mms.css') }}">{% endblock %}
 {% block title %}Conversations - SMS Gateway{% endblock %}
 {% block page %}conversations{% endblock %}
 {% block bodydata %}{% if number %} data-number="{{ number }}"{% endif %}{% endblock %}
@@ -28,6 +30,7 @@
     <p id="conv-empty" class="muted" hidden>No conversations yet. Send a text from <a href="/">Messages</a> to start one.</p>
   </section>
   <section class="card conv-pane" id="conv-pane" aria-label="Selected conversation">
+    {{ mms_overlay() }}
     <p id="conv-none" class="muted conv-none">Select a conversation to read it.</p>
     <div class="conv-open" id="conv-open" hidden>
       <header class="conv-head">
@@ -53,15 +56,17 @@
       <div class="page-head"><h2>Reply</h2>{{ settings_button() }}</div>
       {{ settings_status() }}
       <form id="compose" class="compose conv-compose">
+        {{ mms_compose() }}
         <label class="visually-hidden" for="text">Message</label>
         <textarea name="text" id="text" rows="2" required placeholder="Message"></textarea>
         {{ settings_popup() }}
         {{ send_guard() }}
-        <div class="conv-send">{{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}</div>
+        <div class="conv-send">{{ mms_buttons() }}{{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}</div>
       </form>
     </div>
   </section>
 </div>
+{{ mms_lightbox() }}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='popover.js') }}"></script>
@@ -74,4 +79,8 @@
 <script src="{{ url_for('web.static', filename='dragmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='menumodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='menu.js') }}"></script>
+<script src="{{ url_for('web.static', filename='attachmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='mmsfit.js') }}"></script>
+<script src="{{ url_for('web.static', filename='lightbox.js') }}"></script>
+<script src="{{ url_for('web.static', filename='mms.js') }}"></script>
 <script src="{{ url_for('web.static', filename='conversations.js') }}"></script>{% endblock %}

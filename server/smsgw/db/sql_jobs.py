@@ -53,8 +53,8 @@ class SqlJobRepo(Base):
     def by_idempotency_key(self, account_id, key):
         return self._one(Job, select(t).where(t.c.account_id == account_id, t.c.idempotency_key == key))
 
-    def lease_next(self, device_id, now, lease_s):
-        """Claim the oldest queued job for the device.
+    def lease_next(self, device_id, now, lease_s, *, allow_mms=True, mms_lease_s=None):
+        """Claim the oldest queued job for the device (MMS: only when ``allow_mms``, with ``mms_lease_s``).
 
         Optimistic: pick a candidate id, then ``UPDATE ... WHERE id=:id AND state='queued'``.
         Only one concurrent caller can see rowcount==1 for a given job, so a job is leased
@@ -64,14 +64,17 @@ class SqlJobRepo(Base):
             # Separate transactions: a snapshot taken by the SELECT must not be reused by the
             # UPDATE (MariaDB/MySQL REPEATABLE READ raises 1020 "record has changed" otherwise).
             with self.engine.connect() as c:
-                cand = c.execute(
-                    select(t.c.id).where(t.c.device_id == device_id, t.c.state == "queued")
-                    .order_by(t.c.created_ts, t.c.id).limit(1)).scalar_one_or_none()
-            if cand is None:
+                q = select(t.c.id, t.c.kind).where(t.c.device_id == device_id, t.c.state == "queued")
+                if not allow_mms:
+                    q = q.where(t.c.kind != "mms")
+                row = c.execute(q.order_by(t.c.created_ts, t.c.id).limit(1)).first()
+            if row is None:
                 return None
+            cand = row.id
+            secs = mms_lease_s if row.kind == "mms" and mms_lease_s else lease_s
             won = self._exec(
                 update(t).where(t.c.id == cand, t.c.state == "queued")
-                .values(state="leased", lease_expires_ts=now + lease_s, updated_ts=now))
+                .values(state="leased", lease_expires_ts=now + secs, updated_ts=now))
             if won == 1:
                 return self.get(cand)
 
@@ -182,13 +185,14 @@ class SqlJobRepo(Base):
             latest.setdefault((j.to_blind, j.created_ts), j)
         return [(latest[(g.to_blind, g.last_ts)], g.n) for g in groups]
 
-    def unmatched_near(self, account_id, device_id, address_blind, ts_ms, window_ms):
-        """Jobs for that recipient/device created within ``window_ms`` of ``ts_ms`` that no upload has claimed yet."""
+    def unmatched_near(self, account_id, device_id, address_blind, ts_ms, window_ms, kind="sms"):
+        """Jobs of ``kind`` for that recipient/device created within ``window_ms`` of ``ts_ms`` that no upload has claimed
+        yet. The SMS Sent-copy match only looks at SMS jobs (an MMS job is matched by its Message-ID, never by text)."""
         lo = -((-(ts_ms - window_ms)) // 1000)          # ceil
         hi = (ts_ms + window_ms) // 1000                # floor
         return self._all(Job, select(t).where(
             t.c.account_id == account_id, t.c.device_id == device_id, t.c.to_blind == address_blind,
-            t.c.created_ts >= lo, t.c.created_ts <= hi, t.c.matched_device_msg_id.is_(None))
+            t.c.created_ts >= lo, t.c.created_ts <= hi, t.c.matched_device_msg_id.is_(None), t.c.kind == kind)
             .order_by(t.c.created_ts, t.c.id))
 
     def claim_upload(self, job_id, device_msg_id):

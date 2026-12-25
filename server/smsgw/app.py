@@ -21,6 +21,7 @@ from .api.v1_contacts import make_contacts_blueprint, make_contacts_device_bluep
 from .api.v1_device import make_device_blueprint
 from .api.v1_events import make_events_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
+from .api.v1_mms import make_mms_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
 from .config import Settings
@@ -37,6 +38,7 @@ from .identity import PBKDF2_ITERATIONS
 from .jobs import JobService
 from .live import LiveHub, LiveJobRepo, LiveSink
 from .messages import MessageService
+from .mms import MmsService
 from .scheduler import Scheduler
 from .webhooks import WebhookService
 
@@ -123,8 +125,10 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     live_sink = LiveSink(live)
     events = CompositeEventSink(webhooks, live_sink)
     bell = DoorbellService(repos, services.crypto, fcm, settings, events, clock)
-    jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock)
-    messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live)
+    mms = MmsService(repos, services.crypto, settings, clock, live=live)
+    webhooks.mms = mms
+    jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock, mms=mms)
+    messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live, mms=mms)
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, services.audit, live=live)
     live_sink.devices = devsvc
     contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock, live=live)
@@ -135,7 +139,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
 
     app = Flask("smsgw", static_folder=None)   # static files are served by the web blueprint
     app.register_blueprint(make_admin_blueprint(services))
-    app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks))
+    app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks, mms=mms))
+    app.register_blueprint(make_mms_blueprint(services, mms))      # before the web blueprint (see v1_mms docstring)
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
     app.register_blueprint(make_contacts_blueprint(services, contacts, book))
     app.register_blueprint(make_contacts_device_blueprint(services, contacts, book))
@@ -159,11 +164,11 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
         return jsonify(ok=True, version=version)
 
     scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail,
-                          housekeeping=services.lifecycle)
+                          housekeeping=services.lifecycle, mms=mms)
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live)
+        webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

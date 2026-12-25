@@ -21,6 +21,7 @@ from sqlalchemy import (
     JSON, BigInteger, Boolean, Column, ForeignKey, Index, Integer, LargeBinary,
     MetaData, String, Table, Text, UniqueConstraint, false, true,
 )
+from sqlalchemy.dialects.mysql import LONGBLOB
 
 metadata = MetaData()
 _ID = String(32)
@@ -74,6 +75,8 @@ devices = Table(
     Column("created_ts", BigInteger, nullable=False),
     # opaque per-install identifier the app sends at pairing (Task 45); NULLs allowed (legacy rows)
     Column("hardware_id", String(64)),
+    # MMS (migration 0015): JSON list of the capabilities the app reported (mms_recv, mms_send); NULL = an old app (none)
+    Column("caps", String(255)),
     UniqueConstraint("account_id", "hardware_id", name="uq_devices_account_hardware"),
 )
 
@@ -85,6 +88,7 @@ sims = Table(
     Column("number_enc", LargeBinary),
     Column("label", String(150)),
     Column("is_default", Boolean, nullable=False, server_default=false()),
+    Column("mms_max_bytes", Integer),        # MMS (0015): the carrier's MMS size limit for this SIM, NULL = unknown
     UniqueConstraint("device_id", "subscription_id", name="uq_sims_device_sub"),
 )
 
@@ -111,6 +115,10 @@ jobs = Table(
     Column("segments_failed", Integer, nullable=False, server_default="0"),
     # Task 53: device_msg_id of the phone's SENT-box upload that was matched to this job and not stored (see messages.py)
     Column("matched_device_msg_id", String(128)),
+    # MMS (0015, docs/superpowers/specs/2026-12-25-mms-design.md): kind sms|mms, subject, blind index of the MMSC Message-ID
+    Column("kind", String(8), nullable=False, server_default="sms"),
+    Column("subject_enc", LargeBinary),
+    Column("mms_message_id_blind", String(64)),
     UniqueConstraint("account_id", "idempotency_key", name="uq_jobs_account_idem"),
     Index("ix_jobs_device_state_created", "device_id", "state", "created_ts"),
     Index("ix_jobs_state_lease", "state", "lease_expires_ts"),
@@ -129,9 +137,16 @@ messages = Table(
     Column("body_enc", LargeBinary, nullable=False),
     Column("sim_subscription_id", Integer),
     Column("ts_ms", BigInteger, nullable=False),
+    # MMS (0015): kind sms|mms, subject, group participants (JSON list, encrypted), Message-ID blind index, parts not yet uploaded
+    Column("kind", String(8), nullable=False, server_default="sms"),
+    Column("subject_enc", LargeBinary),
+    Column("participants_enc", LargeBinary),
+    Column("mms_message_id_blind", String(64)),
+    Column("parts_pending", Integer, nullable=False, server_default="0"),
     UniqueConstraint("device_id", "device_msg_id", name="uq_messages_device_msg"),
     Index("ix_messages_conv", "account_id", "address_blind", "ts_ms"),
     Index("ix_messages_account_ts", "account_id", "ts_ms"),
+    Index("ix_messages_device_mmsid", "device_id", "mms_message_id_blind"),
 )
 
 # Task 55: a message deleted from the gateway must not come back when the phone uploads it again. A tombstone keeps only
@@ -150,6 +165,7 @@ message_tombstones = Table(
     Column("body_blind", String(64)),
     Column("ts_ms", BigInteger),
     Column("deleted_ts", BigInteger, nullable=False),
+    Column("mms_message_id_blind", String(64)),     # MMS (0015): kind='job' of a deleted MMS job, matched exactly
     UniqueConstraint("device_id", "device_msg_id", name="uq_tombstones_device_msg"),
     Index("ix_tombstones_job", "device_id", "address_blind"),
     Index("ix_tombstones_account", "account_id"),
@@ -345,4 +361,44 @@ audit_log = Table(
     Column("detail", String(500)),
     Index("ix_audit_log_ts", "ts"),
     Index("ix_audit_log_action_ts", "action", "ts"),
+)
+
+# MMS attachments (migration 0015). One ``attachments`` row per USE (a staged web upload, one job's copy, or one part of a
+# received MMS); the bytes live in ``attachment_blobs`` (EnvelopeCrypto ciphertext, aad = b"blob|" + blob_id) and several rows
+# may share one blob (one upload sent to 5 recipients). name/digest are encrypted (aad = the attachment id): a plaintext
+# SHA-256 would let a database reader confirm a known file. content_type (allow-listed) and size stay plaintext.
+#   role  content | thumb        state  staged | ready | pending | missing
+attachments = Table(
+    "attachments", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("job_id", _ID, ForeignKey("jobs.id", **_CASCADE)),
+    Column("message_id", _ID, ForeignKey("messages.id", **_CASCADE)),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE)),
+    Column("ordinal", Integer, nullable=False, server_default="0"),
+    Column("role", String(8), nullable=False, server_default="content"),
+    Column("thumb_of", _ID),                        # soft reference to the content attachment this thumbnail belongs to
+    Column("content_type", String(100), nullable=False),
+    Column("size", BigInteger, nullable=False),
+    Column("name_enc", LargeBinary),
+    Column("digest_enc", LargeBinary),
+    Column("blob_id", _ID),
+    Column("state", String(8), nullable=False),
+    Column("created_ts", BigInteger, nullable=False),
+    Column("expires_ts", BigInteger),
+    Index("ix_attachments_account_state", "account_id", "state"),
+    Index("ix_attachments_job", "job_id"),
+    Index("ix_attachments_message", "message_id", "ordinal"),
+    Index("ix_attachments_blob", "blob_id"),
+    Index("ix_attachments_thumb", "thumb_of"),
+)
+
+attachment_blobs = Table(
+    "attachment_blobs", metadata,
+    Column("blob_id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("data", LargeBinary().with_variant(LONGBLOB(), "mysql"), nullable=False),   # MySQL BLOB stops at 64 KiB
+    Column("size", BigInteger, nullable=False),                                        # ciphertext bytes (quota)
+    Column("created_ts", BigInteger, nullable=False),
+    Index("ix_attachment_blobs_account", "account_id"),
 )

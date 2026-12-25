@@ -423,12 +423,12 @@ class SqlDeviceRepo(Base):
                                token_is=sent_token)
 
     def update_heartbeat(self, device_id, ts, *, interval_s=None, battery=None, network=None,
-                         app_version=None, unrestricted_battery=None):
+                         app_version=None, unrestricted_battery=None, caps=None):
         # a heartbeat also re-arms the one-shot offline notification
         vals = {"last_heartbeat_ts": ts, "offline_notified": False,
                 "heartbeat_interval_s": interval_s, "battery": battery,
                 "network": network, "app_version": app_version,
-                "unrestricted_battery": unrestricted_battery}
+                "unrestricted_battery": unrestricted_battery, "caps": caps}
         self._set(device_id, **{k: v for k, v in vals.items() if v is not None})
 
     def rename(self, device_id, name): self._set(device_id, name=name)
@@ -459,7 +459,11 @@ class SqlDeviceRepo(Base):
             c.execute(update(s.devices).where(s.devices.c.id == device_id).values(default_sim=subscription_id))
 
     def delete(self, device_id):
-        self._exec(delete(s.devices).where(s.devices.c.id == device_id))
+        from .sql_attachments import blob_ids_where, drop_unreferenced_blobs
+        with self.engine.begin() as c:           # MMS: the device's attachment rows cascade, their blobs go in the same tx
+            blobs = blob_ids_where(c, s.attachments.c.device_id == device_id)
+            c.execute(delete(s.devices).where(s.devices.c.id == device_id))
+            drop_unreferenced_blobs(c, blobs)
 
 
 class SqlSettingsRepo(Base):

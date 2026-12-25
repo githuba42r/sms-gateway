@@ -1,0 +1,40 @@
+{# MMS on the Conversations page (docs/superpowers/specs/2026-12-25-mms-design.md §5). static/mms.js wires it, static/lightbox.js
+   drives the dialog. Drag-and-drop is never the only way: the Attach button opens the file picker and paste works in the box. #}
+{% from "_macros.html" import icon_button, icon_link %}
+
+{% macro mms_overlay() -%}
+<div class="drop-overlay" id="drop-overlay" aria-hidden="true" hidden><p id="drop-overlay-text">Drop to attach</p></div>
+{%- endmacro %}
+
+{% macro mms_compose() -%}
+<div class="mms-box" id="mms-box" hidden>
+  <ul class="plain mms-chips" id="mms-chips" aria-label="Attached files"></ul>
+  <p class="mms-meter muted" id="mms-meter"><span id="mms-meter-text"></span> <span class="mms-over" id="mms-over" hidden></span>
+    <span class="badge mms-beta" id="mms-beta" title="MMS sending is a Beta feature on this phone" hidden>Beta</span></p>
+  <p class="mms-reason" id="mms-reason" hidden></p>
+</div>
+<div class="mms-subject" id="mms-subject-row" hidden>
+  <label for="mms-subject">Subject</label>
+  <input type="text" id="mms-subject" maxlength="40" autocomplete="off">
+</div>
+<div id="mms-live" class="visually-hidden" role="status" aria-live="polite"></div>
+<input type="file" id="mms-file" class="visually-hidden" multiple accept="image/*,video/*,audio/*,.vcf" tabindex="-1" aria-hidden="true">
+{%- endmacro %}
+
+{% macro mms_buttons() -%}
+{{ icon_button("mms-subject-btn", "edit", "Add subject", kind="subtle", extra_attrs={"aria-expanded": "false", "aria-controls": "mms-subject-row", "hidden": True}) }}
+{{ icon_button("mms-attach", "paperclip", "Attach files (picture message)", kind="subtle") }}
+{%- endmacro %}
+
+{% macro mms_lightbox() -%}
+<dialog class="lightbox" id="lightbox" aria-label="Image">
+  <div class="lightbox-bar">
+    <p class="lightbox-pos" id="lightbox-pos"></p>
+    {{ icon_button("lightbox-prev", "chevron-left", "Previous image", kind="default") }}
+    {{ icon_button("lightbox-next", "chevron-right", "Next image", kind="default") }}
+    {{ icon_link("#", "download", "Download image", kind="default", id="lightbox-download", extra_attrs={"download": True}) }}
+    {{ icon_button("lightbox-close", "x", "Close image", kind="default") }}
+  </div>
+  <div class="lightbox-stage"><img id="lightbox-img" alt=""></div>
+</dialog>
+{%- endmacro %}

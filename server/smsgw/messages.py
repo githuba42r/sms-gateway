@@ -59,6 +59,12 @@ class InboundItem:
     body: str
     sim_subscription_id: Optional[int]
     ts_ms: int
+    # MMS (kind "mms"): metadata only, the part bytes follow with PUT .../parts/{ordinal}
+    kind: str = "sms"
+    subject: Optional[str] = None
+    participants: Optional[list] = None
+    mms_message_id: Optional[str] = None
+    parts: Optional[list] = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,7 @@ class IngestResult:
     duplicates: int
     matched: int = 0          # outbound uploads skipped because they are the gateway's own job (Task 53)
     deleted: int = 0          # uploads skipped because the user deleted that message from the gateway (Task 55)
+    parts_needed: Optional[dict] = None     # MMS: {device_msg_id: [ordinals still to upload]} (None: no MMS item)
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,9 @@ class PlainMessage:
     failure_reason: Optional[str] = None
     updated_ts: Optional[int] = None
     starred: bool = False          # Task 56
+    kind: str = "sms"                          # MMS: subject / group participants (decrypted)
+    subject: Optional[str] = None
+    participants: tuple = ()
 
 
 def pair_one_to_one(pairs):
@@ -120,11 +130,13 @@ def decode_cursor(c: str) -> tuple[int, str]:
 
 
 class MessageService:
-    def __init__(self, repos: Repos, crypto, settings, events, doorbell, now: Callable[[], float], *, live=None):
+    def __init__(self, repos: Repos, crypto, settings, events, doorbell, now: Callable[[], float], *, live=None,
+                 mms=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._events, self._bell, self._now = events, doorbell, now
         self.on_device_messages_deleted: Optional[Callable[[str, list], None]] = None   # Task 56 hook, see _deleted_keys
         self._live = live          # LiveHub (Task 48): message.new carries ids only, never bodies or numbers
+        self._mms = mms            # MmsService: items with kind "mms" (None = they are refused)
 
     # ---- addresses ----
     def _canonical(self, raw, allow_free: bool, status: int = 422) -> str:
@@ -160,6 +172,8 @@ class MessageService:
             raise bad("bad_device_msg_id")
         if it.direction not in ("in", "out"):
             raise bad("bad_direction")
+        if it.kind not in ("sms", "mms") or (it.kind == "mms" and self._mms is None):
+            raise bad("bad_kind")
         if not isinstance(it.body, str) or len(it.body) > MAX_BODY_CHARS:
             raise bad("bad_body")
         if isinstance(it.ts_ms, bool) or not isinstance(it.ts_ms, int) or not 0 <= it.ts_ms <= MAX_TS_MS:
@@ -172,7 +186,17 @@ class MessageService:
             addr = self._canonical(it.address, it.direction == "in")
         except MessageError as e:
             raise bad(e.code) from None
+        if it.kind == "mms":
+            self._mms.validate_item(i, it, self._participant(i))
         return addr, it.body
+
+    def _participant(self, i: int):
+        def canon(raw):
+            try:
+                return self._canonical(raw, True)
+            except MessageError:
+                raise MessageError(422, "bad_participants", f"messages[{i}]") from None
+        return canon
 
     def ingest(self, device: Device, items: Sequence[InboundItem]) -> IngestResult:
         if len(items) > MAX_BATCH:
@@ -180,7 +204,22 @@ class MessageService:
         checked = [self._validate(i, it) for i, it in enumerate(items)]  # all-or-nothing
         stored = dups = matched = tomb = 0
         new_ids: list[str] = []
-        for it, (addr, body) in zip(items, checked):
+        needed: Optional[dict] = None
+        for n, (it, (addr, body)) in enumerate(zip(items, checked)):
+            if it.kind == "mms":       # MMS metadata (spec §3.5): outcome per item + the part ordinals still needed
+                out, want, mid = self._mms.ingest(device, it, addr, body, self._blind(device.account_id, addr),
+                                                  self._participant(n))
+                needed = needed if needed is not None else {}
+                needed[it.device_msg_id] = want
+                stored, dups = stored + (out == "stored"), dups + (out == "duplicate")
+                matched, tomb = matched + (out == "matched"), tomb + (out == "deleted")
+                if mid is not None:
+                    new_ids.append(mid)
+                    if it.direction == "in":
+                        self._emit("message.received", {"message_id": mid, "account_id": device.account_id,
+                                                        "device_id": device.id,
+                                                        "sim_subscription_id": it.sim_subscription_id})
+                continue
             if self._r.messages.is_tombstoned(device.id, it.device_msg_id):     # Task 55: deleted from the gateway
                 tomb += 1
                 continue
@@ -216,7 +255,7 @@ class MessageService:
             self._live.publish(device.account_id, "message.new",
                                {"device_id": device.id, "message_ids": new_ids[:MAX_MESSAGE_IDS], "count": stored},
                                device.id)
-        return IngestResult(stored, dups, matched, tomb)
+        return IngestResult(stored, dups, matched, tomb, needed)
 
     def _matches_job(self, device: Device, it: InboundItem, addr: str, body: str) -> bool:
         """Task 53: is this uploaded outbound text the gateway's own job? Then it is not stored (the job is the entry).
@@ -252,17 +291,24 @@ class MessageService:
     # ---- read ----
     def plain(self, m: Message) -> PlainMessage:
         aad = m.id.encode()
-        return PlainMessage(m.id, m.device_id, m.direction,
-                            self._crypto.decrypt(m.address_enc, aad).decode(),
-                            self._crypto.decrypt(m.body_enc, aad).decode(),
-                            m.sim_subscription_id, m.ts_ms)
+        p = PlainMessage(m.id, m.device_id, m.direction,
+                         self._crypto.decrypt(m.address_enc, aad).decode(),
+                         self._crypto.decrypt(m.body_enc, aad).decode(),
+                         m.sim_subscription_id, m.ts_ms)
+        if m.kind == "mms" and self._mms is not None:
+            p = dataclasses.replace(p, kind="mms", subject=self._mms.subject_of(m),
+                                    participants=tuple(self._mms.participants_of(m)))
+        return p
 
     def plain_job(self, j) -> PlainMessage:
         aad = j.id.encode()
-        return PlainMessage(j.id, j.device_id, "out", self._crypto.decrypt(j.to_enc, aad).decode(),
-                            self._crypto.decrypt(j.text_enc, aad).decode(), j.sim_subscription_id,
-                            j.created_ts * 1000, j.id, j.state, j.segments_total, j.segments_sent,
-                            j.segments_delivered, j.segments_failed, j.failure_reason, j.updated_ts)
+        p = PlainMessage(j.id, j.device_id, "out", self._crypto.decrypt(j.to_enc, aad).decode(),
+                         self._crypto.decrypt(j.text_enc, aad).decode(), j.sim_subscription_id,
+                         j.created_ts * 1000, j.id, j.state, j.segments_total, j.segments_sent,
+                         j.segments_delivered, j.segments_failed, j.failure_reason, j.updated_ts)
+        if j.kind == "mms" and self._mms is not None:
+            p = dataclasses.replace(p, kind="mms", subject=self._mms.subject_of(j))
+        return p
 
     def _hidden_uploads(self, account_id: str, device_id: Optional[str] = None,
                         blind: Optional[str] = None) -> dict[str, Message]:

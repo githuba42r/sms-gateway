@@ -1,0 +1,177 @@
+{
+  "description": "MMS test vectors (docs/superpowers/specs/2026-12-25-mms-design.md §2.1, §3.3, §7). device_msg_id: SHA-256 hex of the UTF-8 'input' string: \"mms-v1|\" + direction (in|out) + \"|\" + m_id when the provider row has an m_id (MMS Message-ID), else \"mms-v1p|\" + direction + \"|\" + _id + \"|\" + date (provider seconds). sniff: the first bytes of a file (hex) -> the server's magic-byte family (smsgw/mms.py sniff; declared types must agree with it, heif is refused, text is served as text/plain or application/octet-stream only). pdu_encode and send_conf are added by the Android encoder task (M1).",
+  "device_msg_id": [
+    {
+      "direction": "in",
+      "m_id": "<20261225101500.ab12@mmsc.example.net>",
+      "input": "mms-v1|in|<20261225101500.ab12@mmsc.example.net>",
+      "device_msg_id": "95bd3cdf08e62e9b5000983beb5bc1784f3f3759eccbb1bbc0dcf76735ec1e07"
+    },
+    {
+      "direction": "out",
+      "m_id": "<20261225101500.ab12@mmsc.example.net>",
+      "input": "mms-v1|out|<20261225101500.ab12@mmsc.example.net>",
+      "device_msg_id": "9f8f184116070e94f834f14242f3f5c5fd1593913e1d4222fc51e9a495553505"
+    },
+    {
+      "direction": "in",
+      "m_id": "081225MMSC00042",
+      "input": "mms-v1|in|081225MMSC00042",
+      "device_msg_id": "75b6fef88982df0b84d033f97540692b8eb2df38d4255c51c31afe75e5fbaf74"
+    },
+    {
+      "direction": "in",
+      "m_id": "Msg-ID äöü 😀",
+      "input": "mms-v1|in|Msg-ID äöü 😀",
+      "device_msg_id": "1806b27e5a22f9d5317ab69e7ea5718ae19b6bc341384d9ce41432f467c1854e"
+    },
+    {
+      "direction": "in",
+      "m_id": null,
+      "_id": 1234,
+      "date": 1766657700,
+      "input": "mms-v1p|in|1234|1766657700",
+      "device_msg_id": "92dd93f5967b3401e5b638c434e04a3bc62846f8ab1fc3a1bf7868d50fac226c"
+    },
+    {
+      "direction": "out",
+      "m_id": null,
+      "_id": 9,
+      "date": 1766657701,
+      "input": "mms-v1p|out|9|1766657701",
+      "device_msg_id": "63052796931b2c32ee78b0daa5ec4c4200fe7099928eeb3821b6370529786fc9"
+    }
+  ],
+  "sniff": [
+    {
+      "name": "JPEG/JFIF",
+      "hex": "ffd8ffe000104a46494600010100000100010000",
+      "family": "jpeg"
+    },
+    {
+      "name": "JPEG/Exif",
+      "hex": "ffd8ffe1001845786966000049492a00",
+      "family": "jpeg"
+    },
+    {
+      "name": "PNG",
+      "hex": "89504e470d0a1a0a0000000d49484452",
+      "family": "png"
+    },
+    {
+      "name": "GIF87a",
+      "hex": "47494638376101000100",
+      "family": "gif"
+    },
+    {
+      "name": "GIF89a",
+      "hex": "47494638396101000100",
+      "family": "gif"
+    },
+    {
+      "name": "WebP",
+      "hex": "52494646241a0000574542505650382018",
+      "family": "webp"
+    },
+    {
+      "name": "MP4 (isom)",
+      "hex": "000000206674797069736f6d0000020069736f6d",
+      "family": "isobmff"
+    },
+    {
+      "name": "MP4 (mp42)",
+      "hex": "00000018667479706d7034320000000069736f6d",
+      "family": "isobmff"
+    },
+    {
+      "name": "3GP (3gp4)",
+      "hex": "0000001866747970336770340000000033677034",
+      "family": "isobmff"
+    },
+    {
+      "name": "M4A",
+      "hex": "00000020667479704d344120000000004d344120",
+      "family": "isobmff"
+    },
+    {
+      "name": "HEIC (refused)",
+      "hex": "0000001866747970686569630000000068656963",
+      "family": "heif"
+    },
+    {
+      "name": "AVIF (refused)",
+      "hex": "0000001c667479706176696600000000",
+      "family": "heif"
+    },
+    {
+      "name": "MP3 with ID3",
+      "hex": "494433040000000000",
+      "family": "mpeg"
+    },
+    {
+      "name": "MP3 frame sync",
+      "hex": "fffb9064000000",
+      "family": "mpeg"
+    },
+    {
+      "name": "AAC ADTS",
+      "hex": "fff15080",
+      "family": "adts"
+    },
+    {
+      "name": "AMR-NB",
+      "hex": "2321414d520a3c",
+      "family": "amr"
+    },
+    {
+      "name": "AMR-WB",
+      "hex": "2321414d522d57420a",
+      "family": "amr"
+    },
+    {
+      "name": "vCard",
+      "hex": "424547494e3a56434152440d0a56455253494f4e3a332e30",
+      "family": "vcard"
+    },
+    {
+      "name": "vCard with BOM and lower case",
+      "hex": "efbbbf626567696e3a76636172640a",
+      "family": "vcard"
+    },
+    {
+      "name": "UTF-8 text",
+      "hex": "48656c6c6f2c20c3a96c6cc3a920f09f9880",
+      "family": "text"
+    },
+    {
+      "name": "SVG is text, never an image",
+      "hex": "3c73766720786d6c6e733d22687474703a2f2f7777772e77332e6f72672f323030302f737667223e",
+      "family": "text"
+    },
+    {
+      "name": "HTML is text, never a page",
+      "hex": "3c68746d6c3e3c7363726970743e",
+      "family": "text"
+    },
+    {
+      "name": "PDF",
+      "hex": "255044462d312e370a",
+      "family": "text"
+    },
+    {
+      "name": "binary garbage",
+      "hex": "00010203040506070809",
+      "family": "unknown"
+    },
+    {
+      "name": "invalid UTF-8",
+      "hex": "c328a0a1",
+      "family": "unknown"
+    },
+    {
+      "name": "empty",
+      "hex": "",
+      "family": "unknown"
+    }
+  ]
+}

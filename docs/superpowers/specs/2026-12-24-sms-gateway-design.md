@@ -33,7 +33,8 @@ This is a **fully independent product** from MDRender. It deliberately copies MD
 ## 3. Non-goals (first release)
 
 - **No changes to AndroidOpenDoor.** The project delivers the gateway service only; OpenDoor integration is a later, separate piece of work.
-- **No MMS** (send or receive). Planned as a later phase; see §12.
+- **No MMS** (send or receive). Planned as a later phase; see §12. **Superseded (2026-12-25):** MMS receive and send (Beta)
+  are in the MVP; see `2026-12-25-mms-design.md`.
 - **No Firestore backend.** The database layer must be designed so it can be added later.
 - **No blind (zero-knowledge) mode.** The server can read message content.
 - No Google Play distribution (Play restricts the SMS permission group to default SMS handlers). Distribution is APK via GitHub (F-Droid later, optional).
@@ -138,7 +139,7 @@ These are **the author's defaults, not agreed with the user** unless marked; the
 1. **Server + Android app, SMS only**, master and federated roles, SQLite/Postgres/MySQL, QR pairing, heartbeat/probe, send and receive, REST API, webhooks, basic web app. *Releasable on its own.*
 2. **Web app polish** (conversations, search, SIM selection, device management, admin screens) and **browser extensions**.
 3. **Billing and plans** on the master (prepaid ledger/plans like MDRender, relay as a paid feature, `BILLING_ENFORCEMENT` off by default) — the relay feature gate must exist in phase 1 as a flag even if billing is not built.
-4. **MMS** (send/receive attachments, fetched by the phone from the registered server; requires investigation of Android constraints: receiving MMS content generally needs default-SMS-app role or carrier-APN workarounds).
+4. **MMS** (moved into the MVP on 2026-12-25: `2026-12-25-mms-design.md`; stage 2 = default SMS app) (send/receive attachments, fetched by the phone from the registered server; requires investigation of Android constraints: receiving MMS content generally needs default-SMS-app role or carrier-APN workarounds).
 5. Later: Firestore backend, OpenDoor integration, CLI, F-Droid.
 
 ## 13. Constraints and risks

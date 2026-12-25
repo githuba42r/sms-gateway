@@ -313,7 +313,9 @@
     meta.appendChild(more);
     meta.appendChild(SG.iconButton({ icon: "trash", label: "Delete message", kind: "subtle", cls: "msg-del",
       onclick: function (ev) { askDelete(m.id, ev.currentTarget, anchorOf(ev, ev.currentTarget)); } }));
-    return SG.el("li", { class: T.cssClass(m) + (m.starred ? " starred" : ""), "data-id": m.id, tabindex: "-1" }, SG.el("div", { class: "body", text: SG.clean(m.body) }), meta);
+    var mms = window.SGMms ? window.SGMms.decorate(m, window.SGAttach.sender(m, lookup)) : null;     // MMS: subject, group line, attachments
+    return SG.el("li", { class: T.cssClass(m) + (m.starred ? " starred" : "") + (mms ? " mms" : ""), "data-id": m.id, tabindex: "-1" }, mms && mms.head,
+      SG.el("div", { class: "body", text: SG.clean(m.body) }), mms && mms.attachments, meta);
   }
 
   // ---- delete one message (Task 55): confirm panel, then DELETE; the phone's own copy is never touched ----
@@ -489,7 +491,11 @@
   });
   store.ensureLoaded();
 
-  window.SGCompose.mount({ number: function () { return number; }, onJob: function () { loadNewest(); loadList(); } });
+  window.SGCompose.mount(window.SGMms.composeOptions({ number: function () { return number; }, onJob: function () { loadNewest(); loadList(); } }));
+  // MMS: drop files on the open thread or on a conversation row (opens it with the files attached), lightbox over the thread
+  window.SGMms.mount({ number: function () { return number; }, entries: function () { return entries; }, list: listEl,
+                       lookup: function (n) { return lookup(n); },
+                       open: function (n) { if (n !== number) { show(n, true); } else { root.setAttribute("data-view", "thread"); } } });
 
   // ---- live: message.new (phone upload) and job.updated (queued/leased/sent/delivered/failed) re-read the list and the open
   // thread through the API. Without EventSource SG.live.on is a no-op: jobs in flight are polled every 4 s, the rest on the slow
@@ -497,7 +503,8 @@
   var lastLoad = Date.now();
   function refresh() { lastLoad = Date.now(); loadList(); loadNewest(); }
   var soon = SG.live.debounce(refresh, 300, undefined, 2000);        // a history burst converges: at least every 2 s while events keep coming
-  // message.updated is reserved for attachments (MMS) and later edits: it carries ids only and goes through the same refresh.
+  // message.updated: the last part of a received MMS arrived (ids only); it goes through the same refresh, which re-reads the
+  // newest page (attachments included) and redraws the bubbles whose attachment state changed.
   ["message.new", "job.updated", "message.updated"].forEach(function (t) { SG.live.on(t, soon); });
   SG.live.on("contacts.changed", function () { store.reload(); });
   document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") { markReadSoon(number); soon(); } });

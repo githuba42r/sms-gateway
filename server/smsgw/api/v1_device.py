@@ -105,7 +105,8 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             if not isinstance(b, dict):
                 return jsonify(error="JSON object body required"), 400
             try:
-                j = jobs.report(g.device, job_id, b.get("state"), b.get("segments"), b.get("reason"))
+                j = jobs.report(g.device, job_id, b.get("state"), b.get("segments"), b.get("reason"),
+                                b.get("mms_message_id"))
             except JobError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
             return jsonify(id=j.id, state=j.state)
@@ -129,14 +130,19 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             if len(raw) > MAX_BATCH:
                 return jsonify(error="too_many_messages", detail=f"max {MAX_BATCH}"), 422
             items = [InboundItem(m.get("device_msg_id"), m.get("direction"), m.get("address"),
-                                 m.get("body"), m.get("sim_subscription_id"), m.get("ts_ms"))
+                                 m.get("body"), m.get("sim_subscription_id"), m.get("ts_ms"),
+                                 kind=m.get("kind") or "sms", subject=m.get("subject"), participants=m.get("participants"),
+                                 mms_message_id=m.get("mms_message_id"), parts=m.get("parts"))
                      for m in raw]
             try:
                 res = messages.ingest(g.device, items)
             except MessageError as e:
                 return jsonify(error=e.code, detail=e.detail), e.status
-            return jsonify(stored=res.stored, duplicates=res.duplicates, matched=res.matched,
-                           acked=[i.device_msg_id for i in items])
+            out = dict(stored=res.stored, duplicates=res.duplicates, matched=res.matched,
+                       acked=[i.device_msg_id for i in items])
+            if res.parts_needed is not None:       # MMS items in the batch: the part ordinals the server still needs
+                out["parts_needed"] = res.parts_needed
+            return jsonify(out)
 
         @bp.get("/api/v1/device/sync-cursor")
         @mauth

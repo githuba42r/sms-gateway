@@ -49,9 +49,9 @@ PREFIX_CHARS = 200
 MAX_TEMPLATE = 4096
 MAX_URL = 2048
 USER_AGENT = "smsgateway-webhook/1"
-_PLACEHOLDER = re.compile(r"\{\{(from|to|text|device|event|sim)\}\}")
+_PLACEHOLDER = re.compile(r"\{\{(from|to|text|device|event|sim|attachment_count)\}\}")
 _SAMPLE = {"from": "+61400000001", "to": "+61400000002", "text": "sample text",
-           "device": "Pixel", "event": "message.received", "sim": "+61400000002"}
+           "device": "Pixel", "event": "message.received", "sim": "+61400000002", "attachment_count": "0"}
 # 64:ff9b:1::/48 (RFC 8215 local-use NAT64) is deliberately absent: its IPv4 sits at bits
 # 48-63/72-87 (RFC 6052), not the low 32, so it is always rejected via the is_global check.
 # ::ffff:0:0:0/96 is the SIIT "IPv4-translated" range (RFC 2765/7915): Python calls it global, but a stateless
@@ -263,6 +263,7 @@ class WebhookService:
                  transport: Optional[Callable] = None, resolver=socket.getaddrinfo):
         self._r, self._crypto, self._settings, self._now = repos, crypto, settings, now
         self._transport, self._resolver = transport, resolver
+        self.mms = None          # MmsService (set by the app factory): MMS metadata in message payloads
 
     # ---- helpers ----
     def _allow_private(self) -> bool:
@@ -321,6 +322,8 @@ class WebhookService:
             msg = {"direction": "in", "from": self._crypto.decrypt(m.address_enc, aad).decode(),
                    "to": number, "text": self._crypto.decrypt(m.body_enc, aad).decode(),
                    "ts_ms": m.ts_ms, "id": m.id}
+            if self.mms is not None:              # MMS: kind/subject/attachment metadata with a url, never content
+                msg.update(self.mms.webhook_fields(message=m))
         elif event == "device.offline":
             sub_id, number = self._sim(device, None)
         else:
@@ -333,6 +336,8 @@ class WebhookService:
                    "text": self._crypto.decrypt(j.text_enc, j.id.encode()).decode(),
                    "ts_ms": int(j.updated_ts) * 1000,   # jobs only keep seconds: best effort
                    "id": j.id}
+            if self.mms is not None:
+                msg.update(self.mms.webhook_fields(job=j))
         blind = self._blind(account_id, number) if number else None
         for w in self._r.webhooks.list_matching(account_id, device.id, event, blind):
             self._enqueue(w, event, device, sub_id, number, msg)
@@ -350,7 +355,8 @@ class WebhookService:
             m = msg or {}
             out = render_template(w.template, {"from": m.get("from"), "to": m.get("to"),
                                                "text": m.get("text"), "device": device.name,
-                                               "event": event, "sim": number})
+                                               "event": event, "sim": number,
+                                               "attachment_count": len(m.get("attachments") or ())})
         else:
             out = body
         return self._r.webhooks.add_delivery(WebhookDelivery(

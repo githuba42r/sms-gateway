@@ -185,7 +185,7 @@ def test_list_devices_decrypts_sims(client, services, repos, device, account, cl
     assert d["id"] == device.id and d["status"] == "online" and d["battery"] == 40
     assert d["default_sim"] == 5 and d["is_default"] is True
     assert d["sims"] == [{"subscription_id": 5, "number": "+61411111111", "label": "Home",
-                          "is_default": True}]
+                          "is_default": True, "mms_max_bytes": None}]          # MMS: carrier limit, unknown here
 
 
 def test_list_needs_read_scope_and_restricted_token_isolation(client, services, repos, device, account):

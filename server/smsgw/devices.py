@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 from .accountdisplay import account_display
 from .db.repos import Device, Sim
 from .fcm import FcmResult
+from .mms import device_caps
 from .pairing import FCM_TOKEN_RE, MAX_SIMS, token_shape, valid_fcm_token  # noqa: F401  (FCM_TOKEN_RE re-exported)
 
 log = logging.getLogger(__name__)
@@ -94,17 +95,22 @@ class DeviceService:
         if interval is not None and not (_int(interval) and MIN_INTERVAL_S <= interval <= MAX_INTERVAL_S):
             raise DeviceError("bad_request", f"interval_s must be {MIN_INTERVAL_S}..{MAX_INTERVAL_S}")
         sims = self._parse_sims(body["sims"]) if "sims" in body else None
+        try:                         # MMS (spec §3.5): caps (absent = unchanged) and each SIM's carrier MMS size limit
+            from .mms import parse_caps, parse_mms_limits
+            caps, limits = parse_caps(body.get("caps")), parse_mms_limits(body.get("sims"))
+        except ValueError as e:
+            raise DeviceError("bad_request", str(e)) from None
 
         ts = int(self._now())
         self._r.devices.update_heartbeat(device.id, ts, interval_s=interval, battery=battery,
                                          network=network, app_version=app_version,
-                                         unrestricted_battery=unres)
+                                         unrestricted_battery=unres, caps=caps)
         # Task 39 (security): ONLY `unreachable` -> `active`, as a compare-and-swap. ``device`` is the row read at
         # authentication time; a block / unpair / UNREGISTERED that committed since then must never be overwritten.
         if device.status == "unreachable":
             self._r.devices.transition(device.id, ("unreachable",), "active")
         if sims is not None:
-            self._replace_sims(device, sims)
+            self._replace_sims(device, sims, limits)
         self.publish_updated(device.id)
         out = {"server_time": ts, "interval_s": interval or self._interval(device)}
         if self._r.contact_book.has_pending(device.id):          # Task 58: a missed contacts_apply push still resyncs
@@ -151,7 +157,7 @@ class DeviceService:
             out.append((sid, num.strip(), label[:150] if label else None))
         return out
 
-    def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]]) -> None:
+    def _replace_sims(self, device: Device, sims: list[tuple[int, str, Optional[str]]], limits=None) -> None:
         """Replaces the SIM list. The default SIM survives while it still exists; when it is unset (or its SIM went
         away) the SIM flagged default, else the FIRST reported SIM (the app lists SIMs in slot order), becomes the
         default. A vanished default is audited as ``device.default_sim_changed``. Empty list: default cleared."""
@@ -165,7 +171,7 @@ class DeviceService:
             new_default = flagged if flagged is not None else (sims[0][0] if sims else None)
         rows = [Sim(device_id=device.id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                    label=label, is_default=(sid == new_default))
+                    label=label, is_default=(sid == new_default), mms_max_bytes=(limits or {}).get(sid))
                 for sid, num, label in sims]
         self._r.devices.replace_sims(device.id, rows)
         if new_default != device.default_sim:
@@ -241,14 +247,14 @@ class DeviceService:
             except Exception:  # noqa: BLE001
                 num = None
             sims.append({"subscription_id": s.subscription_id, "number": num, "label": s.label,
-                         "is_default": s.is_default})
+                         "is_default": s.is_default, "mms_max_bytes": s.mms_max_bytes})
         return {"id": device.id, "name": device.name,
                 "status": self.status(device, self._now()),
                 "last_heartbeat_ts": device.last_heartbeat_ts, "battery": device.battery,
                 "network": device.network, "app_version": device.app_version,
                 "unrestricted_battery": device.unrestricted_battery,
                 "default_sim": device.default_sim, "is_default": device.id == default_device_id,
-                "sims": sims}
+                "sims": sims, "caps": sorted(device_caps(device))}
 
     def update(self, device: Device, body: dict) -> None:
         if "name" in body:

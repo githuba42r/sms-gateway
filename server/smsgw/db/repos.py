@@ -9,6 +9,10 @@ class Conflict(Exception):
     """Unique-constraint violation (duplicate username, idempotency key, ...)."""
 
 
+class AttachmentGone(Exception):
+    """A staged MMS upload was taken (sent, deleted or expired) by another request while this one was using it."""
+
+
 class EmailTaken(Conflict):
     """The (case-insensitive) email address already belongs to another account."""
 
@@ -53,6 +57,7 @@ class Sim:
     number_enc: Optional[bytes] = None
     label: Optional[str] = None
     is_default: bool = False
+    mms_max_bytes: Optional[int] = None     # MMS: carrier limit reported by the phone (None = unknown)
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,7 @@ class Device:
     probe_sent_ts: Optional[int] = None
     offline_notified: bool = False
     hardware_id: Optional[str] = None
+    caps: Optional[str] = None              # MMS: JSON list reported by the app (mms_recv, mms_send); None = none
 
 
 @dataclass(frozen=True)
@@ -100,6 +106,9 @@ class Job:
     segments_delivered: int = 0
     segments_failed: int = 0
     matched_device_msg_id: Optional[str] = None
+    kind: str = "sms"                        # sms | mms
+    subject_enc: Optional[bytes] = None
+    mms_message_id_blind: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,32 @@ class Message:
     body_enc: bytes
     ts_ms: int
     sim_subscription_id: Optional[int] = None
+    kind: str = "sms"                        # sms | mms
+    subject_enc: Optional[bytes] = None
+    participants_enc: Optional[bytes] = None
+    mms_message_id_blind: Optional[str] = None
+    parts_pending: int = 0
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """One use of an MMS attachment (staged web upload, a job's copy, or one part of a received MMS). No bytes here."""
+    id: str
+    account_id: str
+    content_type: str
+    size: int
+    state: str                               # staged | ready | pending | missing
+    created_ts: int
+    job_id: Optional[str] = None
+    message_id: Optional[str] = None
+    device_id: Optional[str] = None
+    ordinal: int = 0
+    role: str = "content"                    # content | thumb
+    thumb_of: Optional[str] = None
+    name_enc: Optional[bytes] = None
+    digest_enc: Optional[bytes] = None
+    blob_id: Optional[str] = None
+    expires_ts: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -366,7 +401,7 @@ class DeviceRepo(Protocol):
     def update_heartbeat(self, device_id: str, ts: int, *, interval_s: Optional[int] = None,
                          battery: Optional[int] = None, network: Optional[str] = None,
                          app_version: Optional[str] = None,
-                         unrestricted_battery: Optional[bool] = None) -> None: ...
+                         unrestricted_battery: Optional[bool] = None, caps: Optional[str] = None) -> None: ...
     def replace_sims(self, device_id: str, sims: Sequence[Sim]) -> None: ...
     def list_sims(self, device_id: str) -> list[Sim]: ...
     def set_default_sim(self, device_id: str, subscription_id: Optional[int]) -> None: ...
@@ -403,7 +438,7 @@ class JobRepo(Protocol):
     def list_conversations(self, account_id: str, *, device_id: Optional[str] = None, limit: Optional[int] = None,
                            blinds: Optional[Sequence[str]] = None) -> list[tuple[Job, int]]: ...
     def unmatched_near(self, account_id: str, device_id: str, address_blind: str, ts_ms: int,
-                       window_ms: int) -> list[Job]: ...
+                       window_ms: int, kind: str = "sms") -> list[Job]: ...
     def claim_upload(self, job_id: str, device_msg_id: str) -> bool: ...
     def search_recent(self, account_id: str, since_ts: int, limit: int = 1000,
                       device_id: Optional[str] = None) -> list[Job]: ...  # Task 39: newest first
@@ -454,6 +489,37 @@ class MessageRepo(Protocol):
     def max_inbound_ts(self, account_id: str, address_blind: str) -> Optional[int]: ...
     def unread_counts(self, account_id: str, floor_ms: int, *, device_id: Optional[str] = None,
                       blinds: Optional[Sequence[str]] = None) -> dict[str, int]: ...
+
+
+class BlobStore(Protocol):
+    """Ciphertext storage for attachment bytes (default: the ``attachment_blobs`` table)."""
+    def put(self, blob_id: str, account_id: str, data: bytes, now: int) -> None: ...
+    def get(self, blob_id: str) -> Optional[bytes]: ...
+    def delete(self, blob_ids: Sequence[str]) -> int: ...                  # only blobs no attachment row references
+    def delete_orphans(self, account_id: Optional[str] = None) -> int: ...
+    def used_bytes(self, account_id: str) -> int: ...
+    def total_bytes(self) -> int: ...
+
+
+class AttachmentRepo(Protocol):
+    def add(self, rows: Sequence[Attachment]) -> None: ...
+    def get(self, attachment_id: str) -> Optional[Attachment]: ...
+    def thumb_for(self, attachment_id: str) -> Optional[Attachment]: ...
+    def for_entries(self, *, message_ids: Sequence[str] = (), job_ids: Sequence[str] = ()) -> list[Attachment]: ...
+    def for_message(self, message_id: str) -> list[Attachment]: ...
+    def for_job(self, job_id: str) -> list[Attachment]: ...
+    def by_ordinal(self, message_id: str, ordinal: int) -> Optional[Attachment]: ...
+    def stage(self, row: Attachment, data: bytes, quota: int, now: int) -> bool: ...  # False = over quota
+    def delete_staged(self, account_id: str, attachment_id: str) -> str: ...  # deleted | not_found | in_use
+    def purge_expired_staged(self, now: int) -> int: ...
+    def create_job(self, job: Job, consume: Sequence[str], copies: Sequence[Attachment], now: int) -> bool: ...
+    def job_by_mms_id(self, device_id: str, blind: str) -> Optional[Job]: ...
+    def set_job_mms_id(self, job_id: str, blind: str) -> None: ...
+    def mms_tombstoned(self, device_id: str, blind: str) -> bool: ...
+    def insert_mms_message(self, message: Message, rows: Sequence[Attachment]) -> bool: ...  # False = duplicate
+    def store_part(self, attachment_id: str, blob_id: str, account_id: str, data: bytes, content_type: str,
+                   digest_enc: bytes, now: int, quota: int) -> tuple[str, Optional[int]]: ...
+    def mark_missing(self, attachment_id: str) -> Optional[int]: ...
 
 
 class ContactRepo(Protocol):
@@ -555,3 +621,5 @@ class Repos:
     audit: AuditRepo = None  # type: ignore[assignment]
     contacts: ContactRepo = None  # type: ignore[assignment]
     contact_book: ContactBookRepo = None  # type: ignore[assignment]
+    attachments: AttachmentRepo = None  # type: ignore[assignment]
+    blobs: BlobStore = None  # type: ignore[assignment]

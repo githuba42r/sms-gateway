@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
 from .repos import Conflict, Job, Message
+from .sql_attachments import blob_ids_where, drop_unreferenced_blobs
 from .sql_common import Base, new_id, now_s, to_entity
 
 t = s.messages
@@ -112,6 +113,7 @@ class SqlMessageRepo(Base):
                 .select_from(t.join(j, and_(j.c.account_id == t.c.account_id, j.c.device_id == t.c.device_id,
                                             j.c.to_blind == t.c.address_blind)))
                 .where(t.c.account_id == account_id, t.c.direction == "out", j.c.matched_device_msg_id.is_(None),
+                       t.c.kind == "sms", j.c.kind == "sms",          # SMS only: an MMS copy is matched by its Message-ID
                        t.c.ts_ms >= j.c.created_ts * 1000 - window_ms,
                        t.c.ts_ms <= j.c.created_ts * 1000 + window_ms)
                 .order_by(t.c.ts_ms, t.c.id, j.c.id).limit(limit))
@@ -142,6 +144,7 @@ class SqlMessageRepo(Base):
             for r in c.execute(select(tb.c.id, tb.c.ts_ms).where(
                     tb.c.device_id == device_id, tb.c.kind == "job", tb.c.address_blind == address_blind,
                     tb.c.body_blind == body_blind, tb.c.device_msg_id.is_(None),
+                    tb.c.mms_message_id_blind.is_(None),      # an MMS job's tombstone is claimed by Message-ID, not by text
                     tb.c.ts_ms >= ts_ms - window_ms, tb.c.ts_ms <= ts_ms + window_ms)):
                 cands.append((abs(r.ts_ms - ts_ms), r.id))
         for _, tid in sorted(cands):
@@ -169,8 +172,10 @@ class SqlMessageRepo(Base):
         if row is None:
             return None
         m = to_entity(Message, row)
+        blobs = blob_ids_where(c, s.attachments.c.message_id == message_id)      # MMS parts cascade with the row
         if c.execute(delete(t).where(t.c.id == message_id)).rowcount != 1:
             return None
+        drop_unreferenced_blobs(c, blobs)
         self._tomb_msg(c, account_id, m.device_id, m.device_msg_id, now)
         self._unstar(c, account_id, message_id)
         return m
@@ -184,8 +189,10 @@ class SqlMessageRepo(Base):
         job = to_entity(Job, row)
         if job.state not in TERMINAL_JOB_STATES:
             return "not_deletable", job, []
+        blobs = blob_ids_where(c, s.attachments.c.job_id == job_id)              # MMS attachments cascade with the job
         if c.execute(delete(j).where(j.c.id == job_id, j.c.state.in_(TERMINAL_JOB_STATES))).rowcount != 1:
             return "not_deletable", job, []
+        drop_unreferenced_blobs(c, blobs)
         keys = []
         if job.matched_device_msg_id:
             self._tomb_msg(c, account_id, job.device_id, job.matched_device_msg_id, now)
@@ -193,7 +200,8 @@ class SqlMessageRepo(Base):
         else:
             c.execute(insert(tb).values(id=new_id(), account_id=account_id, device_id=job.device_id, kind="job",
                                         address_blind=job.to_blind, body_blind=body_blind,
-                                        ts_ms=job.created_ts * 1000, deleted_ts=now))
+                                        ts_ms=job.created_ts * 1000, deleted_ts=now,
+                                        mms_message_id_blind=job.mms_message_id_blind))
         self._unstar(c, account_id, job_id)
         for mid in hidden_message_ids:
             m = self._del_message(c, account_id, mid, now)
