@@ -689,7 +689,7 @@ Rate limit 10 per minute per account (`429 rate_limited`).
 
 Tokens are for scripts and integrations. Scopes: `send`, `read`. A token may be bound to one device. Every token has a `kind`:
 `api` (created here, unrestricted within its scopes) or `extension` (created only by the browser extension's
-[OAuth sign-in](#extension-oauth): key-bound and limited to the [extension allow-list](#extension-token-allow-list)). The web
+[OAuth sign-in, approved on the phone](#extension-oauth): key-bound and limited to the [extension allow-list](#extension-token-allow-list)). The web
 page (Account > API tokens) has two tabs, **API tokens** and **Extension tokens** (revoke only, "Tied to a browser" badge);
 revoked tokens are not listed there.
 
@@ -954,7 +954,7 @@ Phone-approved sign-in with number matching for **user** accounts (administrator
 (`phone_signin_enabled`, Settings > Authentication, step 6) **and** push messaging (FCM) is configured; otherwise every
 public route below answers `404 {"error":"phone_signin_disabled"}` (the status/complete routes `404`), and the device routes
 answer an empty list / `404`. Local username/password and Google sign-in are unchanged. Every endpoint is
-`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`. Its `contract` section lists the exact request and response bodies of every public and device route; it is replayed against the real app by `server/tests/phoneauth/test_contract.py` and checked by the Android `AuthContractTest`. Phone sign-in is for the **web** login page only: the browser extension signs in by [Extension OAuth](#extension-oauth), whose `/login` step may itself be a phone approval (the Phone tab).
+`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`. Its `contract` section lists the exact request and response bodies of every public and device route; it is replayed against the real app by `server/tests/phoneauth/test_contract.py` and checked by the Android `AuthContractTest`. The routes below serve the **web** login page. The browser extension uses the same machinery (identifier rules, phantoms, rings, number matching, `uv`, the TOTP step, the limits and fatigue caps, which it shares with the web) through its own routes, `/oauth/phone/*` of [Extension OAuth](#extension-oauth), where `complete` yields an OAuth authorization code instead of a session. A request started on one set of routes is `404 not_found` on the other.
 
 Flow: the browser `start`s with an email or mobile number and shows "Sign-in pending" with a 2-digit number. The account's
 phones that advertise the heartbeat capability `phone_auth` get an encrypted [`auth` doorbell](#the-auth-doorbell); the phone
@@ -1036,6 +1036,7 @@ it, and a script needs a CORS preflight), and for web the binding cookie (`403 b
   half-login challenge: `POST /api/v1/auth/login/totp/email-recovery` accepts it unchanged.
 - `409 not_approved` (not approved yet, refused, cancelled, superseded or already completed), `410 expired`, `404`.
   10/min per IP.
+- A request awaiting the code whose account turned two-factor off since (the emailed recovery link) completes without a code.
 
 ### `DELETE /api/v1/tokens/current`
 
@@ -1051,8 +1052,9 @@ answered. Call it when the app opens or resumes (covers a missed notification).
 ### `GET /api/v1/device/auth/{request_id}`
 
 **device.** `200 <view>`, else `404` (not this account's request, not a target of it, or a phantom). The view is
-`{"request_id", "status", "client": "web", "label": null, "requester": {"ip", "ua"}, "ts", "exp", "account_id", "n",
-"st", "m", "server"}`; `ua` is a family + OS summary ("Chrome on Linux"), `server` the `PUBLIC_URL`, and `st` is `null`
+`{"request_id", "status", "client": "web"|"extension", "label": null|"<extension label>", "requester": {"ip", "ua"}, "ts",
+"exp", "account_id", "n", "st", "m", "server"}` (`extension` for a request from the extension's
+[phone grant](#post-oauthphonestart), shown as "Browser extension (label)"); `ua` is a family + OS summary ("Chrome on Linux"), `server` the `PUBLIC_URL`, and `st` is `null`
 unless the request is pending and this phone has not answered. Optional for the app: the decision is the authoritative check.
 
 ### `POST /api/v1/device/auth/{request_id}/decision`
@@ -1066,7 +1068,8 @@ matches this phone's state (`422 bad_state`), the state is unused (`409 already_
 is within 300 s of the server time (`422 bad_ts`). The `mobile` of a deny echoes `m` too. Then the phone's state is used up
 and the request moves once (compare-and-swap): approve with `chosen_number == n` -> `approved` (storing `uv`); approve with
 another number -> `denied` (wrong number); deny -> `denied` (`declined` unless `reason` says `not_me`). The other phones get
-`auth_resolved`. `200 {"status": "approved"|"denied"}`. 30/min per phone. Audited (`auth.phone.approve | deny`, ids only).
+`auth_resolved`. `200 {"status": "approved"|"denied"}`. 30/min per phone. Audited (`auth.phone.approve | deny`, or `oauth.phone.approve | deny`
+for an extension request; ids only).
 
 ### The `auth` doorbell
 
@@ -1106,70 +1109,94 @@ numbers are fine. The same answer whoever holds it; the refusal is audited for t
 
 ## Extension OAuth
 
-The browser extension registers with the server by **OAuth 2.0 authorization code + PKCE** (RFC 7636, `S256` only; RFC 8252
-browser flow through `identity.launchWebAuthFlow`) and receives an **extension token**: kind `extension`, scopes `read` +
-`send` (or the requested subset), never `admin`, label `Browser extension (<label>)`, and **bound to a key pair the browser
-created** (non-extractable ECDSA P-256, like RFC 9449 DPoP). This is the only way an extension token is created. Design:
-`docs/superpowers/specs/2026-12-26-extension-oauth-design.md`. Test vectors (a published **test-only** key, PKCE pairs including
-RFC 7636 Appendix B, request -> signing string -> signature cases, redirect URI shapes): `docs/test-vectors-extension-oauth.json`,
-checked by `server/tests/oauth/test_vectors.py` and the extension tests.
+The browser extension registers with the server by **OAuth 2.0 authorization code + PKCE** (RFC 7636, `S256` only) whose code is
+granted by a **phone approval** (the pattern of OpenID CIBA / the device grant): the user enters an email or mobile number in the
+extension, approves on their registered phone (number matching, as the web's [Phone sign-in](#phone-sign-in)), and the extension
+exchanges the code for an **extension token**: kind `extension`, scopes `read` + `send`, never `admin`, label
+`Browser extension (<label>)`, and **bound to a key pair the browser created** (non-extractable ECDSA P-256, like RFC 9449 DPoP).
+This is the only way an extension token is created: every one is authorised on the registered phone (there is no browser-window
+consent route; `/oauth/authorize` does not exist). Phone sign-in must be on (`phone_signin_enabled` and push messaging);
+otherwise the `/oauth/phone/*` routes answer `404 phone_signin_disabled` and the extension cannot sign in. Design:
+`docs/superpowers/specs/2026-12-26-extension-oauth-design.md` (§9). Test vectors (a published **test-only** key, PKCE pairs including
+RFC 7636 Appendix B, request -> signing string -> signature cases): `docs/test-vectors-extension-oauth.json`, checked by
+`server/tests/oauth/test_vectors.py` and the extension tests.
 
 | Constant | Value |
 |---|---|
 | `client_id` | `smsgw-extension` (one public client, no secret) |
-| `redirect_uri` | `https://<32 chars a-p>.chromiumapp.org/<path>` (Chrome, Edge) or `https://<16-64 lowercase hex>.extensions.allizom.org/<path>` (Firefox); `<path>` is `[A-Za-z0-9_/-]*`, no query, fragment, port or user info, at most 255 characters |
-| PKCE | `code_challenge_method=S256` only; `code_verifier` 43-128 chars `[A-Za-z0-9._~-]`; `code_challenge = base64url(SHA-256(verifier))` |
+| `redirect_uri` | exactly `urn:smsgw:phone` (a fixed sentinel, not a URL: nothing is ever redirected) |
+| PKCE | `code_challenge_method=S256` only; `code_verifier` 43-128 chars `[A-Za-z0-9._~-]`; `code_challenge = base64url(SHA-256(verifier))` (43 chars) |
 | Code | 32 random bytes base64url (43 chars), stored as SHA-256 only, single use, valid 60 s; rows are purged after a day |
 | Key | the 65-byte uncompressed P-256 point `04‖X‖Y` (`exportKey("raw")`), base64url without padding; `key_thumbprint = base64url(SHA-256(those 65 bytes))`; signatures are raw `r‖s` (64 bytes) base64url |
 | Skew | proof timestamps within ±300 s |
 | Cap | at most 10 live extension tokens per account (the oldest is revoked, audited `token.revoke.cap`) |
 
-### `GET /oauth/authorize`
+The four `/oauth/phone/*` routes are **public** (no session, no CSRF token, no API token; an extension token presented to them gets
+`403 extension_token_route_not_allowed` like every route outside the [allow-list](#extension-token-allow-list)), JSON, and
+`Cache-Control: no-store`. They are the web phone sign-in with client kind `oauth`: the same identifier resolution, the identical
+phantom answer for an unknown, ineligible (administrator, not active, suspended, over the hourly ring cap) or unringable account,
+one active request per identifier (a new start supersedes the older one, which is how the extension's **Resend** works), the same
+limits (shared with the web routes: 10/min and 60/h per IP and 5 per 15 min per identifier for start, 240/min per IP and 60/min per
+request for status, 10/min per IP for complete, 500 pending requests server-wide) and the same fatigue caps. There is no binding
+cookie: the poll secret in `X-Login-Secret` (never in the URL) is the proof. The phone sees the request as
+`client: "extension"` with the label. Audited `oauth.phone.start` (phantoms too), `oauth.phone.approve | deny`,
+`oauth.phone.complete`: request ids truncated to 8 characters, never the identifier, a number or a code.
 
-**web page, session.** Query `response_type=code`, `client_id`, `redirect_uri`, `state` (1-256 printable ASCII characters,
-echoed back), `code_challenge`, `code_challenge_method=S256`, `key_thumbprint` (43 chars), `scope` (optional, a space-separated
-subset of `read send`, default both), `label` (optional, 1-40 chars `[A-Za-z0-9 ._()-]`, shown on the consent page and used in
-the token label).
-- A bad `client_id` or `redirect_uri`: `400` error page (`invalid_client`), **never a redirect**.
-- Any other bad parameter: `302 <redirect_uri>?error=invalid_request&state=<state>` (without `state` when the state itself is
-  invalid).
-- Not signed in: `302 /login?next=<this URL, percent-encoded>`; the login page goes back there after any sign-in (password,
-  Google, TOTP, or a phone approval on the Phone tab).
-- An administrator: `403` page `admin_cannot_use_user_features`.
-- Otherwise the consent page ("Allow *Browser extension (label)* to send and read your messages? It is tied to this browser. You
-  can revoke it under Account > API tokens.") with **Allow** and **Deny**. It is a plain form (no script) carrying the session's
-  CSRF token and a server-signed (HMAC with a key derived from the master key), 5-minute, account-bound copy of the validated
-  request: nothing the browser could edit is trusted again. Headers: the app's strict CSP (`script-src 'self'`,
-  `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Cache-Control: no-store`.
+### `POST /oauth/phone/start`
 
-The login page's `next` is honoured only for a same-origin path (and query): it must start with a single `/`, contain only
-printable ASCII without spaces or backslashes and be at most 2048 characters; `//host`, `/\host`, `https://...`,
-`javascript:` and the like are ignored (the user lands on the normal home page).
+Body `{"client_id":"smsgw-extension","identifier":"<email or mobile number>","code_challenge","code_challenge_method":"S256",
+"key_thumbprint","label"?}` (`label` 1-40 chars `[A-Za-z0-9 ._()-]`, shown on the phone and used in the token label).
+`200 {"request_id": "<22 base64url>", "number_to_match": 10-99, "expires_in": 120, "poll_secret": "<43 base64url>",
+"poll_interval_ms": 2000}`, exactly the web start answer and identical for phantoms. The request stores the challenge,
+thumbprint and label (never a verifier or key). `401 {"error":"invalid_client"}` (wrong `client_id`),
+`400 {"error":"invalid_request"}` (method not `S256`, a challenge or thumbprint that is not 43 base64url characters, a bad label),
+`422 invalid_identifier`, `404 phone_signin_disabled`, `409 setup_required`, `429 rate_limited` (`Retry-After`).
 
-### `POST /oauth/authorize`
+### `GET /oauth/phone/{request_id}/status`
 
-**session** + the form's `csrf_token` field (`403` page otherwise; a signed-out browser gets a `401` page). Form fields
-`request` (the signed copy), `csrf_token`, `decision` = `allow` | `deny`. An edited, expired (5 min) or another account's
-`request` is a `400` page. Allow: `302 <redirect_uri>?code=<code>&state=<state>`; Deny (any other `decision`):
-`302 <redirect_uri>?error=access_denied&state=<state>`. 20 per minute per account (`429`). Audited `oauth.authorize` (account,
-label; never the code).
+`X-Login-Secret`. As the web [status](#get-apiv1authphonerequest_idstatus): `200 {"status": "pending"|"approved"|
+"awaiting_code"|"denied"|"expired"|"cancelled"|"superseded"|"completed", "expires_in", "resend_in"}`; `404 not_found` for a
+wrong secret, an unknown id or a web request.
+
+### `POST /oauth/phone/{request_id}/cancel`
+
+`X-Login-Secret`. `200 {"ok": true}`, idempotent; a pending request becomes `cancelled` and its phones get `auth_resolved`.
+`404` as for status. 60/min per IP.
+
+### `POST /oauth/phone/{request_id}/complete`
+
+`X-Login-Secret`, `Content-Type: application/json` (`415` otherwise). Body (optional) `{"code"}` | `{"recovery_code"}` (the TOTP
+step).
+- Approved (and, on a two-factor account, `uv=true` or the code accepted): `200 {"code": "<43 base64url>", "expires_in": 60}`
+  (plus `recovery_codes_remaining` after a recovery code): an authorization code bound to the request's challenge, thumbprint and
+  label, scopes `read send`, redirect `urn:smsgw:phone`. **No token and no session** are created here.
+- An approval with `uv=false` on a two-factor account: `200 {"totp_required": true, "email_recovery": <SMTP configured>,
+  "challenge"}` (the request becomes `awaiting_code`, 5 min). `challenge` is a normal half-login challenge:
+  [`POST /api/v1/auth/login/totp/email-recovery`](#post-apiv1authlogintotpemail-recovery) accepts it unchanged ("Lost your
+  authenticator?"); once the emailed link turned two-factor off, `complete` gives the code without asking again. A wrong code is
+  `401 {"error":"invalid credentials"}` and counts in the account's shared lockout.
+- `409 not_approved`, `410 expired`, `404` (as the web complete).
 
 ### `POST /oauth/token`
 
 **public** (no session, no CSRF). JSON body
-`{"grant_type":"authorization_code","code","code_verifier","redirect_uri","client_id":"smsgw-extension","public_key"}` and the
-[proof headers](#key-bound-tokens) over `POST|/oauth/token|sha256hex(raw body)|<ts>` signed by the private key of `public_key`
-(proof of possession at redemption). In one transaction the server claims the code (exists, unexpired, unused: marked used
-atomically, even if a later check fails), then checks `redirect_uri` equals the authorize one exactly,
+`{"grant_type":"authorization_code","code","code_verifier","redirect_uri":"urn:smsgw:phone","client_id":"smsgw-extension","public_key"}`
+and the [proof headers](#key-bound-tokens) over `POST|/oauth/token|sha256hex(raw body)|<ts>` signed by the private key of
+`public_key` (proof of possession at redemption). In one transaction the server claims the code (exists, unexpired, unused:
+marked used atomically, even if a later check fails), then checks `redirect_uri` is exactly `urn:smsgw:phone` (the code's),
 `base64url(SHA-256(code_verifier)) == code_challenge` (constant time), `thumbprint(public_key) == key_thumbprint`, and that the
 proof verifies, is within ±300 s and not replayed; then it issues the token with that key.
 - `200 {"access_token":"smsgw_...","token_type":"key-bound","scope":"read send","token_id","label","key_thumbprint"}`,
-  `Cache-Control: no-store`. Audited `oauth.token.issue` and `token.bound` (token id, thumbprint prefix 8).
+  `Cache-Control: no-store`. Audited `oauth.token.issue` (`key=<thumbprint prefix 8> via=phone`) and `token.bound`.
 - `400 {"error":"invalid_grant"}` for **every** code / verifier / redirect / key / proof mismatch (never saying which).
   **Code reuse**: a second redemption of a used code revokes the token that code produced and answers `invalid_grant`
   (RFC 6749 §10.5; audited `oauth.code.reuse`).
 - `400 invalid_request` (not a JSON object, a missing or non-string field), `400 unsupported_grant_type`,
   `401 invalid_client` (wrong `client_id`), `429 rate_limited` (30 per minute per client IP, `Retry-After`).
+
+The login page's `next` (unrelated to the extension now) is honoured only for a same-origin path (and query): it must start with
+a single `/`, contain only printable ASCII without spaces or backslashes and be at most 2048 characters; `//host`, `/\host`,
+`https://...`, `javascript:` and the like are ignored (the user lands on the normal home page).
 
 ### Key-bound tokens
 
