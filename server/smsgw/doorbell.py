@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import logging
-import secrets
 from typing import Callable, Literal
 
 from smsgw.crypto.doorbell import seal_doorbell
@@ -12,6 +13,18 @@ from smsgw.fcm import FcmResult
 log = logging.getLogger(__name__)
 
 RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair"]
+
+# Task 66 (M1): the doorbell IV is HMAC(push_key, push_id)[:12] and the send doorbell's retries reuse push_id = job id, so
+# the sealed plaintext must be a pure function of (push_key, push_id): a fresh random challenge_key per ring encrypted
+# different plaintexts under one key+IV (AES-GCM nonce reuse: keystream and GHASH-key recovery, forgeable doorbells).
+# challenge_key keeps its format (base64 of 16 bytes); the phone parses it but never uses its value.
+_CHALLENGE_DOMAIN = b"smsgw/doorbell/challenge_key/v1\x00"
+
+
+def derive_challenge_key(push_key: bytes, push_id: str) -> str:
+    """Deterministic ``challenge_key`` for a doorbell: base64(HMAC-SHA256(push_key, domain || push_id)[:16]). The domain
+    separator keeps it independent of the IV, which is HMAC(push_key, push_id)[:12] over the bare push_id."""
+    return base64.b64encode(hmac.new(push_key, _CHALLENGE_DOMAIN + push_id.encode(), hashlib.sha256).digest()[:16]).decode()
 
 
 class DoorbellService:
@@ -39,9 +52,10 @@ class DoorbellService:
         except Exception as e:  # noqa: BLE001
             log.error("doorbell: device=%s push key unreadable: %s", device.id, e.__class__.__name__)
             return FcmResult("invalid", "push_key_unreadable")
+        # every field is fixed for a given (push_key, push_id): type and push_id by the caller (only "send" reuses an id,
+        # the job id; every other type rings with a fresh random id), server_url by the process's PUBLIC_URL
         payload = {"v": 1, "type": type, "server_url": self._settings.public_url,
-                   "push_id": push_id,
-                   "challenge_key": base64.b64encode(secrets.token_bytes(16)).decode()}
+                   "push_id": push_id, "challenge_key": derive_challenge_key(push_key, push_id)}
         data = seal_doorbell(push_key, push_id, payload)
         result = client.send(device.fcm_token, data)
         if result.status == "unregistered":

@@ -1227,7 +1227,10 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<b64>"}`.
+  `challenge_key` is 16 bytes in base64, `HMAC-SHA256(push_key, "smsgw/doorbell/challenge_key/v1\0" + push_id)[:16]`:
+  every field is fixed for a given `push_id`, so a retried doorbell (same `push_id`, same IV) is byte-identical and the
+  IV never seals two different plaintexts. Clients must not rely on its value.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
   Contacts sync; `push_id` is a random id). `contacts_apply`: fetch and apply the contact changes made in the web app
