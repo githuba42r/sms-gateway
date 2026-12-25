@@ -11,11 +11,15 @@ API details are in [api.md](api.md). Contents: [Quick start](#quick-start) | [Co
 
 ## Quick start
 
-Requirements: Docker with the compose plugin, a DNS name and TLS (see the proxy section), and an Android phone.
+Requirements: Docker with the compose plugin, a DNS name and TLS from a public CA (see the proxy section; ports 80 and 443 open), and an
+Android phone with Android 8.0 or newer and Google Play services.
+
+This page builds the image from source with `docker-compose.example.yml`. To run the published image instead use
+`docker-compose.image.example.yml` (same service name `smsgw`, no `--build`), and pass that file to every `docker compose -f` command below.
 
 ```bash
 cd server
-cp .env.example .env            # edit PUBLIC_URL (and anything else you need)
+cp .env.example .env            # edit PUBLIC_URL (and TRUST_PROXY=true behind your reverse proxy)
 docker compose -f docker-compose.example.yml up -d --build
 docker compose -f docker-compose.example.yml logs -f      # wait for "listening on 0.0.0.0:8080"
 curl http://127.0.0.1:8080/healthz                         # {"ok":true,...}
@@ -29,7 +33,7 @@ curl http://127.0.0.1:8080/healthz                         # {"ok":true,...}
    settings, audit log) and cannot register phones, send messages, or create API keys or webhooks. To use the gateway
    yourself, also create a normal **user** account (invite one under *Users*, or sign up if signup is enabled) and register
    your phones there. One person who needs both keeps two accounts.
-2. **Optional two-factor.** Signed in, open *Security* (`/account/security`) to enrol an authenticator app (TOTP). You get
+2. **Optional two-factor.** Signed in, open *Account security* (the shield icon next to your name, `/account/security`) to enrol an authenticator app (TOTP). You get
    one-time recovery codes; keep them. Without a verified email address (and SMTP), recovery codes or an administrator
    or the CLI are the only ways back in after losing the authenticator.
 3. **Configure push** (Firebase, below), then pair a phone.
@@ -58,7 +62,8 @@ change their own password and "Sign out other sessions" on *Account security* (b
 
 Use the Postgres variant instead with `docker-compose.postgres.example.yml` (set `POSTGRES_PASSWORD` in `.env`; it is placed
 into a URL, so use only letters, digits and `-_.~`, or percent-encode other characters). The commands below show the SQLite
-compose file; with Postgres pass `-f docker-compose.postgres.example.yml` instead.
+compose file; with Postgres pass `-f docker-compose.postgres.example.yml` instead. With plain Docker (below) use
+`docker exec -it smsgw python -m smsgw admin ...` (`-it`: the password prompts need a terminal; or `-i` with `--stdin`).
 
 `/healthz` reports the server version: from `version.properties` in a source checkout, otherwise the installed package
 version. Stamp an image with `docker build --build-arg SMSGW_VERSION=1.2.3 server` (compose: `SMSGW_VERSION=1.2.3 docker compose ... build`);
@@ -540,8 +545,8 @@ and that it is the only path in.
 ## Firebase (push)
 
 Sending needs FCM: the server cannot make a phone fetch a job otherwise. The signed-in administrator does the whole setup on
-one page, **`/admin/fcm`** (Push messaging settings), in two steps. Firebase hands out two JSON files that look alike; each goes
-into its own step. Extra detail and an error table are at `/admin/firebase-guide`. Google changes console wording over time; the
+one page, **`/admin/fcm`** (*Settings, Push messaging (FCM)*), in three steps. Firebase hands out two JSON files that look alike; each goes
+into its own step, and step 3 (*Verify*) checks the result. Extra detail and an error table are at `/admin/firebase-guide`. Google changes console wording over time; the
 file field names are stable and the forms validate what you give them.
 
 1. **Step 1: client options (public) from `google-services.json`.** Firebase console, gear icon, Project settings, *General*
@@ -627,7 +632,8 @@ password on *Account security*).
    says to use the app.
 3. In the app scan the QR (or type the server address and the code). The phone registers, receives its credentials and the
    open Devices page shows "Paired successfully: <name>" and the new device at once (live updates), without a reload.
-   Grant SMS permissions when asked.
+   The app then opens its *Setup checklist*: allow Send SMS, Receive SMS, Phone and SIM information and Notifications, and set Battery
+   to Unrestricted (see [android.md](android.md#setup-checklist)).
 4. Optionally set a default device and SIM; use the pulse-line *Probe* icon button to test the push path.
 
 Unpairing from the web app revokes the device and fails its queued jobs.
@@ -780,8 +786,8 @@ username/password and the Google button. Administrators always use the Password 
   the uniqueness rule is the control. Every refused attempt goes to the admin **Audit log** (action `device.number_conflict`:
   who tried, which device or account holds it, ids only, never the number) and a `WARNING number conflict: ...` log line; the
   holder sees an alert on the Devices page and their phone gets a notice (at most one per day per other account). To resolve a
-  genuine case (a phone handed to another user), ask the holder to remove the device, or remove it yourself (Settings, Users,
-  the user's devices). Data from before this version can still have one number on two accounts; phone sign-in treats that as
+  genuine case (a phone handed to another user), ask the holder to remove the device, or remove it yourself (*Users*,
+  the user's details, its devices). Data from before this version can still have one number on two accounts; phone sign-in treats that as
   no match until one of the devices is removed.
 - Safety rails: requests expire after 2 minutes; one active request per account; 10 rings per hour per account; three
   refusals within an hour pause phone sign-in for that account for an hour (audited, and emailed when SMTP is configured).
