@@ -7,3 +7,13 @@ Setup: in the web app create an API token with `send` and `read` scopes (API tok
 Build: `./build.sh chrome` or `./build.sh firefox` creates `dist/<target>/` (Chrome: chrome://extensions, Developer mode, Load unpacked; Firefox: about:debugging, Load Temporary Add-on, pick manifest.json) and `dist/<target>.zip`.
 
 The token lives in the browser's extension storage on this machine. No server change was needed: requests use `Authorization: Bearer` with host permission, so no CORS or cookie is involved.
+
+## Sign in with your phone
+
+With no token stored, the popup offers **Sign in with your phone**. It opens `src/signin.html` in a tab (popups close on blur):
+enter the server and your email or mobile number, then approve on the phone by tapping the number shown in the tab. The tab polls
+`GET /api/v1/auth/phone/{id}/status` every 2 s (the poll secret goes in the `X-Login-Secret` header and lives in `storage.session`
+only), then calls `complete`, which returns an API token (stored in `storage.local`). If the account needs an authenticator code, the
+tab asks for it. Plain http is only accepted for localhost and private networks. **Sign out** (options) calls
+`DELETE /api/v1/tokens/current` and clears the token. Entering an API token by hand in options still works.
+Tests: `node --test tests`.

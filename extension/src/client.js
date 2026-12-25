@@ -11,10 +11,32 @@
   }
 
   function load() {
-    return new Promise(function (ok) { api.storage.local.get(["server", "token"], function (v) { ok(v || {}); }); });
+    return new Promise(function (ok) { api.storage.local.get(["server", "token", "token_id"], function (v) { ok(v || {}); }); });
   }
-  function save(server, token) {
-    return new Promise(function (ok) { api.storage.local.set({ server: server, token: token }, ok); });
+  function save(server, token, tokenId) {
+    var v = { server: server, token: token };
+    if (tokenId) { v.token_id = tokenId; }
+    return new Promise(function (ok) { api.storage.local.set(v, ok); });
+  }
+  // Forget the token (and its id) but keep the server, so sign-in is offered again.
+  function clearToken() {
+    return new Promise(function (ok) { api.storage.local.remove(["token", "token_id"], ok); });
+  }
+  // storage.session is memory-only: the phone sign-in request id and poll secret live here, never in a URL.
+  function sessionGet(key) {
+    return new Promise(function (ok) {
+      if (!api.storage.session) { ok(undefined); return; }
+      api.storage.session.get(key, function (v) { ok(v ? v[key] : undefined); });
+    });
+  }
+  function sessionSet(key, value) {
+    return new Promise(function (ok) {
+      if (!api.storage.session) { ok(); return; }
+      var o = {}; o[key] = value; api.storage.session.set(o, ok);
+    });
+  }
+  function sessionRemove(key) {
+    return new Promise(function (ok) { if (!api.storage.session) { ok(); return; } api.storage.session.remove(key, ok); });
   }
 
   async function call(method, path, body) {
@@ -68,7 +90,120 @@
     };
   }
 
+  // ---- Phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md section 3.1, 6) ----
+
+  // Phone sign-in only starts against https, or plain http on this machine / a private network.
+  function hostAllowedForSignin(server) {
+    var u;
+    try { u = new URL(server); } catch (e) { return false; }
+    if (u.protocol === "https:") { return true; }
+    if (u.protocol !== "http:") { return false; }
+    var h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (h === "localhost" || h.slice(-10) === ".localhost" || h === "::1" || /\.(local|lan|internal)$/.test(h)) { return true; }
+    var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+    if (!m) { return false; }
+    var a = +m[1], b = +m[2];
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+
+  // The label shown on the phone: 1-40 chars from [A-Za-z0-9 ._()-].
+  function sanitiseLabel(s) {
+    s = String(s || "").replace(/[^A-Za-z0-9 ._()-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).trim();
+    return s || "Browser";
+  }
+  function defaultLabel(ua) {
+    ua = String(ua || "");
+    var b = /Firefox\//.test(ua) ? "Firefox" : /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+    var o = /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /Linux|X11/.test(ua) ? "Linux" : "";
+    return sanitiseLabel(o ? b + " on " + o : b);
+  }
+
+  function describePhone(status, code) {
+    if (code === "phone_signin_disabled") { return "This server does not offer phone sign-in. Use an API token."; }
+    if (code === "invalid_identifier") { return "Enter an email address or a mobile number."; }
+    if (code === "setup_required") { return "The server is not set up yet."; }
+    if (status === 429 || code === "rate_limited") { return "Too many attempts. Wait a minute and try again."; }
+    if (status === 401) { return "That code was not accepted."; }
+    if (status === 410) { return "The request expired. Start again."; }
+    if (status === 404) { return "This sign-in request is no longer valid. Start again."; }
+    if (status === 409) { return "This sign-in request cannot be completed. Start again."; }
+    return "Sign-in failed (" + code + "). Try again.";
+  }
+
+  // Unauthenticated call to `server`. `secret` goes in the X-Login-Secret header, never in the URL.
+  async function publicCall(server, method, path, body, secret) {
+    var headers = {};
+    if (body) { headers["Content-Type"] = "application/json"; }
+    if (secret) { headers["X-Login-Secret"] = secret; }
+    var res;
+    try {
+      res = await fetch(server + path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, credentials: "omit", cache: "no-store" });
+    } catch (e) {
+      throw { kind: "network", message: "Cannot reach the server (or access to it was not granted)." };
+    }
+    var data = null;
+    try { data = await res.json(); } catch (e) { /* no body */ }
+    if (!res.ok) {
+      var code = (data && data.error) || String(res.status);
+      var ra = res.headers && res.headers.get ? Number(res.headers.get("Retry-After")) : NaN;
+      throw { kind: "api", status: res.status, code: code, retryAfter: isFinite(ra) && ra > 0 ? ra : 0, message: describePhone(res.status, code) };
+    }
+    return data || {};
+  }
+  function reqPath(id, tail) { return "/api/v1/auth/phone/" + encodeURIComponent(id) + "/" + tail; }
+
+  var TERMINAL = { approved: 1, awaiting_code: 1, denied: 1, expired: 1, cancelled: 1, superseded: 1, completed: 1, suspended: 1 };
+
+  // Poll status until it leaves "pending". onStatus(data) is called for every answer. Transient failures (network,
+  // 5xx, 429 with Retry-After) back off and retry; after maxFailures in a row the error is thrown. A 404 (unknown
+  // request or wrong secret) ends the poll. opts: intervalMs, maxFailures, sleep(ms), shouldStop().
+  async function phonePoll(server, id, secret, opts) {
+    opts = opts || {};
+    var interval = opts.intervalMs || 2000, max = opts.maxFailures || 5, fails = 0;
+    var sleep = opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    for (;;) {
+      if (opts.shouldStop && opts.shouldStop()) { return { status: "stopped" }; }
+      var d;
+      try {
+        d = await publicCall(server, "GET", reqPath(id, "status"), null, secret);
+      } catch (e) {
+        if (e.kind === "api" && e.status === 404) { throw e; }
+        if (++fails >= max) { throw e; }
+        await sleep(e.retryAfter ? e.retryAfter * 1000 : Math.min(interval * Math.pow(2, fails), 30000));
+        continue;
+      }
+      fails = 0;
+      if (opts.onStatus) { opts.onStatus(d); }
+      if (TERMINAL[d.status]) { return d; }
+      await sleep(interval);
+    }
+  }
+
   var client = {
+    hostAllowedForSignin: hostAllowedForSignin, sanitiseLabel: sanitiseLabel, defaultLabel: defaultLabel,
+    describePhone: describePhone, publicCall: publicCall, phonePoll: phonePoll, clearToken: clearToken,
+    sessionGet: sessionGet, sessionSet: sessionSet, sessionRemove: sessionRemove,
+    phoneMethods: function (server) { return publicCall(server, "GET", "/api/v1/auth/methods"); },
+    phoneStart: function (server, identifier, label) {
+      return publicCall(server, "POST", "/api/v1/auth/phone/start", { identifier: identifier, client: "extension", label: sanitiseLabel(label) });
+    },
+    phoneStatus: function (server, id, secret) { return publicCall(server, "GET", reqPath(id, "status"), null, secret); },
+    phoneResend: function (server, id, secret) { return publicCall(server, "POST", reqPath(id, "resend"), {}, secret); },
+    phoneCancel: function (server, id, secret) { return publicCall(server, "POST", reqPath(id, "cancel"), {}, secret); },
+    // extra: {} | {code} | {recovery_code} | {replaces_token}. A token answer is stored; {totp_required} is returned as is.
+    phoneComplete: async function (server, id, secret, extra) {
+      var d = await publicCall(server, "POST", reqPath(id, "complete"), Object.assign({}, extra || {}), secret);
+      if (d.token) { await save(server, d.token, d.token_id); }
+      return d;
+    },
+    // Revoke the stored token on the server (best effort), then forget it locally whatever the answer was.
+    signOut: async function () {
+      var revoked = false;
+      try { await call("DELETE", "/api/v1/tokens/current"); revoked = true; } catch (e) { /* offline, no access or already revoked */ }
+      await clearToken();
+      return { revoked: revoked };
+    },
+
     messagesPath: messagesPath, inflight: inflight, describe: describe, call: call,
     normaliseServer: normaliseServer, load: load, save: save,
     send: function (to, text) { return call("POST", "/api/v1/messages", { to: to, text: text }); },
