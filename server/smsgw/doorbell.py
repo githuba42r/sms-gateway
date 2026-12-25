@@ -5,14 +5,16 @@ import base64
 import hashlib
 import hmac
 import logging
-from typing import Callable, Literal
+from typing import Callable, Literal, Optional
 
 from smsgw.crypto.doorbell import seal_doorbell
 from smsgw.fcm import FcmResult
 
 log = logging.getLogger(__name__)
 
-RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair"]
+RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair", "auth", "auth_resolved"]
+# fields a caller may add to the payload (phone sign-in); the base fields can never be overridden
+EXTRA_FIELDS = {"auth": ("rid", "ts", "aid", "n", "st", "exp", "m"), "auth_resolved": ("rid",)}
 
 # Task 66 (M1): the doorbell IV is HMAC(push_key, push_id)[:12] and the send doorbell's retries reuse push_id = job id, so
 # the sealed plaintext must be a pure function of (push_key, push_id): a fresh random challenge_key per ring encrypted
@@ -36,7 +38,7 @@ class DoorbellService:
     def configured(self) -> bool:
         return self._fcm.get() is not None
 
-    def ring(self, device, type: RingType, push_id: str) -> FcmResult:
+    def ring(self, device, type: RingType, push_id: str, extra: Optional[dict] = None) -> FcmResult:
         owner = self._repos.accounts.get(device.account_id)
         if owner is None or owner.status != "active":
             return FcmResult("invalid", "owner_inactive")      # never wake a phone for a disabled owner
@@ -56,6 +58,13 @@ class DoorbellService:
         # the job id; every other type rings with a fresh random id), server_url by the process's PUBLIC_URL
         payload = {"v": 1, "type": type, "server_url": self._settings.public_url,
                    "push_id": push_id, "challenge_key": derive_challenge_key(push_key, push_id)}
+        if extra:
+            # phone sign-in: the extra fields are fixed by the caller at ring time and the push_id is fresh per ring, so the
+            # payload stays a pure function of (push_key, push_id) (D13); unknown or base keys are a programming error
+            allowed = EXTRA_FIELDS.get(type, ())
+            if any(k not in allowed for k in extra):
+                raise ValueError("doorbell extra fields not allowed for this type")
+            payload.update(extra)
         data = seal_doorbell(push_key, push_id, payload)
         result = client.send(device.fcm_token, data)
         if result.status == "unregistered":
