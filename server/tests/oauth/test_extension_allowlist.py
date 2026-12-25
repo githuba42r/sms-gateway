@@ -58,7 +58,9 @@ def test_allowed_routes_work_and_contacts_stay_read_only(w, ext):
 
 def test_non_api_routes_are_denied_too(w, ext):
     ext.register()
-    for method, path in (("GET", "/oauth/authorize"), ("POST", "/oauth/token"), ("GET", "/healthz"), ("POST", "/api/v1/auth/logout")):
+    for method, path in (("POST", "/oauth/phone/start"), ("GET", "/oauth/phone/" + "A" * 22 + "/status"),
+                         ("POST", "/oauth/phone/" + "A" * 22 + "/complete"), ("POST", "/oauth/phone/" + "A" * 22 + "/cancel"),
+                         ("POST", "/oauth/token"), ("GET", "/healthz"), ("POST", "/api/v1/auth/logout")):
         r = ext.call(method, path, {} if method == "POST" else None)
         assert r.status_code == 403 and r.json == DENIED, path
 

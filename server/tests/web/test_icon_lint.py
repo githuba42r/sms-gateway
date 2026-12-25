@@ -63,10 +63,6 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "mail-save": "Email wizard step 1",
     "test-send": "Email wizard step 2",
     "phone-signin-save": "Authentication wizard step 6",
-    # extension OAuth consent (docs/superpowers/specs/2026-12-26-extension-oauth-design.md §3.1): the two answers of a security
-    # decision (grant a browser an API token or not); a bare glyph is too easy to hit blind
-    "oauth-allow": "the consent page's Allow (issues a browser-bound extension token)",
-    "oauth-deny": "the consent page's Deny",
 }
 VISIBLE_TEXT_ALLOWED_IDS = set(VISIBLE_TEXT_ALLOWED_REASONS)
 # the final red confirm of a Reset / Delete panel (its text is the panel copy, e.g. "Yes, reset the client options")

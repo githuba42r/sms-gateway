@@ -1,11 +1,11 @@
-"""docs/test-vectors-extension-oauth.json (shared with the extension tests): the key, PKCE pairs, signing strings and signatures, and
-the redirect URI shapes all agree with the server code."""
+"""docs/test-vectors-extension-oauth.json (shared with the extension tests): the key, PKCE pairs, signing strings and signatures all
+agree with the server code; the token request uses the phone grant's sentinel redirect."""
 import hashlib
 import json
 from pathlib import Path
 
 from smsgw.keyproof import KeyProof, b64url_decode, parse_public_key, signing_string, thumbprint, verify_raw
-from smsgw.oauth import s256, valid_redirect
+from smsgw.oauth import PHONE_REDIRECT, s256
 
 V = json.loads((Path(__file__).resolve().parents[3] / "docs" / "test-vectors-extension-oauth.json").read_text())
 
@@ -47,9 +47,8 @@ def test_proof_cases():
 def test_token_case_body_is_a_valid_token_request():
     b = json.loads(V["proofs"]["cases"][0]["body"])
     assert b["client_id"] == "smsgw-extension" and b["public_key"] == V["key"]["public_raw_b64url"]
-    assert s256(b["code_verifier"]) == V["pkce"]["pairs"][1]["code_challenge"] and valid_redirect(b["redirect_uri"])
+    assert s256(b["code_verifier"]) == V["pkce"]["pairs"][1]["code_challenge"] and b["redirect_uri"] == PHONE_REDIRECT
 
 
-def test_redirect_uris():
-    assert all(valid_redirect(u) for u in V["redirect_uris"]["valid"])
-    assert not any(valid_redirect(u) for u in V["redirect_uris"]["invalid"])
+def test_no_redirect_uri_shapes_any_more():
+    assert "redirect_uris" not in V                       # the browser-window flow is gone (spec §9, user ruling)

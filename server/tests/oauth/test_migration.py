@@ -55,3 +55,25 @@ def test_redeem_is_single_use_and_reuse_revokes(repos, account):
     assert repos.oauth_codes.redeem("i" * 64, 1500, lambda c: None)[0] == "invalid"         # refused: burnt
     assert repos.oauth_codes.redeem("i" * 64, 1500, lambda c: tok)[0] == "reused"
     assert repos.oauth_codes.purge_before(1001) == 2
+
+
+def test_upgrade_0022_adds_the_phone_grant_columns(db_url):
+    """0022_oauth_phone_grant (spec §9.1): login_requests.code_challenge / key_thumbprint, nullable; existing rows keep NULL."""
+    command.upgrade(alembic_config(db_url), "0021")
+    eng = make_engine(db_url)
+    with eng.begin() as c:
+        c.execute(insert(s.accounts).values(id="a" * 32, username="alice", role="user", status="active", created_ts=1))
+        old = sa.table("login_requests", sa.column("id"), sa.column("client"), sa.column("poll_secret_hash"),
+                       sa.column("number"), sa.column("via"), sa.column("status"), sa.column("requester_ip"),
+                       sa.column("created_ts"), sa.column("expires_ts"))
+        c.execute(insert(old).values(id="r" * 22, client="web", poll_secret_hash="h" * 64, number=42, via="email",
+                                     status="pending", requester_ip="127.0.0.1", created_ts=1, expires_ts=121))
+    run_migrations(db_url)
+    cols = {c["name"]: c for c in inspect(eng).get_columns("login_requests")}
+    assert cols["code_challenge"]["nullable"] and cols["key_thumbprint"]["nullable"]
+    with eng.connect() as c:
+        row = c.execute(select(s.login_requests)).one()
+        diffs = compare_metadata(MigrationContext.configure(c, opts={"compare_type": False}), s.metadata)
+    assert row.code_challenge is None and row.key_thumbprint is None
+    assert [d for d in diffs if any(n in repr(d) for n in ("code_challenge", "key_thumbprint"))] == []
+    eng.dispose()

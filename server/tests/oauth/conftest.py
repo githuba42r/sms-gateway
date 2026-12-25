@@ -1,10 +1,9 @@
 """Extension OAuth test world: the contacts World (alice with a paired phone, an admin) plus a fake browser extension holding a
-P-256 key that signs requests exactly as the extension does (raw r||s, base64url), docs/superpowers/specs/2026-12-26-extension-oauth-design.md."""
+P-256 key that signs requests exactly as the extension does (raw r||s, base64url), docs/superpowers/specs/2026-12-26-extension-oauth-design.md.
+``Ext.code()`` mints a code the way the phone grant's ``complete`` does; the phone flow itself is in test_phone_grant.py."""
 import hashlib
 import json
-import re
 import secrets
-from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
@@ -13,7 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from contacts.conftest import World
 from smsgw.keyproof import b64url
+from smsgw.oauth import PHONE_REDIRECT
 
+# the shape of the removed browser-window flow's redirect (chromiumapp.org): never accepted at /oauth/token any more
 REDIRECT = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/"
 
 
@@ -37,38 +38,13 @@ class Ext:
         r, s = decode_dss_signature(self.priv.sign(msg, ec.ECDSA(hashes.SHA256())))
         return {"X-Key-Timestamp": ts, "X-Key-Signature": b64url(r.to_bytes(32, "big") + s.to_bytes(32, "big"))}
 
-    def params(self, **over):
-        p = {"response_type": "code", "client_id": "smsgw-extension", "redirect_uri": REDIRECT, "state": self.state,
-             "code_challenge": self.challenge, "code_challenge_method": "S256", "key_thumbprint": self.thumb,
-             "label": "Chrome on Linux"}
-        p.update(over)
-        return {k: v for k, v in p.items() if v is not None}
-
-    def authorize_url(self, **over):
-        return "/oauth/authorize?" + urlencode(self.params(**over))
-
-    def consent(self, client=None, **over):
-        r = (client or self.w.client).get(self.authorize_url(**over))
-        assert r.status_code == 200, (r.status_code, r.headers.get("Location"))
-        html = r.get_data(as_text=True)
-        sealed = re.search(r'name="request" value="([^"]+)"', html).group(1)
-        csrf = re.search(r'name="csrf_token" value="([^"]*)"', html).group(1)
-        return sealed, csrf
-
-    def decide(self, decision="allow", client=None, **over):
-        sealed, csrf = self.consent(client, **over)
-        return (client or self.w.client).post("/oauth/authorize",
-                                              data={"request": sealed, "csrf_token": csrf, "decision": decision})
-
-    def code(self, client=None, **over):
-        r = self.decide("allow", client, **over)
-        assert r.status_code == 302, r.get_data(as_text=True)
-        q = parse_qs(urlsplit(r.headers["Location"]).query)
-        assert q["state"] == [over.get("state", self.state)]
-        return q["code"][0]
+    def code(self, label="Chrome on Linux"):
+        """A code as the phone grant issues it (tests/oauth/test_phone_grant.py drives the real phone flow end to end)."""
+        acct = self.w.acct
+        return self.w.ns.oauth.phone_code(acct.id, self.challenge, self.thumb, label)["code"]
 
     def body(self, code, **over):
-        b = {"grant_type": "authorization_code", "code": code, "code_verifier": self.verifier, "redirect_uri": REDIRECT,
+        b = {"grant_type": "authorization_code", "code": code, "code_verifier": self.verifier, "redirect_uri": PHONE_REDIRECT,
              "client_id": "smsgw-extension", "public_key": self.pub}
         b.update(over)
         return json.dumps({k: v for k, v in b.items() if v is not None}).encode()
@@ -79,8 +55,8 @@ class Ext:
         h.update((signer or self).sign("POST", "/oauth/token", raw, ts) if headers is None else headers)
         return (client or self.w.app.test_client()).post("/oauth/token", data=raw, headers=h)
 
-    def register(self, client=None):
-        r = self.redeem(self.code(client))
+    def register(self):
+        r = self.redeem(self.code())
         assert r.status_code == 200, r.json
         self.token = r.json["access_token"]
         self.token_id = r.json["token_id"]

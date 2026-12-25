@@ -163,7 +163,7 @@ test("cancelClaim survives a throwing api call (synchronous throw)", async () =>
 
 test("safeNext / landing: only same-origin paths survive (open-redirect attempts fall back to home)", () => {
   const { safeNext, landing } = require(path.join(__dirname, "../../../smsgw/web/static/loginflow.js"));
-  assert.strictEqual(safeNext("/oauth/authorize?client_id=smsgw-extension&state=a%20b"), "/oauth/authorize?client_id=smsgw-extension&state=a%20b");
+  assert.strictEqual(safeNext("/conversations?client_id=smsgw-extension&state=a%20b"), "/conversations?client_id=smsgw-extension&state=a%20b");
   assert.strictEqual(safeNext("/"), "/");
   for (const bad of ["//evil.example/", "/\\evil.example", "https://evil.example/", "javascript:alert(1)", "evil", "", " /x",
                      "/a b", "/a\nb", null, undefined, 5, "/" + "a".repeat(2048)]) {

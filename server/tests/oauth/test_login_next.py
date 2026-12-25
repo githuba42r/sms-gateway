@@ -14,7 +14,7 @@ def test_safe_next_refuses(v):
     assert safe_next(v) is None
 
 
-@pytest.mark.parametrize("v", ["/", "/tokens", "/oauth/authorize?client_id=smsgw-extension&state=a%20b&x=%2F%2Fevil"])
+@pytest.mark.parametrize("v", ["/", "/tokens", "/conversations?client_id=smsgw-extension&state=a%20b&x=%2F%2Fevil"])
 def test_safe_next_accepts(v):
     assert safe_next(v) == v
 

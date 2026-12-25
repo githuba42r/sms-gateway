@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from smsgw.keyproof import thumbprint
+from smsgw.oauth import PHONE_REDIRECT
 
 from .conftest import REDIRECT, Ext
 
@@ -31,17 +32,11 @@ def test_happy_path(w, ext, caplog):
     assert row.kind == "extension" and row.bound_key == ext.pub and sorted(row.scopes) == ["read", "send"]
     assert row.device_id is None and not row.revoked and row.account_id == w.acct.id
     acts = {e["action"]: e for e in _audit(w)}
-    assert {"oauth.authorize", "oauth.token.issue", "token.bound"} <= set(acts)
-    assert acts["oauth.token.issue"]["detail"] == f"key={ext.thumb[:8]} via=browser" and acts["oauth.token.issue"]["target_id"] == b["token_id"]
+    assert {"oauth.token.issue", "token.bound"} <= set(acts)
+    assert acts["oauth.token.issue"]["detail"] == f"key={ext.thumb[:8]} via=phone" and acts["oauth.token.issue"]["target_id"] == b["token_id"]
     dump = json.dumps(_audit(w)) + caplog.text
-    for secret in (code, b["access_token"], ext.verifier, ext.pub, ext.state):
+    for secret in (code, b["access_token"], ext.verifier, ext.pub):
         assert secret not in dump
-
-
-def test_scope_subset_is_issued(w, ext):
-    r = ext.redeem(ext.code(scope="read"))
-    assert r.status_code == 200 and r.json["scope"] == "read"
-    assert w.ns.repos.tokens.get(r.json["token_id"]).scopes == ["read"]
 
 
 def test_wrong_verifier(ext):
@@ -52,9 +47,12 @@ def test_plain_method_verifier_equal_to_challenge_is_refused(ext):
     assert ext.redeem(ext.code(), code_verifier=ext.challenge).json == GRANT
 
 
-def test_other_redirect(ext):
-    r = ext.redeem(ext.code(), redirect_uri=REDIRECT + "x")
+@pytest.mark.parametrize("redirect", [REDIRECT, PHONE_REDIRECT + "x", PHONE_REDIRECT.upper(), "urn:smsgw:phone ", "é"])
+def test_only_the_sentinel_redirect(ext, redirect):
+    code = ext.code()
+    r = ext.redeem(code, redirect_uri=redirect)
     assert r.status_code == 400 and r.json == GRANT
+    assert ext.redeem(code).json == GRANT                                     # the mismatch spent the code
 
 
 def test_expired_code(w, ext):
@@ -165,7 +163,7 @@ def test_rate_limit_per_ip(w, ext):
 def test_ten_extension_tokens_per_account(w):
     ids = []
     for _ in range(11):
-        w.clock.t += 61                      # past each consent's rate-limit share; codes are fresh each time
+        w.clock.t += 61                      # distinct creation times (the cap revokes the oldest); a fresh code each time
         e = Ext(w)
         ids.append(e.register().json["token_id"])
     live = [t for t in w.ns.repos.tokens.list_for_account(w.acct.id) if not t.revoked and t.kind == "extension"]
