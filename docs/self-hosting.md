@@ -905,7 +905,7 @@ Summary:
    was not reloaded, or an earlier rule catches the request); the popup opens but login fails with `auth/unauthorized-domain` (the
    host you opened the server from is missing in Firebase's *Authorized domains*: add exactly that host name, no scheme or port).
    Popup opening from the click itself (the config is fetched and the SDK initialised at page load) is what Safari and strict
-   popup blockers require; not yet verified in a real browser.
+   popup blockers require. Known limitation: this has been checked in headless Chromium only; try it in Safari and with a strict popup blocker before relying on it.
 
 The SDK bundle is vendored: `server/tools/vendor_firebase.sh` rebuilds it from a pinned `package-lock.json` (`npm ci`), and
 `server/tools/vendor_firebase.sh --check` verifies that a rebuild matches the recorded SHA-256. Third-party notices are in

@@ -47,6 +47,9 @@ relay (the design's federation idea was dropped; see the amendment at the top of
 - Android app: pairs with a server, sends and receives SMS, uploads message history on request, and syncs contacts.
 - Contacts: two-way sync. Contacts you add, edit or delete in the web app are applied to the phone's address book when the optional
   Edit contacts permission is granted (see `docs/contacts.md`).
+- Sign-in: password, optional TOTP, Google, and optional phone-approved sign-in (number matching on the registered phone, fingerprint
+  or screen lock first by default) for the web app and the browser extension; see `docs/api.md` (Phone sign-in), `docs/android.md` and
+  `docs/self-hosting.md`.
 - MMS: receive and send are implemented and are **Beta** (sending is off by default); see `docs/api.md` and `docs/android.md`.
 - Browser extension: Manifest V3 for Chrome and Firefox. It stores the server URL and an API token in the browser's extension storage
   (plain text) and asks permission only for your server's origin. See `extension/README.md`.

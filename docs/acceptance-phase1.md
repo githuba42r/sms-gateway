@@ -295,3 +295,26 @@ app version that supports sign-in approval. Hardware steps for the phone are in 
   E.164; another account cannot save the same number ("already used"). The approving phones are listed by name.
 - [ ] **375 px, dark.** No horizontal scroll on the login page, the waiting panel, the TOTP step, step 6 and the security card.
 
+
+## Conversations, Contacts, MMS and the browser extension (task 72), manual checks
+
+Conversations page
+- [ ] Open a thread over 50 messages: the newest are shown, "Load earlier" adds older ones above without moving the view.
+- [ ] Play a video or audio attachment, then send yourself a text: the playback is not interrupted when the new message arrives.
+- [ ] Open a picture in the lightbox, press Esc: focus returns to that picture's message.
+- [ ] Hide the tab for over a minute (switch tabs), come back: the page catches up (Network tab: the events stream closed while hidden and reopened).
+
+MMS (Beta)
+- [ ] Attach by button, drag-and-drop and paste: chips show progress and the carrier-limit meter; Remove works.
+- [ ] Switch to another conversation while files are staged: the draft stays with the first conversation. Closing the tab asks to confirm.
+- [ ] Send, then check the phone sends an MMS and the thread shows the attachments.
+
+Contacts page
+- [ ] Add, edit and delete a contact; with the Edit contacts permission the phone's address book follows; without it the page says so.
+- [ ] Escape in the composer with staged files asks before discarding.
+
+Browser extension (Chrome and Firefox 128 or newer)
+- [ ] Load unpacked with no manifest warnings (Firefox: about:debugging; the host permission key is `optional_host_permissions`).
+- [ ] Save an `http://` server on a public host: refused with the plain-http message. `http://192.168.x.x` and `http://localhost` are accepted.
+- [ ] Save a new server with the old token still in the field: refused until a token for the new server is entered.
+- [ ] Double click Send: one SMS. A thread over 50 messages shows the newest. A message with U+202E shows the visible marker. An MMS entry shows "[Picture message]".
