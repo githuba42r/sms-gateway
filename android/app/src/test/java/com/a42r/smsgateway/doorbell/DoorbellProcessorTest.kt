@@ -226,4 +226,31 @@ class DoorbellProcessorTest {
         assertEquals(DoorbellResult.Accepted("contacts"), p.process(mapOf("p" to str(exp, "p"), "i" to str(exp, "i"))))
         assertEquals(listOf("contacts"), actions.calls)
     }
+
+    // ---- Task 59: contacts_apply ----
+    @Test fun workActionsRouteContactsApply() {
+        var n = 0
+        WorkDoorbellActions(send = {}, sync = {}, heartbeatNow = {}, contactsApplyNow = { n++ }).requestContactsApply(); assertEquals(1, n)
+    }
+
+    @Test fun contactsApplyDispatchesDedupesAndChecksTheServer() {
+        val applies = mutableListOf<String>()
+        val proc = DoorbellProcessor(store, state, object : DoorbellActions by actions { override fun requestContactsApply() { applies += "apply" } })
+        assertEquals(DoorbellResult.Accepted("contacts_apply"), proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "contacts_apply", pushId = "ca1"))))
+        assertEquals(DoorbellResult.Ignored("duplicate"), proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "contacts_apply", pushId = "ca1"))))
+        assertEquals(DoorbellResult.Ignored("wrong_server"), proc.process(DoorbellSealer.doorbell(key, DoorbellSealer.json(type = "contacts_apply", pushId = "ca2", serverUrl = "https://evil.example.com"))))
+        assertEquals(listOf("apply"), applies)
+    }
+
+    @Test fun sharedContactsApplyVectorOpensWithTheVectorKey() {
+        val f = java.io.File("../../docs/test-vectors-contacts-apply.json").takeIf { it.exists() } ?: java.io.File("docs/test-vectors-contacts-apply.json")
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).let { (it as kotlinx.serialization.json.JsonObject)["doorbell"] as kotlinx.serialization.json.JsonArray }.single() as kotlinx.serialization.json.JsonObject
+        fun str(o: kotlinx.serialization.json.JsonObject, k: String) = (o[k] as kotlinx.serialization.json.JsonPrimitive).content
+        store.current = Pairing("devA", "auth", str(v, "push_key_b64"), "https://sms.example.com", "PEM", null)
+        val exp = v["expected"] as kotlinx.serialization.json.JsonObject
+        val applies = mutableListOf<String>()
+        val proc = DoorbellProcessor(store, state, object : DoorbellActions by actions { override fun requestContactsApply() { applies += "apply" } })
+        assertEquals(DoorbellResult.Accepted("contacts_apply"), proc.process(mapOf("p" to str(exp, "p"), "i" to str(exp, "i"))))
+        assertEquals(listOf("apply"), applies)
+    }
 }

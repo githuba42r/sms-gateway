@@ -24,6 +24,7 @@ data class HeartbeatUi(
     val lastOkMs: Long? = null,
     val contacts: ContactsStatus = ContactsStatus.Off,
     val contactsGranted: Boolean = false,
+    val contactEdits: ContactEditsStatus = ContactEditsStatus.Off,
 )
 
 /** Heartbeat settings/status for the main screen and the settings pages, and the data the setup checklist needs from the system. */
@@ -37,6 +38,7 @@ class HeartbeatViewModel @Inject constructor(
     private val contactsReader: com.a42r.smsgateway.contacts.ContactsReader,
     private val contactsStore: com.a42r.smsgateway.contacts.ContactsSyncStore,
     private val contactsCoordinator: com.a42r.smsgateway.contacts.ContactsCoordinator,
+    private val contactsApplyStore: com.a42r.smsgateway.contacts.ContactsApplyStore,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(read())
@@ -45,7 +47,9 @@ class HeartbeatViewModel @Inject constructor(
     private fun read() = HeartbeatUi(settings.intervalS, store.lastResult(), store.lastSent(), collector.local(),
         sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted(), store.lastOkMs(),
         contactsReader.canRead().let { g -> ContactsStatus.of(g, gw.permissionAsked("contacts"), contactsStore.lastResult(), contactsStore.lastOk()) },
-        contactsReader.canRead())
+        contactsReader.canRead(),
+        ContactEditsStatus.of(context.checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+            contactsReader.canRead(), contactsApplyStore.status()))
 
     /** onResume and after the user acts. A changed READ_CONTACTS state (granted or revoked in App info) starts or stops contacts sync. */
     fun refresh() { contactsCoordinator.reconcilePermission(); _ui.value = read() }

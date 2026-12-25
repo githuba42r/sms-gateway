@@ -70,7 +70,7 @@ sealed interface TokenUpdateOutcome {
 
 sealed interface HeartbeatOutcome {
     /** 2xx. The echoed values are informational only: the phone owns its interval. */
-    data class Ok(val serverTime: Long?, val serverIntervalS: Int?) : HeartbeatOutcome
+    data class Ok(val serverTime: Long?, val serverIntervalS: Int?, val contactsChangesPending: Boolean = false) : HeartbeatOutcome
     data class RateLimited(val retryAfterS: Long?) : HeartbeatOutcome
     /** 400/403/404/409/422 and other definitive client errors: do not retry. */
     data class Rejected(val http: Int) : HeartbeatOutcome
@@ -89,6 +89,23 @@ sealed interface ContactsPageOutcome {
     data class Rejected(val http: Int) : ContactsPageOutcome
     /** 5xx or network ([http] null). */
     data class RetryLater(val http: Int?) : ContactsPageOutcome
+}
+
+/** `GET /api/v1/device/contacts/changes` (Task 59). The page holds personal data: never logged. */
+sealed interface ContactChangesOutcome {
+    data class Ok(val page: com.a42r.smsgateway.contacts.ContactChangesPage) : ContactChangesOutcome
+    data class RateLimited(val retryAfterS: Long?) : ContactChangesOutcome
+    data class Rejected(val http: Int) : ContactChangesOutcome
+    data class RetryLater(val http: Int?) : ContactChangesOutcome
+}
+
+/** `POST /api/v1/device/contacts/changes/result`. */
+sealed interface ContactResultsOutcome {
+    object Ok : ContactResultsOutcome
+    data class RateLimited(val retryAfterS: Long?) : ContactResultsOutcome
+    /** 4xx (e.g. 422 `bad_results`): retrying the same body cannot help. */
+    data class Rejected(val http: Int) : ContactResultsOutcome
+    data class RetryLater(val http: Int?) : ContactResultsOutcome
 }
 
 /** One message of a `POST /api/v1/device/messages` batch (docs/api.md). Message content: never log it. */
@@ -140,6 +157,11 @@ interface GatewayApi {
     /** `POST /api/v1/device/contacts`, one page of a snapshot. Personal data: never logged. 401 throws [PairingInvalidException]. */
     suspend fun uploadContacts(syncId: String, seq: Int, final: Boolean, contacts: List<com.a42r.smsgateway.contacts.Contact>): ContactsPageOutcome
     /** `POST /api/v1/device/messages`, at most 100 items. Message content: never logged. 401 throws [PairingInvalidException]. */
+    /** `GET /api/v1/device/contacts/changes` (Task 59): the web edits waiting for this phone. 401 throws like every signed call. */
+    suspend fun fetchContactChanges(limit: Int, cursor: String?): ContactChangesOutcome = ContactChangesOutcome.RetryLater(null)
+    /** `POST /api/v1/device/contacts/changes/result`: one entry per change handled (at most 100). */
+    suspend fun postContactChangeResults(results: List<com.a42r.smsgateway.contacts.ContactChangeResult>): ContactResultsOutcome = ContactResultsOutcome.RetryLater(null)
+
     suspend fun uploadMessages(items: List<UploadItem>): MessagesOutcome
 
     /** `GET /api/v1/device/sync-cursor`. 401 throws [PairingInvalidException]. */
@@ -224,6 +246,42 @@ class OkHttpGatewayApi(
                 // Any other 409 is the server's `conflict` (another upload of this device in flight): transient, retried.
                 it.code == 409 || it.code >= 500 -> ContactsPageOutcome.RetryLater(it.code)
                 else -> ContactsPageOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    override suspend fun fetchContactChanges(limit: Int, cursor: String?): ContactChangesOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val path = CONTACT_CHANGES_PATH + "?limit=${limit.coerceIn(1, 100)}" + (cursor?.let { "&cursor=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: "")
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", path, ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext ContactChangesOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> {
+                    // Capped: an oversized answer is not the server's (a page is at most 100 changes).
+                    val text = try { it.peekBody(MAX_CHANGES_BODY + 1).string() } catch (e: Exception) { null }
+                    val page = if (text == null || text.length > MAX_CHANGES_BODY) null else com.a42r.smsgateway.contacts.ContactChangesJson.parse(text)
+                    if (page == null) ContactChangesOutcome.RetryLater(it.code) else ContactChangesOutcome.Ok(page)
+                }
+                it.code == 429 -> ContactChangesOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> ContactChangesOutcome.RetryLater(it.code)
+                else -> ContactChangesOutcome.Rejected(it.code)
+            }
+        }
+    }
+
+    override suspend fun postContactChangeResults(results: List<com.a42r.smsgateway.contacts.ContactChangeResult>): ContactResultsOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", CONTACT_RESULTS_PATH, com.a42r.smsgateway.contacts.ContactChangesJson.results(results)) }
+        catch (e: GatewayIoException) { return@withContext ContactResultsOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> ContactResultsOutcome.Ok
+                it.code == 429 -> ContactResultsOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                it.code >= 500 -> ContactResultsOutcome.RetryLater(it.code)
+                else -> ContactResultsOutcome.Rejected(it.code)
             }
         }
     }
@@ -356,7 +414,8 @@ class OkHttpGatewayApi(
                     } catch (e: Exception) { null }
                     AccountDisplay.clean(((o?.get("account") as? JsonObject)?.get("display") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content)
                         ?.let { d -> runCatching { store.updateAccountDisplay(pairing.deviceId, d) } }
-                    HeartbeatOutcome.Ok(o?.get("server_time")?.jsonPrimitive?.longOrNull, o?.get("interval_s")?.jsonPrimitive?.intOrNull)
+                    HeartbeatOutcome.Ok(o?.get("server_time")?.jsonPrimitive?.longOrNull, o?.get("interval_s")?.jsonPrimitive?.intOrNull,
+                        contactsChangesPending = (o?.get("contacts_changes_pending") as? JsonPrimitive)?.takeIf { p -> !p.isString }?.content == "true")
                 }
                 it.code == 429 -> HeartbeatOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
                 it.code >= 500 -> HeartbeatOutcome.RetryLater(it.code)
@@ -423,6 +482,9 @@ class OkHttpGatewayApi(
         const val HEARTBEAT_PATH = "/api/v1/device/heartbeat"
         const val TOKEN_PATH = "/api/v1/device/fcm-token"
         const val CONTACTS_PATH = "/api/v1/device/contacts"
+        const val CONTACT_CHANGES_PATH = "/api/v1/device/contacts/changes"
+        const val CONTACT_RESULTS_PATH = "/api/v1/device/contacts/changes/result"
+        const val MAX_CHANGES_BODY = 2_000_000L
         const val MESSAGES_PATH = "/api/v1/device/messages"
         const val SYNC_CURSOR_PATH = "/api/v1/device/sync-cursor"
         const val ACCOUNT_PATH = "/api/v1/device/account"

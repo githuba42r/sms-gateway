@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <!-- Optional: when granted, the contacts (names, numbers, labels) are uploaded to the user's own paired server only. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Optional (Task 59): when granted, contacts added, edited or deleted in the user's own web app are applied to the address book. -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 

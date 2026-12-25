@@ -123,6 +123,29 @@ object WorkScheduler {
         wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME); wm.cancelUniqueWork(ContactsWorkSpec.OBSERVER_NAME)
     }
 
+    // ---- contact edits from the web (Task 59) ----
+
+    /**
+     * Unique `contacts-apply`, expedited when the quota allows, network required, backoff. Same policy as the report flush
+     * ([ReportPolicy]): a request during a run appends exactly one follow-up, so an edit that arrives after the run's last fetch is never lost.
+     */
+    fun enqueueContactsApply(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        var failed = false
+        val states = try { wm.getWorkInfosForUniqueWork(WorkNames.CONTACTS_APPLY).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
+        val req = OneTimeWorkRequestBuilder<ContactsApplyWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        wm.enqueueUniqueWork(WorkNames.CONTACTS_APPLY, ReportPolicy.choose(states, failed), req)
+    }
+
+    /** After a 429: a delayed (not expedited) run once the server's Retry-After has passed. */
+    fun enqueueContactsApplyRetry(context: Context, afterS: Long) {
+        val req = OneTimeWorkRequestBuilder<ContactsApplyWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WorkNames.CONTACTS_APPLY_RETRY, ExistingWorkPolicy.REPLACE, req)
+    }
+
     // ---- inbound SMS (Task 17) ----
 
     /**
@@ -175,11 +198,13 @@ object WorkNames {
     const val UPLOAD_INBOUND_RETRY = "upload-inbound-retry"
     const val HISTORY_SYNC = "history-sync"
     const val HISTORY_SYNC_RETRY = "history-sync-retry"
+    const val CONTACTS_APPLY = "contacts-apply"
+    const val CONTACTS_APPLY_RETRY = "contacts-apply-retry"
     val all: List<String> = listOf(
         WorkScheduler.SEND, WorkScheduler.REPORT, WorkScheduler.TOKEN_SYNC,
         WorkScheduler.HEARTBEAT, WorkScheduler.HEARTBEAT_NOW, WorkScheduler.HEARTBEAT_RETRY,
         ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME, ContactsWorkSpec.OBSERVER_NAME,
-        UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY,
+        UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY, CONTACTS_APPLY, CONTACTS_APPLY_RETRY,
     )
 }
 

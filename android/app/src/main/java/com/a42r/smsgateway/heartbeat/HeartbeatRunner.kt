@@ -31,6 +31,8 @@ class HeartbeatRunner(
     private val now: () -> Long = { System.currentTimeMillis() },
     /** After an accepted heartbeat: refresh the cached owner account if unknown or a day old (best effort, never changes the outcome). */
     private val accountRefresh: suspend () -> Unit = {},
+    /** The heartbeat answer said web contact edits wait for this phone (Task 59): fetch them even if the doorbell was missed. */
+    private val onContactsChangesPending: () -> Unit = {},
 ) {
     /** [synced]: the token sync already ran just before (Ping and verify): its answer is reused, not repeated. */
     suspend fun run(attempt: Int, synced: TokenSyncResult? = null): RunOutcome {
@@ -55,6 +57,7 @@ class HeartbeatRunner(
             is HeartbeatOutcome.Ok -> {
                 store.saveSent(payload); out.serverTime?.let { store.saveClockSkew(it * 1000 - now()) }; record(HeartbeatResult.Kind.Ok, 200)
                 Log.i(TAG, "heartbeat ok (server echoed interval ${out.serverIntervalS}, ignored)")
+                if (out.contactsChangesPending) try { onContactsChangesPending() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "contacts apply not queued: ${e.javaClass.simpleName}") }
                 try { accountRefresh() } catch (e: CancellationException) { throw e } catch (e: Exception) { /* the row keeps what it had */ }
                 RunOutcome.Done
             }

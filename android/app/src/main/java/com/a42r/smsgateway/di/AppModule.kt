@@ -133,8 +133,16 @@ object AppModule {
         watcher = AndroidContactsWatcher(c) { self.get().onContactsChanged() }, store = cs)
     @Provides @Singleton fun contactsUploader(api: GatewayApi, reader: ContactsReader, cs: ContactsSyncStore, coordinator: dagger.Lazy<ContactsCoordinator>) =
         ContactsUploader(api, reader, cs, onPermissionLost = { coordinator.get().onPermissionLost() })
+    // ---- contact edits from the web (Task 59) ----
+    @Provides @Singleton fun contactsBook(@ApplicationContext c: Context): com.a42r.smsgateway.contacts.ContactsBook = com.a42r.smsgateway.contacts.AndroidContactsBook(c)
+    @Provides @Singleton fun contactsApplyStore(@ApplicationContext c: Context) = com.a42r.smsgateway.contacts.ContactsApplyStore(PrefsKv(c, "gw_state"))
+    @Provides @Singleton fun contactsApplyRunner(api: GatewayApi, book: com.a42r.smsgateway.contacts.ContactsBook, store: com.a42r.smsgateway.contacts.ContactsApplyStore,
+                                                 coordinator: dagger.Lazy<ContactsCoordinator>) =
+        com.a42r.smsgateway.contacts.ContactsApplyRunner(api, book, store, afterApply = { coordinator.get().syncNow() })      // syncNow is a no-op without READ_CONTACTS
+    @Provides @Singleton fun contactsApplyTrigger(@ApplicationContext c: Context, store: com.a42r.smsgateway.contacts.ContactsApplyStore, ps: PairingStore) =
+        com.a42r.smsgateway.contacts.ContactsApplyTrigger(store, { runCatching { ps.load() != null }.getOrDefault(false) }, { WorkScheduler.enqueueContactsApply(c) })
     @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>, contacts: dagger.Lazy<ContactsCoordinator>,
-                 inbound: dagger.Lazy<InboundCoordinator>) =
+                 inbound: dagger.Lazy<InboundCoordinator>, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>) =
         DoorbellProcessor(store, state, WorkDoorbellActions(
             send = { WorkScheduler.enqueueSend(c) },
             sync = { inbound.get().onDoorbellSync() },
@@ -142,6 +150,7 @@ object AppModule {
             // Local wipe only (milliseconds): the FCM token deletion and the work cancel run in the background (appScope).
             unpairNow = { id -> kotlinx.coroutines.runBlocking { repo.get().removedByServer(id) } },
             contactsNow = { contacts.get().onDoorbell() },
+            contactsApplyNow = { applyTrigger.get().request() },
         ))
     @Provides @Singleton fun deviceSources(@ApplicationContext c: Context): DeviceSources = AndroidDeviceSources(c)
     @Provides @Singleton fun heartbeatSettings(@ApplicationContext c: Context) =
@@ -151,8 +160,9 @@ object AppModule {
         HeartbeatCollector(src, sims) { settings.intervalS }
     @Provides @Singleton fun accountSync(api: GatewayApi, store: PairingStore) = com.a42r.smsgateway.pairing.AccountSync(api, store)
     @Provides @Singleton fun heartbeatRunner(collector: HeartbeatCollector, store: HeartbeatStore, api: GatewayApi, sync: FcmTokenSync, reporter: JobReporter,
-                                             account: com.a42r.smsgateway.pairing.AccountSync) =
-        HeartbeatRunner({ sync.sync() }, { reporter.flush() }, api, collector, store, accountRefresh = { account.refreshIfStale() })
+                                             account: com.a42r.smsgateway.pairing.AccountSync, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>) =
+        HeartbeatRunner({ sync.sync() }, { reporter.flush() }, api, collector, store, accountRefresh = { account.refreshIfStale() },
+            onContactsChangesPending = { applyTrigger.get().request() })
     @Provides @Singleton fun tokenSync(boot: FirebaseBootstrap, store: PairingStore, api: GatewayApi, state: GatewayState) = FcmTokenSync(boot, store, api, state)
 
     // ---- inbound SMS (Task 17) ----

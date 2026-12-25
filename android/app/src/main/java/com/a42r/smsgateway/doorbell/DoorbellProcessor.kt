@@ -15,6 +15,8 @@ interface DoorbellActions {
     fun requestPing()      // Task 18
     /** The `contacts` doorbell (web "Sync contacts"): upload a fresh snapshot if READ_CONTACTS is granted. */
     fun requestContacts()
+    /** The `contacts_apply` doorbell (Task 59): fetch and apply the contact edits made in the web app. */
+    fun requestContactsApply() {}
     /** The owner removed this phone from the server: wipe the local pairing if [deviceId] is still the paired device. */
     fun unpair(deviceId: String)
 }
@@ -55,6 +57,7 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
                 "sync" -> actions.requestSync()
                 "ping" -> actions.requestPing()
                 "contacts" -> actions.requestContacts()
+                "contacts_apply" -> actions.requestContactsApply()
             }
         } catch (e: Exception) { return drop("enqueue_failed") }
         state.markSeen(bell.pushId)
