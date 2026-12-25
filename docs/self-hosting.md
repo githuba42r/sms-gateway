@@ -154,6 +154,11 @@ browsers must reach `PUBLIC_URL`. Websockets are **not** needed; plain HTTP/1.1 
 use Server-Sent Events on **one** path, `GET /api/v1/events`, which the proxy must pass through unbuffered and uncompressed (see
 *Live updates* below; both full configs contain the block).
 
+- **Browser extension sign-in** (`docs/api.md#extension-oauth`): pass `/oauth/authorize` and `/oauth/token` through unchanged
+  like every other path (no auth wall, no caching, no rewriting). The extension signs every API request over the request target
+  exactly as it sent it (still percent-encoded), so the proxy must not decode, re-encode or normalise the path or query
+  (`proxy_pass http://127.0.0.1:8080;` without a URI part in nginx, plain `reverse_proxy` in Caddy, both as in the full examples
+  below), and must pass the `X-Key-Timestamp`, `X-Key-Signature` and `Origin` request headers.
 - Set `TRUST_PROXY=true` **only** when a proxy you control is the sole way to reach the server and it overwrites
   `X-Forwarded-For` and `X-Forwarded-Proto` (the server trusts exactly one hop). With it, rate limits and logs see the
   real client IP. If the port is reachable directly or the proxy appends client-supplied headers, leave it `false`,
