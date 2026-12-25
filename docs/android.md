@@ -636,3 +636,11 @@ MMS sending Beta back off.
 5. If the pair screen says "This phone's pairing was reset", the encrypted pairing could not be read any more: remove the old device
    in the web UI and pair again. If it says secure storage "cannot be opened right now", wait a minute and reopen the app (nothing
    was deleted).
+
+## Phone sign-in (approve sign-ins on this phone)
+
+The server side is documented in [api.md, Phone sign-in](api.md#phone-sign-in) (the `auth` / `auth_resolved` doorbells, the
+device routes `GET /api/v1/device/auth/pending`, `GET /api/v1/device/auth/{request_id}` and the signed
+`POST /api/v1/device/auth/{request_id}/decision`, and the heartbeat capability `phone_auth`); the contract vectors are
+[test-vectors-phone-auth.json](test-vectors-phone-auth.json) and the design is
+[2026-12-25-phone-auth-design.md](superpowers/specs/2026-12-25-phone-auth-design.md) §5.

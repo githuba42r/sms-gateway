@@ -270,3 +270,28 @@ Prerequisites: the phone is paired (previous section) and the server's Push wiza
 - [ ] **Offline.** Airplane mode, send via curl, turn airplane mode off: the queued job is delivered within a minute of FCM returning, or ends `expired` after the server TTL; never duplicated.
 - [ ] **Unpaired / revoked.** Remove the device in the web UI, then send: the server answers 409 `no_connected_device` (and the Send button on the web is disabled with an explanation). If you disable your user while the phone is paired the next pull gets 401 and the Paired screen shows "The server no longer accepts this phone (401). Re-pair it."
 - [ ] **Known gap.** If Google rotates the phone's FCM token (reinstall, clear data) the new token is kept on the phone only: the server has no endpoint to update it yet, so re-pair the phone if doorbells stop arriving.
+
+## Phone sign-in (web side), manual checks
+
+Server: phone sign-in switched on under Settings, Authentication, step 6 (needs push). A user with a paired phone running an
+app version that supports sign-in approval. Hardware steps for the phone are in the design spec §11.
+
+- [ ] **Admin step 6.** With push not configured the switch is disabled and a note links to Push messaging. With push: tick
+  *Offer phone sign-in on the login page*, Save: "Saved", the status says on, the four counts show numbers only.
+- [ ] **Login tabs.** `/login` opens on **Phone** (a full-width segmented control). **Password** holds username/password, the
+  two-factor step and the Google button. Arrow keys move between the tabs, Home/End jump, a click focuses the first field.
+  With JavaScript off the page shows the password form exactly as before. With phone sign-in off there are no tabs.
+- [ ] **Happy path.** Type the account email, *Send to my phone*: "Sign-in pending", a large 2-digit number, "Expires in 1:59"
+  counting down, *Resend to my phone* disabled for 30 s. Approve on the phone with the same number: the browser lands on `/`.
+- [ ] **Refusals.** Pick a wrong number on the phone: "The sign-in was refused on your phone." with *Start again*. Three
+  refusals within an hour: phone sign-in is paused for an hour (audit `auth.phone.suspended`, an email when SMTP is set up);
+  password sign-in still works.
+- [ ] **Expiry.** Do nothing for 2 minutes: "The request expired. Start again."; *Start again* works.
+- [ ] **Two-factor.** On an account with two-factor, approve with the fingerprint setting off: the browser asks for the
+  authenticator code (or a recovery code), then signs in. With the fingerprint used, no code is asked.
+- [ ] **No enumeration.** An unknown email, an unknown number and a known account without an approving phone look identical
+  (same panel, same timing, nothing rings).
+- [ ] **Account security.** *Phone sign-in* card: save a mobile number (password, plus the code with two-factor), it shows in
+  E.164; another account cannot save the same number ("already used"). The approving phones are listed by name.
+- [ ] **375 px, dark.** No horizontal scroll on the login page, the waiting panel, the TOTP step, step 6 and the security card.
+
