@@ -12,13 +12,14 @@ from flask import Blueprint, g, jsonify, make_response, request, session
 from ..db.repos import Conflict
 from ..deviceauth import failure_limiter, require_device
 from ..identity import verify_password
-from ..phoneauth import LABEL_RE, REQUEST_TTL_S, PhoneAuthError, PhoneAuthService
+from ..phoneauth import APPROVED_WINDOW_S, CODE_WINDOW_S, LABEL_RE, REQUEST_TTL_S, PhoneAuthError, PhoneAuthService
 from ..ratelimit import client_key, rate_limit
 from .admin import (Services, _public, abort_json, enforce_csrf, forbid_admin, resolve_principal,
                     start_session)
 
 SECRET_HEADER = "X-Login-Secret"
-COOKIE_TTL_S = 180
+COOKIE_TTL_S = REQUEST_TTL_S + APPROVED_WINDOW_S      # 180 s: start -> approval -> complete; the TOTP answer re-issues it
+CODE_COOKIE_TTL_S = CODE_WINDOW_S                    # for the code window (review M2: a slow correct code must not get 403)
 
 
 def binding_cookie_name(public_url: str) -> str:
@@ -43,8 +44,8 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         if not svc.enabled():
             abort_json(404, "phone_signin_disabled")
 
-    def _set_cookie(resp, value):
-        resp.set_cookie(cookie, value, max_age=COOKIE_TTL_S, path="/", secure=secure, httponly=True, samesite="Strict")
+    def _set_cookie(resp, value, max_age=COOKIE_TTL_S):
+        resp.set_cookie(cookie, value, max_age=max_age, path="/", secure=secure, httponly=True, samesite="Strict")
 
     def _clear_cookie(resp):
         resp.delete_cookie(cookie, path="/", secure=secure, httponly=True, samesite="Strict")
@@ -122,7 +123,10 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         except PhoneAuthError as e:
             return _err(e)
         if res.kind == "totp":
-            return jsonify(res.body)
+            resp = make_response(jsonify(res.body))
+            if request.cookies.get(cookie):          # web only (the binding was just checked): live through the code step
+                _set_cookie(resp, request.cookies[cookie], CODE_COOKIE_TTL_S)
+            return resp
         if res.kind == "token":
             return jsonify(res.body)
         csrf = start_session(res.account)

@@ -920,7 +920,8 @@ Password sign-in is not affected.
 **Browser binding.** `start` returns `poll_secret` (256 bits); send it in the `X-Login-Secret` header on every later call.
 It is never accepted from the URL (a query-string copy is ignored). For `client=web`, `start` also sets the binding cookie
 `__Host-smsgw_plogin` (`smsgw_plogin` when `PUBLIC_URL` is plain http; HttpOnly, `SameSite=Strict`, `Path=/`, 180 s), which
-`complete` and `cancel` require (`403 binding_mismatch`). Only SHA-256 hashes of both are stored.
+`complete` and `cancel` require (`403 binding_mismatch`). The `totp_required` answer of `complete` re-issues it for the
+300 s code window, so a slow but correct code is still accepted. Only SHA-256 hashes of both are stored.
 
 ### `GET /api/v1/auth/methods`
 
