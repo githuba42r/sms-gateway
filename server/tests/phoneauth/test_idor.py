@@ -8,7 +8,10 @@ from .conftest import EMAIL, PhoneWorld
 
 ROUTES = ["/api/v1/auth/phone/<request_id>/status", "/api/v1/auth/phone/<request_id>/resend",
           "/api/v1/auth/phone/<request_id>/cancel", "/api/v1/auth/phone/<request_id>/complete",
-          "/api/v1/device/auth/<request_id>", "/api/v1/device/auth/<request_id>/decision"]
+          "/api/v1/device/auth/<request_id>", "/api/v1/device/auth/<request_id>/decision",
+          # the extension's phone grant (same service, client kind oauth): its cross-account matrix is
+          # tests/oauth/test_phone_grant.py::test_alice_cannot_touch_bobs_extension_request
+          "/oauth/phone/<request_id>/status", "/oauth/phone/<request_id>/cancel", "/oauth/phone/<request_id>/complete"]
 
 
 def test_alice_cannot_touch_bobs_request(pw):

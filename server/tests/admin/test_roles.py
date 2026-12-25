@@ -30,6 +30,9 @@ ROUTES = {
     # extension OAuth: the token endpoint is public (code + PKCE + key proof); authorize handles its own session and refuses an
     # administrator with a 403 page (tests/oauth/test_authorize.py::test_admin_is_refused), so it is not a redirecting user page
     ("GET", "/oauth/authorize"): "public", ("POST", "/oauth/authorize"): "public", ("POST", "/oauth/token"): "public",
+    # the extension's phone grant (spec §9.1): the phone sign-in with client kind oauth; the poll secret is the credential
+    ("POST", "/oauth/phone/start"): "public", ("GET", "/oauth/phone/<request_id>/status"): "public",
+    ("POST", "/oauth/phone/<request_id>/cancel"): "public", ("POST", "/oauth/phone/<request_id>/complete"): "public",
     # ---- device (signature auth) ----
     ("POST", "/api/v1/device/register"): "public", ("GET", "/api/v1/device/bootstrap"): "public",
     ("PUT", "/api/v1/device/fcm-token"): "device",

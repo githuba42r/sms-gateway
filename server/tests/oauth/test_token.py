@@ -32,7 +32,7 @@ def test_happy_path(w, ext, caplog):
     assert row.device_id is None and not row.revoked and row.account_id == w.acct.id
     acts = {e["action"]: e for e in _audit(w)}
     assert {"oauth.authorize", "oauth.token.issue", "token.bound"} <= set(acts)
-    assert acts["oauth.token.issue"]["detail"] == f"key={ext.thumb[:8]}" and acts["oauth.token.issue"]["target_id"] == b["token_id"]
+    assert acts["oauth.token.issue"]["detail"] == f"key={ext.thumb[:8]} via=browser" and acts["oauth.token.issue"]["target_id"] == b["token_id"]
     dump = json.dumps(_audit(w)) + caplog.text
     for secret in (code, b["access_token"], ext.verifier, ext.pub, ext.state):
         assert secret not in dump

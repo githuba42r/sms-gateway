@@ -6,8 +6,13 @@ resolve to exactly one active local user account with at least one *ringable* ph
 ``auth`` doorbell (on a background executor, never inside the HTTP request) carrying the request, the correct number and a
 single-use per-device ``state``; the phone shows three numbers and posts a signed decision. The first decision wins (CAS),
 the other phones get ``auth_resolved``. The browser polls ``status`` with its poll secret and finally calls ``complete``,
-which creates the session, or asks for the TOTP code first (approval with ``uv=false``). The browser extension never uses this
-flow directly: its token comes only from OAuth (``smsgw/oauth.py``), whose /login step may itself be a phone approval.
+which creates the session, or asks for the TOTP code first (approval with ``uv=false``).
+
+The same machinery serves a second client kind, ``oauth`` (docs/superpowers/specs/2026-12-26-extension-oauth-design.md §9.1):
+the browser extension's ``/oauth/phone/*`` routes start a request that also carries the PKCE challenge and the key thumbprint,
+and its ``complete`` yields a one-time OAuth authorization code (``smsgw/oauth.py``) instead of a session. Every step takes the
+expected client: a request of one kind is ``not_found`` on the other kind's routes. The phone sees such a request as
+``client: "extension"`` with the extension's label. Audit actions of an ``oauth`` request are ``oauth.phone.*``.
 
 Logging rule: request ids are truncated to 8 characters; the identifier, number, state, mobile, IP, user agent and tokens
 are never logged. The audit log holds metadata only.
@@ -51,6 +56,13 @@ CAP = "phone_auth"               # heartbeat capability: "Approve sign-ins on th
 LABEL_RE = re.compile(r"^[A-Za-z0-9 ._()-]{1,40}$")
 _B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 TERMINAL = ("completed", "denied", "expired", "cancelled", "superseded")
+CLIENTS = ("web", "oauth")
+# what the phone is told about the requester (the Android app knows ``web`` and ``extension``)
+_DEVICE_CLIENT = {"web": "web", "oauth": "extension"}
+
+
+def audit_prefix(client: str) -> str:
+    return "oauth.phone." if client == "oauth" else "auth.phone."
 
 
 class PhoneAuthError(Exception):
@@ -68,9 +80,10 @@ class Identifier:
 
 @dataclass(frozen=True)
 class Completion:
-    kind: str                         # session | totp
+    kind: str                         # session | totp (session: the request is completed; web makes a session, oauth a code)
     account: Optional[Account] = None
     body: Optional[dict] = None
+    request: Optional[LoginRequest] = None
 
 
 def sha256_hex(v: str) -> str:
@@ -249,8 +262,11 @@ class PhoneAuthService:
 
     # ---- start ----
     def start(self, ident: Identifier, client: str, label: Optional[str], ip: str,
-              ua: Optional[str]) -> tuple[dict, Optional[str]]:
-        """Returns (response body, binding cookie value for web). The response is identical for phantoms."""
+              ua: Optional[str], grant: Optional[tuple[str, str]] = None) -> tuple[dict, Optional[str]]:
+        """Returns (response body, binding cookie value for web). The response is identical for phantoms. ``grant`` is
+        ``(code_challenge, key_thumbprint)`` for client ``oauth`` (validated by the caller) and None for web."""
+        if client not in CLIENTS or (grant is None) != (client != "oauth"):
+            raise ValueError("client")
         now = int(self._now())
         if self._r.login_requests.count_pending(now) >= MAX_PENDING:
             raise PhoneAuthError(429, "rate_limited", retry_after=REQUEST_TTL_S)
@@ -265,7 +281,8 @@ class PhoneAuthService:
                            poll_secret_hash=sha256_hex(poll_secret), binding_hash=sha256_hex(binding) if binding else None,
                            number=number, via=ident.via, status="pending", requester_ip=ip[:45],
                            requester_ua=(ua_summary(ua) or "")[:80] or None, rings=1, last_ring_ts=now,
-                           created_ts=now, expires_ts=now + REQUEST_TTL_S, ident_bidx=ident.bucket)
+                           created_ts=now, expires_ts=now + REQUEST_TTL_S, ident_bidx=ident.bucket,
+                           code_challenge=grant[0] if grant else None, key_thumbprint=grant[1] if grant else None)
         targets = []
         if not devices:     # a phantom does a throwaway target encryption too (review L1: narrows the timing gap)
             self._crypto.encrypt(secrets.token_urlsafe(16).encode(), self._aad(rid, "0" * 32, "st"))
@@ -284,16 +301,22 @@ class PhoneAuthService:
         if real:
             self._submit(self._ring_auth, rid, [(t.device_id, self._auth_fields(req, t)) for t in targets])
             log.info("phoneauth: rid=%s started targets=%d", rid[:8], len(targets))
+        if client == "oauth":       # phantom or real alike (the same write either way); ids only, never the identifier
+            self._audit.record(req.account_id, "oauth.phone.start", "login_request", rid[:8], f"via={ident.via}")
         body = {"request_id": rid, "number_to_match": number, "expires_in": REQUEST_TTL_S,
                 "poll_secret": poll_secret, "poll_interval_ms": POLL_INTERVAL_MS}
         return body, binding
 
     # ---- browser side ----
-    def _by_secret(self, rid: str, secret: Optional[str]) -> LoginRequest:
+    def _by_secret(self, rid: str, secret: Optional[str], client: str) -> LoginRequest:
+        """The request with this id and poll secret, of the client kind the route serves (else ``not_found``: a web request
+        is never completed by the extension's routes, nor an extension request by the web's)."""
         if not isinstance(rid, str) or not (16 <= len(rid) <= 32) or not _B64URL.match(rid):
             raise PhoneAuthError(404, "not_found")
         req = self._r.login_requests.get(rid)
         if req is None or not isinstance(secret, str) or not _eq(sha256_hex(secret), req.poll_secret_hash):
+            raise PhoneAuthError(404, "not_found")
+        if req.client != client:
             raise PhoneAuthError(404, "not_found")
         return req
 
@@ -324,11 +347,12 @@ class PhoneAuthService:
             return max(0, req.expires_ts - now)
         return max(0, (req.last_ring_ts or 0) + RESEND_COOLDOWN_S - now)
 
-    def status(self, rid: str, secret: Optional[str], gate: Optional[Callable[[LoginRequest], None]] = None) -> dict:
+    def status(self, rid: str, secret: Optional[str], gate: Optional[Callable[[LoginRequest], None]] = None,
+               client: str = "web") -> dict:
         """``gate(req)`` runs once the id and poll secret check out (the per-request rate limit: an attacker-chosen id must
         not create limiter keys, review L2; and the binding cookie refresh)."""
         now = int(self._now())
-        req = self._by_secret(rid, secret)
+        req = self._by_secret(rid, secret, client)
         if gate is not None:
             gate(req)
         req = self._settle(req, now)
@@ -341,9 +365,9 @@ class PhoneAuthService:
         return {"status": req.status, "expires_in": max(0, left) if req.status not in TERMINAL else 0,
                 "resend_in": self._resend_in(req, now)}
 
-    def resend(self, rid: str, secret: Optional[str]) -> dict:
+    def resend(self, rid: str, secret: Optional[str], client: str = "web") -> dict:
         now = int(self._now())
-        req = self._settle(self._by_secret(rid, secret), now)
+        req = self._settle(self._by_secret(rid, secret, client), now)
         if req.status != "pending":
             raise PhoneAuthError(409, "not_pending")
         over_cap = False
@@ -357,8 +381,8 @@ class PhoneAuthService:
             self._submit(self._ring_auth, rid, [(t.device_id, self._auth_fields(req, t)) for t in targets])
         return {"resend_in": RESEND_COOLDOWN_S}
 
-    def cancel(self, rid: str, secret: Optional[str], binding: Optional[str]) -> dict:
-        req = self._by_secret(rid, secret)
+    def cancel(self, rid: str, secret: Optional[str], binding: Optional[str], client: str = "web") -> dict:
+        req = self._by_secret(rid, secret, client)
         self._check_binding(req, binding)
         if self._r.login_requests.transition(rid, ("pending",), "cancelled") and req.account_id is not None:
             self._submit(self._ring_resolved, rid, [t.device_id for t in self._r.login_requests.targets(rid)])
@@ -368,9 +392,11 @@ class PhoneAuthService:
         return {"totp_required": True, "email_recovery": bool(self._mail.configured()),
                 "challenge": self._tf.issue_challenge(acct)}
 
-    def complete(self, rid: str, secret: Optional[str], binding: Optional[str], body: dict) -> Completion:
+    def complete(self, rid: str, secret: Optional[str], binding: Optional[str], body: dict,
+                 client: str = "web") -> Completion:
+        """``session``: the request is now ``completed`` (the caller makes the web session or, for ``oauth``, the code)."""
         now = int(self._now())
-        req = self._by_secret(rid, secret)
+        req = self._by_secret(rid, secret, client)
         self._check_binding(req, binding)
         req = self._settle(req, now)
         if req.status == "expired":
@@ -390,6 +416,9 @@ class PhoneAuthService:
                 return Completion("totp", acct, self._totp_step(acct))
             if not self._r.login_requests.transition(rid, ("approved",), "completed", completed_ts=now):
                 raise PhoneAuthError(409, "not_approved")
+        elif not acct.totp_enabled:   # awaiting_code, but two-factor was turned off since (the emailed recovery link)
+            if not self._r.login_requests.transition(rid, ("awaiting_code",), "completed", completed_ts=now):
+                raise PhoneAuthError(409, "not_approved")
         else:   # awaiting_code (§2.4)
             code, rec = body.get("code"), body.get("recovery_code")
             if not (isinstance(code, str) and code.strip()) and not (isinstance(rec, str) and rec.strip()):
@@ -402,10 +431,10 @@ class PhoneAuthService:
                 raise PhoneAuthError(409, "not_approved")
             if res.via == "recovery":
                 remaining = res.remaining
-        self._audit.record(acct.id, "auth.phone.complete", "login_request", rid[:8], f"client={req.client}")
+        self._audit.record(acct.id, audit_prefix(req.client) + "complete", "login_request", rid[:8], f"client={req.client}")
         log.info("phoneauth: rid=%s completed client=%s", rid[:8], req.client)
         extra = {"recovery_codes_remaining": remaining} if remaining is not None else {}
-        return Completion("session", acct, extra)
+        return Completion("session", acct, extra, req)
 
     # ---- device side (§3.2) ----
     def _target_for(self, device: Device, rid: str) -> tuple[LoginRequest, LoginTarget]:
@@ -419,7 +448,8 @@ class PhoneAuthService:
 
     def _view(self, req: LoginRequest, t: LoginTarget) -> dict:
         live = req.status == "pending" and not t.used
-        return {"request_id": req.id, "status": req.status, "client": req.client, "label": req.label,
+        return {"request_id": req.id, "status": req.status, "client": _DEVICE_CLIENT.get(req.client, req.client),
+                "label": req.label,
                 "requester": {"ip": req.requester_ip, "ua": req.requester_ua}, "ts": req.created_ts,
                 "exp": req.expires_ts, "account_id": req.account_id, "n": req.number,
                 "st": self._target_state(t) if live else None, "m": self._target_mobile(t),
@@ -492,7 +522,7 @@ class PhoneAuthService:
                                                    decided_device_id=device.id, decided_ts=now)
         if not ok:
             raise PhoneAuthError(409, "already_decided")
-        self._audit.record(req.account_id, "auth.phone." + ("approve" if outcome == "approved" else "deny"),
+        self._audit.record(req.account_id, audit_prefix(req.client) + ("approve" if outcome == "approved" else "deny"),
                            "login_request", rid[:8], f"device={device.id[:8]}" + (f" reason={reason}" if reason else ""))
         log.info("phoneauth: rid=%s decision=%s", rid[:8], outcome if not reason else f"{outcome}:{reason}")
         others = [x.device_id for x in self._r.login_requests.targets(rid) if x.device_id != device.id]
@@ -569,4 +599,5 @@ class PhoneAuthService:
                 "users_with_sim_number": len(with_sim & ids), "users_with_approving_phone": len(approving & ids)}
 
 
-__all__ = ["PhoneAuthService", "PhoneAuthError", "Identifier", "Completion", "LABEL_RE", "ua_summary", "Conflict"]
+__all__ = ["PhoneAuthService", "PhoneAuthError", "Identifier", "Completion", "LABEL_RE", "ua_summary", "Conflict", "CLIENTS",
+           "audit_prefix"]

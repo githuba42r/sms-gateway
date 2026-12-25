@@ -471,6 +471,10 @@ login_requests = Table(
     Column("code_deadline_ts", BigInteger),
     Column("decided_device_id", _ID),
     Column("ident_bidx", String(64)),
+    # extension OAuth phone grant (0022, extension-oauth spec §9.1): client ``oauth`` rows carry the PKCE challenge and the key
+    # thumbprint the authorization code issued by ``complete`` is bound to (both public values, never the verifier or the key)
+    Column("code_challenge", String(43)),
+    Column("key_thumbprint", String(43)),
     Index("ix_login_requests_account_status", "account_id", "status"),
     Index("ix_login_requests_ident_status", "ident_bidx", "status"),
     Index("ix_login_requests_status_expires", "status", "expires_ts"),

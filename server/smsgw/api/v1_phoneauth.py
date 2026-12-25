@@ -32,23 +32,73 @@ def binding_cookie_name(public_url: str) -> str:
     return "__Host-smsgw_plogin" if public_url.lower().startswith("https://") else "smsgw_plogin"
 
 
+# ---- the steps shared by the web routes below and the extension's /oauth/phone/* routes (api/oauth.py, spec 2026-12-26 §9.1):
+# one copy of the rate limits, the identifier parsing and the error mapping, whatever the client kind ----
+
+def phone_error(e: PhoneAuthError):
+    resp = make_response(jsonify(error=e.code), e.status)
+    if e.retry_after:
+        resp.headers["Retry-After"] = str(e.retry_after)
+    return resp
+
+
+def login_secret():
+    return request.headers.get(SECRET_HEADER)         # a query-string copy is ignored on purpose (D11)
+
+
+def require_phone_signin(svc: PhoneAuthService) -> None:
+    if not svc.enabled():
+        abort_json(404, "phone_signin_disabled")
+
+
+def start_limits(services: Services) -> None:
+    ip = client_key()
+    rate_limit(services, f"pa:start:ip:{ip}", 10, 60)
+    rate_limit(services, f"pa:start:iph:{ip}", 60, 3600)
+
+
+def start_request(services: Services, svc: PhoneAuthService, client: str, identifier, label=None, grant=None):
+    """Parses the identifier, applies its per-identifier limit (shared by every client kind) and starts the request.
+    -> (body, binding). Raises PhoneAuthError."""
+    ident = svc.parse_identifier(identifier)
+    rate_limit(services, f"pa:start:id:{ident.bucket}", 5, 900)
+    return svc.start(ident, client, label, request.remote_addr or "?", request.headers.get("User-Agent"), grant=grant)
+
+
+def status_request(services: Services, svc: PhoneAuthService, request_id, client: str):
+    """-> (body, the request once its id and secret checked out, else None). Raises PhoneAuthError."""
+    rate_limit(services, f"pa:status:ip:{client_key()}", 240, 60)
+    seen = []
+
+    def gate(req):
+        rate_limit(services, f"pa:status:req:{req.id}", 60, 60)
+        seen.append(req)
+    body = svc.status(request_id, login_secret(), gate=gate, client=client)
+    return body, (seen[0] if seen else None)
+
+
+def complete_limits(services: Services):
+    """The complete step's limit and JSON-only rule; returns the 415 response or None."""
+    rate_limit(services, f"pa:complete:ip:{client_key()}", 10, 60)
+    if not request.is_json:
+        return jsonify(error="unsupported_media_type"), 415      # forces a CORS preflight (login CSRF, §7)
+    return None
+
+
+def json_body() -> dict:
+    b = request.get_json(silent=True)
+    return b if isinstance(b, dict) else {}
+
+
 def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_ready=lambda: False) -> Blueprint:
     bp = Blueprint("v1_phoneauth", __name__)
     cookie = binding_cookie_name(services.settings.public_url)
     secure = services.settings.public_url.lower().startswith("https://")
 
-    def _err(e: PhoneAuthError):
-        resp = make_response(jsonify(error=e.code), e.status)
-        if e.retry_after:
-            resp.headers["Retry-After"] = str(e.retry_after)
-        return resp
-
-    def _secret():
-        return request.headers.get(SECRET_HEADER)         # a query-string copy is ignored on purpose (D11)
+    _err, _secret = phone_error, login_secret
 
     def _require_enabled():
-        if not svc.enabled():
-            abort_json(404, "phone_signin_disabled")
+        require_phone_signin(svc)
 
     def _set_cookie(resp, value, max_age=COOKIE_TTL_S):
         resp.set_cookie(cookie, value, max_age=max_age, path="/", secure=secure, httponly=True, samesite="Strict")
@@ -66,21 +116,15 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         _require_enabled()
         if not services.accounts.has_admin():
             return jsonify(error="setup_required"), 409
-        ip = client_key()
-        rate_limit(services, f"pa:start:ip:{ip}", 10, 60)
-        rate_limit(services, f"pa:start:iph:{ip}", 60, 3600)
-        b = request.get_json(silent=True)
-        b = b if isinstance(b, dict) else {}
+        start_limits(services)
+        b = json_body()
         client, label = b.get("client"), b.get("label")
         if client != "web":      # the extension signs in by OAuth only (spec 2026-12-26 §6.2 as amended)
             return jsonify(error="bad_client"), 422
         if label is not None:        # a label was the extension's text for the phone screen; web shows none
             return jsonify(error="bad_label"), 422
         try:
-            ident = svc.parse_identifier(b.get("identifier"))
-            rate_limit(services, f"pa:start:id:{ident.bucket}", 5, 900)
-            body, binding = svc.start(ident, client, label, request.remote_addr or "?",
-                                      request.headers.get("User-Agent"))
+            body, binding = start_request(services, svc, client, b.get("identifier"))
         except PhoneAuthError as e:
             return _err(e)
         resp = make_response(jsonify(body))
@@ -91,19 +135,13 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
     @bp.get("/api/v1/auth/phone/<request_id>/status")
     def status(request_id):
         _require_enabled()
-        rate_limit(services, f"pa:status:ip:{client_key()}", 240, 60)
-        seen = []
-
-        def gate(req):
-            rate_limit(services, f"pa:status:req:{req.id}", 60, 60)
-            seen.append(req)
         try:
-            body = svc.status(request_id, _secret(), gate=gate)
+            body, req = status_request(services, svc, request_id, "web")
         except PhoneAuthError as e:
             return _err(e)
         resp = make_response(jsonify(body))
         binding = request.cookies.get(cookie)
-        if body["status"] not in TERMINAL and seen and seen[0].client == "web" and svc.binding_matches(seen[0], binding):
+        if body["status"] not in TERMINAL and req is not None and svc.binding_matches(req, binding):
             _set_cookie(resp, binding, CODE_COOKIE_TTL_S if body["status"] == "awaiting_code" else COOKIE_TTL_S)
         return resp
 
@@ -128,13 +166,10 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
     @bp.post("/api/v1/auth/phone/<request_id>/complete")
     def complete(request_id):
         _require_enabled()
-        rate_limit(services, f"pa:complete:ip:{client_key()}", 10, 60)
-        if not request.is_json:
-            return jsonify(error="unsupported_media_type"), 415      # forces a CORS preflight (login CSRF, §7)
-        b = request.get_json(silent=True)
-        b = b if isinstance(b, dict) else {}
+        if (bad := complete_limits(services)) is not None:
+            return bad
         try:
-            res = svc.complete(request_id, _secret(), request.cookies.get(cookie), b)
+            res = svc.complete(request_id, _secret(), request.cookies.get(cookie), json_body())
         except PhoneAuthError as e:
             return _err(e)
         if res.kind == "totp":
@@ -255,4 +290,5 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
     return bp
 
 
-__all__ = ["make_phoneauth_blueprint", "binding_cookie_name", "SECRET_HEADER", "REQUEST_TTL_S"]
+__all__ = ["make_phoneauth_blueprint", "binding_cookie_name", "SECRET_HEADER", "REQUEST_TTL_S", "phone_error", "login_secret",
+           "require_phone_signin", "start_limits", "start_request", "status_request", "complete_limits", "json_body"]

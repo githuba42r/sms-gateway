@@ -111,7 +111,9 @@ def test_matrix_covers_every_id_route(world):
         # phone sign-in: the cross-account matrix for these is tests/phoneauth/test_idor.py
         "/api/v1/auth/phone/<request_id>/status", "/api/v1/auth/phone/<request_id>/resend",
         "/api/v1/auth/phone/<request_id>/cancel", "/api/v1/auth/phone/<request_id>/complete",
-        "/api/v1/device/auth/<request_id>", "/api/v1/device/auth/<request_id>/decision"}
+        "/api/v1/device/auth/<request_id>", "/api/v1/device/auth/<request_id>/decision",
+        # the extension's phone grant: tests/oauth/test_phone_grant.py::test_alice_cannot_touch_bobs_extension_request
+        "/oauth/phone/<request_id>/status", "/oauth/phone/<request_id>/cancel", "/oauth/phone/<request_id>/complete"}
     rules = {r.rule for r in world.app.url_map.iter_rules() if "<" in r.rule and not _OTHER.match(r.rule)
              and not r.rule.startswith("/static")}
     assert rules - covered == set(), "add these routes to the IDOR matrix"

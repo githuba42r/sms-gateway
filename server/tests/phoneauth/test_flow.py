@@ -395,3 +395,16 @@ def test_purge_after_24h(pw):
     pw.clock.t += 86401
     assert pw.pa.purge(pw.clock.t) == 1
     assert pw.ns.repos.login_requests.get(b.rid) is None
+
+
+def test_totp_turned_off_during_the_code_step_completes_without_a_code(pw):
+    """The emailed recovery link (or an administrator) turns two-factor off while the request awaits the code: nothing is left
+    to ask, so complete finishes (a fresh request would not ask either)."""
+    pw.enable_totp()
+    b = pw.browser()
+    b.start()
+    pw.phone.decide(uv=False)
+    assert b.complete().json["totp_required"] is True
+    pw.ns.services.twofactor.reset(pw.acct.id)
+    r = b.complete()
+    assert r.status_code == 200 and r.json["account"]["username"] == "alice"

@@ -30,6 +30,9 @@ from .phoneauth import LABEL_RE
 log = logging.getLogger(__name__)
 
 CLIENT_ID = "smsgw-extension"
+# §9.1: the redirect_uri of a code granted by a phone approval (``/oauth/phone/*``). Matched exactly at the token endpoint like any
+# redirect_uri; it is not a URL and nothing is ever redirected to it.
+PHONE_REDIRECT = "urn:smsgw:phone"
 CODE_TTL_S = 60
 CONSENT_TTL_S = 300
 PURGE_AFTER_S = 86400
@@ -56,6 +59,31 @@ class OAuthTokenError(Exception):
     def __init__(self, status: int, error: str):
         super().__init__(error)
         self.status, self.error = status, error
+
+
+@dataclass(frozen=True)
+class PhoneGrantRequest:
+    """The OAuth half of ``POST /oauth/phone/start`` (§9.1), validated like the authorize query (§3.1)."""
+    code_challenge: str
+    key_thumbprint: str
+    label: Optional[str]
+
+
+def parse_phone_start(body: Mapping[str, Any]) -> PhoneGrantRequest:
+    """``401 invalid_client`` for a wrong ``client_id``, ``400 invalid_request`` for any other bad OAuth field (the identifier is
+    the phone sign-in's to judge)."""
+    if body.get("client_id") != CLIENT_ID:
+        raise OAuthTokenError(401, "invalid_client")
+    bad = OAuthTokenError(400, "invalid_request")
+    challenge, thumb, label = body.get("code_challenge"), body.get("key_thumbprint"), body.get("label")
+    if body.get("code_challenge_method") != "S256":
+        raise bad
+    for v in (challenge, thumb):
+        if not isinstance(v, str) or not _B64_43.match(v) or b64url_decode(v) is None:
+            raise bad
+    if label is not None and (not isinstance(label, str) or not LABEL_RE.match(label)):
+        raise bad
+    return PhoneGrantRequest(challenge, thumb, label)
 
 
 @dataclass(frozen=True)
@@ -145,16 +173,30 @@ class OAuthService:
             return None
 
     # ---- allow (§3.2) ----
-    def create_code(self, account_id: str, req: AuthorizeRequest) -> str:
+    def _new_code(self, account_id: str, challenge: str, thumb: str, redirect_uri: str, scopes, label: Optional[str]) -> str:
         now = int(self._now())
         self._r.oauth_codes.purge_before(now - PURGE_AFTER_S)          # opportunistic housekeeping
         code = secrets.token_urlsafe(32)
         self._r.oauth_codes.create(OAuthCode(
             id=new_id(), code_hash=hashlib.sha256(code.encode()).hexdigest(), account_id=account_id,
-            code_challenge=req.code_challenge, key_thumbprint=req.key_thumbprint, redirect_uri=req.redirect_uri,
-            scopes=" ".join(req.scopes), expires_ts=now + CODE_TTL_S, created_ts=now, label=req.label))
+            code_challenge=challenge, key_thumbprint=thumb, redirect_uri=redirect_uri,
+            scopes=" ".join(scopes), expires_ts=now + CODE_TTL_S, created_ts=now, label=label))
+        return code
+
+    def create_code(self, account_id: str, req: AuthorizeRequest) -> str:
+        code = self._new_code(account_id, req.code_challenge, req.key_thumbprint, req.redirect_uri, req.scopes, req.label)
         self._audit.record(account_id, "oauth.authorize", "account", account_id, f"label={req.label or '-'}")
         return code
+
+    # ---- the phone grant (§9.1) ----
+    def phone_code(self, account_id: str, code_challenge: Optional[str], key_thumbprint: Optional[str],
+                   label: Optional[str]) -> dict:
+        """The one-time code for a completed ``oauth`` phone sign-in request: bound to its challenge, thumbprint and label, scopes
+        ``read send``, redirect ``urn:smsgw:phone``. The phone approval (audited ``oauth.phone.approve``) is the consent."""
+        if not code_challenge or not key_thumbprint:
+            raise ValueError("not an oauth request")
+        code = self._new_code(account_id, code_challenge, key_thumbprint, PHONE_REDIRECT, SCOPES, label)
+        return {"code": code, "expires_in": CODE_TTL_S}
 
     # ---- token (§3.3) ----
     def redeem(self, body: Any, headers: Mapping[str, str], paths: tuple, raw_body: bytes) -> dict:
@@ -201,13 +243,15 @@ class OAuthService:
         if outcome != "issued":
             raise grant
         tok = extra
+        via = "phone" if c.redirect_uri == PHONE_REDIRECT else "browser"
         for old_id in self._tokens.enforce_extension_cap(tok.account_id, tok.id):
             self._audit.record(tok.account_id, "token.revoke.cap", "token", old_id)
-        self._audit.record(tok.account_id, "oauth.token.issue", "token", tok.id, f"key={thumb[:8]}")
+        self._audit.record(tok.account_id, "oauth.token.issue", "token", tok.id, f"key={thumb[:8]} via={via}")
         self._audit.record(tok.account_id, "token.bound", "token", tok.id, f"via=oauth key={thumb[:8]}")
         return {"access_token": minted["raw"], "token_type": "key-bound", "scope": " ".join(sorted(tok.scopes)),
                 "token_id": tok.id, "label": tok.label, "key_thumbprint": thumb}
 
 
 __all__ = ["OAuthService", "OAuthPageError", "OAuthRedirectError", "OAuthTokenError", "AuthorizeRequest", "parse_authorize",
-           "valid_redirect", "redirect_url", "s256", "CLIENT_ID", "CODE_TTL_S", "CONSENT_TTL_S"]
+           "valid_redirect", "redirect_url", "s256", "CLIENT_ID", "CODE_TTL_S", "CONSENT_TTL_S", "PHONE_REDIRECT",
+           "PhoneGrantRequest", "parse_phone_start"]

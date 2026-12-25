@@ -204,6 +204,8 @@ class LoginRequest:
     code_deadline_ts: Optional[int] = None
     decided_device_id: Optional[str] = None
     ident_bidx: Optional[str] = None          # the identifier's login index: supersession is per identifier (0018)
+    code_challenge: Optional[str] = None      # client ``oauth`` only (0022): the PKCE S256 challenge of the phone grant
+    key_thumbprint: Optional[str] = None      # client ``oauth`` only (0022): the extension key the code is bound to
 
 
 @dataclass(frozen=True)
