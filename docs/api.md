@@ -920,8 +920,10 @@ Password sign-in is not affected.
 **Browser binding.** `start` returns `poll_secret` (256 bits); send it in the `X-Login-Secret` header on every later call.
 It is never accepted from the URL (a query-string copy is ignored). For `client=web`, `start` also sets the binding cookie
 `__Host-smsgw_plogin` (`smsgw_plogin` when `PUBLIC_URL` is plain http; HttpOnly, `SameSite=Strict`, `Path=/`, 180 s), which
-`complete` and `cancel` require (`403 binding_mismatch`). The `totp_required` answer of `complete` re-issues it for the
-300 s code window, so a slow but correct code is still accepted. Only SHA-256 hashes of both are stored.
+`complete` and `cancel` require (`403 binding_mismatch`). The cookie only ties the browser to its request: every verified
+step's answer re-issues it (a `status` poll carrying the matching cookie, and the `totp_required` answer of `complete`, which
+re-issues it past the 300 s code window), so how long each step stays redeemable is decided by the request state alone. A
+correct code inside the code window is accepted however long ago the request started; after it, `complete` is `410 expired`. Only SHA-256 hashes of both are stored.
 
 ### `GET /api/v1/auth/methods`
 

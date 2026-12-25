@@ -309,8 +309,13 @@ class PhoneAuthService:
         return self._r.login_requests.get(req.id) if expired else req
 
     def _check_binding(self, req: LoginRequest, binding: Optional[str]) -> None:
-        if req.client == "web" and not (isinstance(binding, str) and _eq(sha256_hex(binding), req.binding_hash)):
+        if req.client == "web" and not self.binding_matches(req, binding):
             raise PhoneAuthError(403, "binding_mismatch")
+
+    @staticmethod
+    def binding_matches(req: LoginRequest, binding: Optional[str]) -> bool:
+        """The web binding cookie belongs to this request (the route refreshes a matching cookie with each step's answer)."""
+        return isinstance(binding, str) and _eq(sha256_hex(binding), req.binding_hash)
 
     @staticmethod
     def _resend_in(req: LoginRequest, now: int) -> int:
@@ -320,13 +325,13 @@ class PhoneAuthService:
             return max(0, req.expires_ts - now)
         return max(0, (req.last_ring_ts or 0) + RESEND_COOLDOWN_S - now)
 
-    def status(self, rid: str, secret: Optional[str], gate: Optional[Callable[[str], None]] = None) -> dict:
-        """``gate(rid)`` runs once the id and poll secret check out (the per-request rate limit: an attacker-chosen id must
-        not create limiter keys, review L2)."""
+    def status(self, rid: str, secret: Optional[str], gate: Optional[Callable[[LoginRequest], None]] = None) -> dict:
+        """``gate(req)`` runs once the id and poll secret check out (the per-request rate limit: an attacker-chosen id must
+        not create limiter keys, review L2; and the binding cookie refresh)."""
         now = int(self._now())
         req = self._by_secret(rid, secret)
         if gate is not None:
-            gate(req.id)
+            gate(req)
         req = self._settle(req, now)
         if req.status == "awaiting_code":
             left = (req.code_deadline_ts or now) - now
