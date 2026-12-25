@@ -320,9 +320,14 @@ class PhoneAuthService:
             return max(0, req.expires_ts - now)
         return max(0, (req.last_ring_ts or 0) + RESEND_COOLDOWN_S - now)
 
-    def status(self, rid: str, secret: Optional[str]) -> dict:
+    def status(self, rid: str, secret: Optional[str], gate: Optional[Callable[[str], None]] = None) -> dict:
+        """``gate(rid)`` runs once the id and poll secret check out (the per-request rate limit: an attacker-chosen id must
+        not create limiter keys, review L2)."""
         now = int(self._now())
-        req = self._settle(self._by_secret(rid, secret), now)
+        req = self._by_secret(rid, secret)
+        if gate is not None:
+            gate(req.id)
+        req = self._settle(req, now)
         if req.status == "awaiting_code":
             left = (req.code_deadline_ts or now) - now
         elif req.status == "approved":

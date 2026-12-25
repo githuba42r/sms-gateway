@@ -86,9 +86,9 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
     def status(request_id):
         _require_enabled()
         rate_limit(services, f"pa:status:ip:{client_key()}", 240, 60)
-        rate_limit(services, f"pa:status:req:{request_id[:32]}", 60, 60)
         try:
-            return jsonify(svc.status(request_id, _secret()))
+            return jsonify(svc.status(request_id, _secret(),
+                                      gate=lambda rid: rate_limit(services, f"pa:status:req:{rid}", 60, 60)))
         except PhoneAuthError as e:
             return _err(e)
 
