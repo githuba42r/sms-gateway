@@ -6,7 +6,7 @@
 #   (default)   write DIR/sms-gateway-release.jks and DIR/keystore.properties (mode 0600), print the certificate fingerprints
 #   --github    also store the four ANDROID_* secrets on the GitHub repository (needs `gh auth login`); the release workflow reads them
 #   --local     also write android/keystore.properties (gitignored) pointing at the keystore, so ./gradlew assembleRelease signs locally
-#   --dir DIR   where the key lives (default: $KEYSTORE_DIR or /home/philg/tank/Android/Keystores/SMS-Gateway, next to the other projects' keys)
+#   --dir DIR   where the key lives (default: $KEYSTORE_DIR or ~/.android/sms-gateway-keystore; keep it with your other signing keys)
 #
 # It never overwrites an existing key: losing or replacing the key means every installed copy of the app must be uninstalled
 # before an update can be installed. Back the directory up. Passwords are random and live only in keystore.properties and the
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 REPO=${GITHUB_REPOSITORY:-githuba42r/sms-gateway}
-DIR=${KEYSTORE_DIR:-/home/philg/tank/Android/Keystores/SMS-Gateway}
+DIR=${KEYSTORE_DIR:-$HOME/.android/sms-gateway-keystore}
 ALIAS=smsgateway
 JKS_NAME=sms-gateway-release.jks
 github=false; local_props=false
