@@ -107,6 +107,8 @@ class DeviceService:
             self._replace_sims(device, sims)
         self.publish_updated(device.id)
         out = {"server_time": ts, "interval_s": interval or self._interval(device)}
+        if self._r.contact_book.has_pending(device.id):          # Task 58: a missed contacts_apply push still resyncs
+            out["contacts_changes_pending"] = True
         acct = self._r.accounts.get(device.account_id)
         if acct is not None:
             out["account"] = {"display": account_display(acct)}
@@ -368,5 +370,6 @@ class DeviceService:
         failed = self._r.devices.transition(device.id, None, "revoked", now=int(self._now()),
                                             fail_queued="device_revoked", values={"fcm_token": None})
         self._r.contacts.delete_for_device(device.id)       # synced contacts do not outlive the pairing
+        self._r.contact_book.purge_device(device.id)        # nor do the web edits queued for it (Task 58)
         self._release_default(device)
         self._r.jobs.announce(failed or [])

@@ -454,6 +454,10 @@ device is unpaired, removed or deleted, when the user is deleted, and by "Forget
 in page memory only. Uploading is opt-in on the phone (Settings -> Contacts); the server never asks a phone that did not
 enable it, and a phone that did not grant READ_CONTACTS simply does not answer the `contacts` doorbell.
 
+Since Task 58 contacts are **two-way**: the web app can add, edit and delete contacts, and the phone applies those changes to its
+own address book (optional WRITE_CONTACTS permission). The list endpoint below is the merged book; the writes and the phone's
+change protocol follow it. See [contacts.md](contacts.md) for the rules (what wins, what a snapshot does, expiry, failures).
+
 **Snapshot semantics.** A phone uploads its whole address book as a numbered series of pages sharing a `sync_id`.
 Each page upserts its contacts by `(device, id)` and marks them with that `sync_id`. Nothing is deleted until the page
 with `final: true`, which, in the same transaction, deletes the device's contacts that are not marked with this `sync_id`
@@ -480,17 +484,80 @@ hour; `Retry-After`). Audited once per completed snapshot as `contacts.sync` (co
 
 ### `GET /api/v1/contacts`
 
-**session or token** (scope `read`; a device-bound token sees only its device, another `device_id` is `403 token_device_restricted`).
-Query: `device_id`, `limit` (default 500, max 1000), `cursor`, `include_invalid=1`, `q`.
-`200 {"contacts": [{"id", "device_id", "name", "numbers": [{"number": "+E164", "label"}]}], "synced": {"<device_id>":
-{"last_complete_ts": <ts|null>, "count": <n>}}, "next_cursor": "<opaque>"|null}`. Only valid E.164 numbers are returned
-unless `include_invalid=1` (then each number also has `"valid": bool`); contacts left without a number are omitted.
-`id` is an opaque server id. Pages are ordered by that id, so a cursor never repeats a contact and never skips one that
-still exists. Every response carries `Cache-Control: no-store` and an `ETag` computed from the devices' sync state and the
-query; `If-None-Match` with it gets `304`. With `q` (max 100 chars) the server searches instead and returns at most 50
+The **merged contact book** (Task 58): every device's synced contacts plus the contacts created in the web app, with the web
+edits and deletes already applied (an edited phone contact shows its edited version, a contact deleted in the web is absent).
+**session or token** (scope `read`; a device-bound token sees only its device's contacts, another `device_id` is
+`403 token_device_restricted`). Query: `device_id` (web-only contacts are left out then), `limit` (default 500, max 1000), `cursor`,
+`include_invalid=1`, `q`.
+`200 {"contacts": [{"id", "name", "numbers": [{"number": "+E164", "label"}], "source": "phone"|"web", "edited": <bool>,
+"device_id": "<id>"|null, "notes": "<text>", "sync_state": "on_phone"|"pending"|"failed"|"web_only", "sync_reason": "<code>"|null}],
+"synced": {"<device_id>": {"last_complete_ts": <ts|null>, "count": <n>}}, "next_cursor": "<opaque>"|null}`.
+`source` is `phone` for a contact of a phone snapshot and `web` for one created in the web app; `edited` is true for a phone
+contact whose web edit has not yet come back in a snapshot. `sync_state`: `on_phone` (the phone has it / confirmed the change),
+`pending` (a change waits for the phone), `failed` (see `sync_reason`: `no_permission`, `expired`, `not_found`, ... the code the phone
+sent), `web_only` (not written to any phone). `id` is an opaque server id. Only valid E.164 numbers are returned unless
+`include_invalid=1` (then each number also has `"valid": bool`); contacts left without a number are omitted.
+Pages are sorted by name (case- and accent-insensitive, then id); the cursor is a keyset on that order, so it never repeats a
+contact and never skips one that still exists. Every response carries `Cache-Control: no-store` and an `ETag` (a hash of the
+response body); `If-None-Match` with it gets `304`. With `q` (max 100 chars) the server searches instead and returns at most 50
 contacts (no cursor), best first: every query word a prefix of a name word, then the query inside the name, then the query's
 digits inside a number (a leading national `0` is ignored); case- and accent-insensitive. `404 not_found` (a device that is
 not yours), `400` (`bad_cursor`, bad `limit`, empty `q`).
+
+### `POST /api/v1/contacts`
+
+Create a contact in the web app. **session only** (+ CSRF; tokens get `401`), rate limited (300 writes per hour per account,
+`429 rate_limited`). Body `{"name": "<1..200 chars>", "numbers": [{"number": "<any national or international form>",
+"label": "<0..40 chars>"}], "notes": "<0..2000 chars>", "device_id": "<id>"|null}` (1..20 numbers, normalised to E.164 with the
+server's default region; identical numbers are merged). `device_id` is the phone the contact is saved to: omitted = the account's
+default device (when it is usable), `null` = web only; a device that is not yours or not connected is `422 device_not_available`.
+With a device the server queues an `add` change for it and rings it (doorbell `contacts_apply`); the contact is shown at once with
+`sync_state: "pending"`. `201 {"contact": {...as listed}, "warnings": [{"code": "duplicate_number", "number": "+E164",
+"contact_ids": ["<id>"]}]}`: a number another contact already has is **allowed but warned about**. `422` `bad_name | bad_notes |
+bad_numbers | bad_number | invalid_number | too_many_numbers | bad_device | device_not_available | contact_limit_exceeded` (5000 web
+contacts per account; `detail` is `numbers[i]` at most, never the content). Audited as `contacts.create` (`numbers=N device=yes|no`).
+
+### `PUT /api/v1/contacts/{contact_id}`
+
+Replace a contact's name, numbers and notes (the same body as create without `device_id`; the target phone cannot change).
+Works for web contacts and for phone-synced contacts (`id` from the listing); the edit is queued as an `update` change for the
+contact's phone and shown at once (`edited: true` for a phone contact). The same answer and warnings as create, `200`.
+`404 not_found` for an id that is not yours. Saving again after a `failed` change sends it again. Audited as `contacts.update`.
+
+### `DELETE /api/v1/contacts/{contact_id}`
+
+**session only.** Body `{"confirm":"delete"}` (or `?confirm=delete`), otherwise `422 confirmation_required`.
+`200 {"ok": true, "id": "<id>", "also_on_phone": <bool>}`. A phone contact (or a web contact the phone already has) is queued as a
+`delete` change: **it is removed from the phone's address book too**, and hidden in the web at once (it comes back with
+`sync_state: "failed"` if the phone refuses). A web-only contact, or one the phone never saw, is simply removed.
+`404 not_found`. Audited as `contacts.delete` (`on_phone=yes|no`).
+
+### `GET /api/v1/device/contacts/changes`
+
+**device** (signed like every device call; the signature covers the query string). The web edits waiting for this phone,
+oldest first (`seq`). Query: `limit` (default and max 100), `cursor` (the `next_cursor` of the previous page). A change is
+**offered again on every call until a result for it arrives** (so a lost response or a crash re-delivers it) and expires after 30
+days (it then shows as `failed: expired` in the web). Changes for the same contact are offered one at a time, in order; a change
+that needs the lookup key of a contact whose add is not confirmed yet is held back.
+`200 {"changes": [{"id": "<change id>", "seq": <int>, "op": "add"|"update"|"delete", "key": "<the phone's lookup key>"|null,
+"client_id": "<id>"|null, "created_ts": <ts>, "name": "<text>", "numbers": [{"number": "+E164", "label"}], "notes": "<text>"}],
+"next_cursor": "<seq>"|null, "server_time": <ts>}`. `add`: `key` is null and `client_id` is the server's id for the new contact
+(`name`, `numbers`, `notes` are the full contact to create); `update`: `key` is the phone's lookup key of the contact to replace
+(`name`, `numbers`, `notes` are the new full values: set the name, replace the phone numbers, and the note); `delete`: `key` only,
+no other fields. `Cache-Control: no-store`. Rate limited with the contacts page budget (600 requests per hour per device).
+The Android permission needed is WRITE_CONTACTS; without it answer every change `rejected` / `no_permission`.
+
+### `POST /api/v1/device/contacts/changes/result`
+
+**device.** Body `{"results": [{"id": "<change id>", "state": "applied"|"failed"|"rejected", "new_lookup_key": "<1..128 chars>",
+"reason": "<[a-z0-9_]{1,64}>"}]}` (1..100 results). `applied` for an `add` **must** carry `new_lookup_key` (the lookup key of the contact the
+phone created, so the server can address it later and match it in the next snapshot); `failed` = the phone tried and could not
+(`reason` e.g. `not_found`, `error`), `rejected` = it will not do it (`reason` `no_permission` when WRITE_CONTACTS was not granted: the
+web shows "Allow contact editing in the app"). The first answer to a change closes it; the same answer again is accepted, a
+different one is listed in `unknown`. `200 {"ok": true, "recorded": <n>, "unknown": ["<change id>"]}` (`unknown` also lists ids that do
+not belong to this device). `422 bad_results | bad_result | bad_state | bad_reason | bad_lookup_key | new_lookup_key_required` (nothing
+is recorded). The phone's **next completed snapshot is the truth**: applied changes are dropped from the server then. Audited as
+`contacts.apply` (counts only).
 
 ### `POST /api/v1/devices/{device_id}/contacts/sync`
 
@@ -500,13 +567,14 @@ Ask the phone to upload its contacts (FCM doorbell type `contacts`). **session o
 
 ### `DELETE /api/v1/devices/{device_id}/contacts`
 
-"Forget synced contacts" for one device. **session only** (+ CSRF; tokens get `401`). Body `{"confirm":"forget"}` (or
+"Forget synced contacts" for one device (and the changes still queued for it). **session only** (+ CSRF; tokens get `401`). Body `{"confirm":"forget"}` (or
 `?confirm=forget`), otherwise `422 confirmation_required`. `200 {"ok": true, "deleted": <n>}`; `404 not_found`.
 Audited as `contacts.forget` (counts only).
 
 ### `DELETE /api/v1/contacts`
 
-"Forget synced contacts" for all of the user's devices. Same rules as above. `200 {"ok": true, "deleted": <n>, "devices": <d>}`.
+"Forget synced contacts" for all of the user's devices. Same rules as above. Also drops the changes still queued for the phones;
+contacts created in the web stay (as web only). `200 {"ok": true, "deleted": <n>, "devices": <d>}`.
 
 ## Webhooks
 
@@ -873,7 +941,7 @@ for the three possible bodies. The generic `{"error":"device authentication fail
 
 ### Device authentication errors
 
-Every device-authenticated endpoint (`heartbeat`, `jobs/pull`, `jobs/{id}/report`, `fcm-token`, `contacts`, `messages`, `sync-cursor`) answers a refused call with one of:
+Every device-authenticated endpoint (`heartbeat`, `jobs/pull`, `jobs/{id}/report`, `fcm-token`, `contacts`, `contacts/changes`, `messages`, `sync-cursor`) answers a refused call with one of:
 
 | Body | Meaning | Phone action |
 |---|---|---|
@@ -933,7 +1001,7 @@ and when the value is `null`).
 
 **device.** Body (all optional): `{"battery": 0-100, "network": "wifi", "app_version": "1.0.0", "unrestricted_battery": true,
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
-the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}}` (the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`; this is the only status change a heartbeat makes, and it is a compare-and-swap (`WHERE status='unreachable'`), so a block, removal or `unregistered` flag that lands while the heartbeat is in flight always stays. `400 bad_request`.
+the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}, "contacts_changes_pending": true}` (`contacts_changes_pending` is present, as `true`, only while web contact changes wait for this phone: fetch them even if the `contacts_apply` push was missed; the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`; this is the only status change a heartbeat makes, and it is a compare-and-swap (`WHERE status='unreachable'`), so a block, removal or `unregistered` flag that lands while the heartbeat is in flight always stays. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
 
 ### `GET /api/v1/device/account`
@@ -996,13 +1064,14 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<random b64>"}`.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
-  Contacts sync; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
+  Contacts sync; `push_id` is a random id). `contacts_apply`: fetch and apply the contact changes made in the web app
+  (`GET /api/v1/device/contacts/changes`, then report with `POST .../changes/result`; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
   pairing (no server call is needed or possible: the row is gone). Unknown `type` values must be ignored (`v` is the format version).
 
-Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`) and `docs/test-vectors-unpair.json` (type `unpair`).
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`), `docs/test-vectors-contacts-apply.json` (type `contacts_apply`, plus sample request and response bodies of the change protocol) and `docs/test-vectors-unpair.json` (type `unpair`).
 
 ## Webhook format and verification
 

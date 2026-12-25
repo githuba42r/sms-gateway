@@ -1,24 +1,62 @@
 # Synced contacts
 
-The Messages page can suggest recipients from your phone's address book. This page explains what is synced, where it is
-stored, who can see it, how to forget it and what to check when it does not work. The HTTP details are in the
+The gateway keeps a copy of your phone's address book, shows it on the **Contacts** page and in the recipient suggestions of the
+Messages page, and lets you **add, edit and delete contacts in the web app**; the phone applies those changes to its own address book
+(two-way sync). This page explains what is synced, where it is stored, who can see it, how web changes reach the phone, how to
+forget it and what to check when it does not work. The HTTP details are in the
 [Contacts section of api.md](api.md#contacts).
 
 ## What is synced
 
 For every contact on the phone: its name, its phone numbers and their labels (mobile, home, work ...). Nothing else (no
-photos, e-mail addresses, notes or groups). The phone copies the whole address book as a *snapshot*: each upload replaces
+photos, e-mail addresses or groups; the phone does not send notes: notes exist only on contacts you edit or create in the web, and are
+sent to the phone as the contact's note). The phone copies the whole address book as a *snapshot*: each upload replaces
 the previous one, so contacts you delete on the phone disappear from the server after the next completed sync. A sync that
 is interrupted half way deletes nothing.
 
 Numbers are normalised to E.164 (`+61412345678`) with the server's default region. Numbers that are not valid (short codes,
 free text) are stored but never suggested.
 
+## The Contacts page and two-way sync
+
+`/contacts` ("Contacts" in the menu) lists every contact (all your phones plus the web-only ones), with search, an initials avatar,
+the numbers and small status icons. Per contact: **send message** (opens the Messages page with the number filled in),
+**open conversation**, **edit** and **delete**; **add contact** is at the top. Rules:
+
+1. **A web change is a request to the phone.** Add / edit / delete in the web creates a *change* for the contact's phone and rings it
+   (push `contacts_apply`). The phone applies it to its address book and reports back. The web shows the new version at once, with a
+   status icon: *pending* (waiting for the phone: "saved to your phone the next time it is online"), *on phone*, *failed* (with the
+   reason; "Allow contact editing in the app" when the phone has no WRITE_CONTACTS permission) or *web only*.
+2. **Which phone.** An edit or delete goes to the phone the contact came from. A new contact has a phone select (default: the
+   account's default device; only paired, connected phones are offered). With no phone (or "Web only") it stays on the server only,
+   status *web only*.
+3. **Delete means delete everywhere.** Deleting a phone contact in the web also deletes it from the phone's address book (the
+   confirmation says so). Deleting a web-only contact removes it from the gateway only. If the phone refuses the delete, the contact
+   reappears with status *failed*.
+4. **The phone's next completed snapshot is the truth.** Until then the web edit is an optimistic overlay on the snapshot; a
+   snapshot that arrives meanwhile never overwrites or removes a change that is still pending (or failed). Once a change is
+   confirmed applied, the next snapshot started after that moment replaces the overlay (a contact you added in the web then appears
+   as the phone's own contact, with the phone's data).
+5. **Lost or late phones.** The phone fetches its waiting changes when the push arrives and also whenever a heartbeat answer says
+   `contacts_changes_pending`; changes are offered again until the phone answers. A change nobody answered within **30 days**
+   expires and shows as failed ("expired"). Saving the contact again sends it again.
+6. **Failures.** `failed`/`rejected` changes keep your version visible with the reason (`no_permission`, `not_found`, `expired`, ...).
+   A failed *add* can be retried by saving the contact again.
+7. **Limits and checks.** Names up to 200 characters, notes up to 2000, up to 20 numbers per contact (each normalised to E.164 with
+   the server's default region), up to 5000 web contacts per account. A number another contact already has is allowed; the form
+   warns ("also on ...").
+8. **Only you.** Administrators never see contacts (every contacts endpoint answers an administrator `403`). Writes are
+   session-only (API tokens can read the merged list with scope `read` but cannot change contacts), CSRF-protected, rate limited
+   and audited with counts only (`contacts.create|update|delete|apply`).
+
+Removing a phone, forgetting its synced contacts or deleting the account removes the changes queued for it; contacts that were
+created in the web stay as *web only*.
+
 ## Where it is stored
 
 On the server, in its database, **encrypted at rest** with the server's master key (the same envelope encryption as message
 bodies; the row id is bound into the ciphertext). Numbers also get a per-account keyed hash so they can be matched without
-decrypting. Contacts are never written to logs. The browser keeps them **in page memory only**: they are loaded when you first
+decrypting (the duplicate warning uses it). Web contacts (`web_contacts`) and the change queue (`contact_changes`) are encrypted the same way. Contacts are never written to logs. The browser keeps them **in page memory only**: they are loaded when you first
 click into the recipient field, and they are gone when you close or reload the page (nothing goes to localStorage,
 sessionStorage, IndexedDB or cookies).
 
@@ -89,3 +127,26 @@ PostgreSQL or MariaDB), `node --test tests/web/js`. The doorbell test vectors fo
 `docs/test-vectors-contacts.json` (`python server/tests/crypto/vectors_contacts.py` regenerates them; a test fails if the file
 and the implementation diverge). A phone-less end-to-end check: pair a device in a temp server, upload with the signed
 `POST /api/v1/device/contacts` (see `server/tests/contacts/conftest.py`), open the Messages page and type in the To field.
+
+## Device protocol for the phone (Android task)
+
+Everything below is device-authenticated (the same signed requests as `POST /api/v1/device/contacts`); the exact bodies are in
+[api.md](api.md#get-apiv1devicecontactschanges) and the example bodies and the doorbell vector in `docs/test-vectors-contacts-apply.json`.
+
+1. **Doorbell** `contacts_apply` (sealed like every doorbell; older apps ignore unknown types). On it, run the apply loop below.
+   Also run it when a heartbeat answer has `contacts_changes_pending: true` and (cheaply) after each snapshot upload.
+2. `GET /api/v1/device/contacts/changes?limit=100[&cursor=<next_cursor>]` -> `changes[]`, each with `id`, `op`
+   (`add|update|delete`), `key` (the phone's contact lookup key; null for `add`), `client_id` (server id of a new contact),
+   `name`, `numbers[{number,label}]`, `notes`.
+   - `add`: insert a new raw contact (name, the numbers with labels, the note); report `applied` with `new_lookup_key` = the lookup
+     key of the created contact (the same value the snapshot upload sends as the contact `id`).
+   - `update`: find the contact by `key`; replace its name, phone numbers and note with the given values (leave other data, such as
+     e-mail addresses and photos, alone); report `applied`. Contact gone: `failed` / `not_found`.
+   - `delete`: delete the contact by `key`; already gone counts as `applied`.
+3. `POST /api/v1/device/contacts/changes/result` with one entry per change handled (batch up to 100). Without the WRITE_CONTACTS
+   permission report every change `rejected` / `no_permission` (do not keep it queued). Another failure: `failed` / `error`.
+   Changes are **idempotent by id**: the server offers an unanswered change again, so after a crash simply run the loop again and
+   check by `key`/`client_id` before inserting; a repeated answer is accepted.
+4. After applying, upload a fresh snapshot (the server then drops the applied changes). The snapshot upload is unchanged.
+5. The permission is optional and asked for only when the user first uses contact editing; reading (READ_CONTACTS) keeps working
+   without it.

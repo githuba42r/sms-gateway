@@ -102,6 +102,7 @@ class ContactService:
     def __init__(self, repos: Repos, crypto, settings, bell, audit, now: Callable[[], float], *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._bell, self._audit, self._now = bell, audit, now
+        self.on_final = None       # Task 58: callable(device) after a completed snapshot (set by app.py)
         self._live = live          # LiveHub (Task 48): contacts.synced carries the device id, time and count only
 
     # ---- upload ----
@@ -189,6 +190,8 @@ class ContactService:
         if final:
             self._audit.record(device.account_id, "contacts.sync", "device", device.id,
                                f"contacts={marked} removed={removed}")
+            if self.on_final is not None:
+                self.on_final(device)
             if self._live is not None:
                 def payload():
                     st = next((x for x in self._r.contacts.sync_states(device.account_id, device.id)

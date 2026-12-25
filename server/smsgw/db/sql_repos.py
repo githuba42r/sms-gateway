@@ -7,6 +7,7 @@ from .repos import Repos
 from .sql_accounts import SqlAccountRepo, SqlAuditRepo, SqlDeviceRepo, SqlSettingsRepo
 from .sql_mail import SqlAccountTokenRepo, SqlOutboxRepo
 from .sql_contacts import SqlContactRepo
+from .sql_contactbook import SqlContactBookRepo
 from .sql_jobs import SqlJobRepo
 from .sql_messages import SqlMessageRepo
 from .sql_webhooks import SqlPairingRepo, SqlTokenRepo, SqlWebhookRepo
@@ -18,5 +19,5 @@ def build_repos(engine: Engine) -> Repos:
         messages=SqlMessageRepo(engine), webhooks=SqlWebhookRepo(engine), tokens=SqlTokenRepo(engine),
         pairing=SqlPairingRepo(engine), settings=SqlSettingsRepo(engine),
         account_tokens=SqlAccountTokenRepo(engine), outbox=SqlOutboxRepo(engine), audit=SqlAuditRepo(engine),
-        contacts=SqlContactRepo(engine),
+        contacts=SqlContactRepo(engine), contact_book=SqlContactBookRepo(engine),
     )

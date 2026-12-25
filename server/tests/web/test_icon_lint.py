@@ -60,7 +60,7 @@ VISIBLE_TEXT_ALLOWED_PATTERNS = [re.compile(r".+-reset-confirm$"),
     # Task 46: the six main-navigation links. They are icon-only on wide screens (CSS clips the word), but the word is part of the
     # link so the mobile hamburger menu can show icon + label (a bare glyph list is not understandable) and the accessible name
     # equals the visible word (WCAG 2.5.3). The hamburger itself (nav-toggle) is NOT in this list: it stays icon-only.
-    re.compile(r"^nav-(messages|conversations|devices|webhooks|tokens|users|settings)$")]
+    re.compile(r"^nav-(messages|conversations|contacts|devices|webhooks|tokens|users|settings)$")]
 # A tab (role="tab") is named by its visible words (nginx, Caddy ...) and is created through SG.tabButton, not an action button.
 NON_ICON_ROLES = {"tab"}
 
@@ -130,7 +130,7 @@ def lint_html(html, where):
 
 
 # ---- rendered pages --------------------------------------------------------------------------------------------------------
-USER_PAGES = ["/", "/conversation/%2B61412345678", "/devices", "/devices/pair", "/webhooks", "/tokens", "/account/security"]
+USER_PAGES = ["/", "/conversation/%2B61412345678", "/contacts", "/devices", "/devices/pair", "/webhooks", "/tokens", "/account/security"]
 ADMIN_PAGES = ["/admin/settings", "/admin/fcm", "/admin/auth", "/admin/audit", "/admin/firebase-guide", "/admin/email",
                "/admin/users", "/account/security"]
 PUBLIC = ["/login", "/signup", "/invite/" + "A" * 43, "/totp/recover/" + "A" * 43, "/verify-email/" + "A" * 43]

@@ -1,0 +1,89 @@
+{
+  "changes_response": {
+    "changes": [
+      {
+        "client_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "created_ts": 1760000000,
+        "id": "5d1f0c7e9a3b4c2d8e6f1a0b9c8d7e6f",
+        "key": null,
+        "name": "Neil New",
+        "notes": "met at the fair",
+        "numbers": [
+          {
+            "label": "mobile",
+            "number": "+61412345678"
+          }
+        ],
+        "op": "add",
+        "seq": 1
+      },
+      {
+        "client_id": null,
+        "created_ts": 1760000100,
+        "id": "6e2a1d8f0b4c5d3e9f7a2b1c0d9e8f70",
+        "key": "lookup-key-17",
+        "name": "Anna Smith",
+        "notes": "",
+        "numbers": [
+          {
+            "label": "work",
+            "number": "+61412345671"
+          }
+        ],
+        "op": "update",
+        "seq": 2
+      },
+      {
+        "client_id": null,
+        "created_ts": 1760000200,
+        "id": "7f3b2e9a1c5d6e4f0a8b3c2d1e0f9a81",
+        "key": "lookup-key-23",
+        "op": "delete",
+        "seq": 3
+      }
+    ],
+    "next_cursor": null,
+    "server_time": 1760000300
+  },
+  "doorbell": [
+    {
+      "expected": {
+        "i": "7TdnrjkoZYPqY7gd",
+        "p": "zeBRraKEDDgwro72rgb5Z10GcZAaq6CK//sOnH6DpG/PBeMzG94krKvtiJyvlk8L9RVPOYI7y2LTnLs0tHlMocpI4fd/E/9X3xfmtD79/ThVuidC2bL6GER3I+ln7jZprKlBnF9ycgFrDl8KzSJTsDxMSlU25ASEt35ZOtj9fIGiGVe+uMx3qsjam+kckv2feN1MupL7yxddpM1LlHaUuFQ5RQg6LehF9BaNkQWnD85toSYaNnpmhN3S5X9FGn1kNSxPbEUAlxmZs3O1cWpsSfDvu0wxwyokKs4NGmkfwFjdSC8Hqyv3hN0TQZ2fT41wUGo3gzXBkf4S1mvdoBUbyh3gl5+/4+bfgSkwtMDXcmIk40+tcscKzJocYv3EsYriNhie/1ZlWQ0BFh0GCKkBXtqsTDh0g17Y+INY6KKRskGBGMWmOvmk+qDQjnZZfio0xOB/zdPIdU2BtP8n7IUDmetj6CsVUqbRDqv1bw+mTHuVGA7yQTRg0TlioAk7y9X0R5qXCaLYtUz2yv1eiaXQG/vPfO//nrFZNTvBfuL/ShhAZauZxOB5SihRIUtQ+/A+po2ZQeOrdEK7NqNEwFgSV2L0rGr3jR8xWOJpbhUhc9lVdsRR/ej+rhdGK5TH82F1e1C2mREyaaU9w3SFVvxF9l3PBH98S15UQvAlE9C3mHOp0oSs4Y5EGCgKKmq0n/bo"
+      },
+      "notes": "same sealing as docs/test-vectors.json; type=contacts_apply asks the phone to fetch and apply pending contact changes",
+      "payload": {
+        "challenge_key": "chal-abc123",
+        "push_id": "contacts-apply-0001",
+        "server_url": "https://sms.example.com",
+        "type": "contacts_apply",
+        "v": 1
+      },
+      "push_id": "contacts-apply-0001",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ],
+  "result_request": {
+    "results": [
+      {
+        "id": "5d1f0c7e9a3b4c2d8e6f1a0b9c8d7e6f",
+        "new_lookup_key": "lookup-key-90",
+        "state": "applied"
+      },
+      {
+        "id": "6e2a1d8f0b4c5d3e9f7a2b1c0d9e8f70",
+        "state": "applied"
+      },
+      {
+        "id": "7f3b2e9a1c5d6e4f0a8b3c2d1e0f9a81",
+        "reason": "no_permission",
+        "state": "rejected"
+      }
+    ]
+  },
+  "result_response": {
+    "ok": true,
+    "recorded": 3,
+    "unknown": []
+  }
+}

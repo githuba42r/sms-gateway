@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
+{% block title %}Contacts - SMS Gateway{% endblock %}
+{% block page %}contacts{% endblock %}
+{% block content %}
+{# Task 58: the contact book. Phone contacts (synced) plus contacts made here; add / edit / delete are applied to the phone by the app
+   (see docs/contacts.md). The list, the form panel and the delete panel are driven by static/contactspage.js and contactbookmodel.js. #}
+<div class="page-head"><h1>Contacts</h1>{{ icon_button("cb-add", "user-plus", "Add contact", kind="primary") }}</div>
+
+<section class="card cb-form" id="cb-form-panel" role="group" aria-labelledby="cb-form-title" tabindex="-1" hidden>
+  <h2 id="cb-form-title">Add contact</h2>
+  <form id="cb-form" novalidate>
+    <div class="field">
+      <label for="cb-name">Name</label>
+      <input id="cb-name" name="name" type="text" maxlength="200" autocomplete="off" aria-describedby="cb-name-error" required>
+      <p class="field-error" id="cb-name-error" hidden></p>
+    </div>
+    <fieldset class="cb-numbers">
+      <legend>Phone numbers</legend>
+      <div id="cb-number-rows"></div>
+      <p class="field-error" id="cb-numbers-error" role="alert" hidden></p>
+      {{ icon_button("cb-number-add", "plus", "Add another number", kind="subtle") }}
+    </fieldset>
+    <div class="field">
+      <label for="cb-notes">Note (optional)</label>
+      <textarea id="cb-notes" name="notes" rows="2" maxlength="2000" aria-describedby="cb-notes-error"></textarea>
+      <p class="field-error" id="cb-notes-error" hidden></p>
+    </div>
+    <div class="field" id="cb-device-field">
+      <label for="cb-device">Save to phone</label>
+      <select id="cb-device" name="device"></select>
+    </div>
+    <p class="muted small" id="cb-save-note"></p>
+    <p class="field-error" id="cb-form-error" role="alert" hidden></p>
+    <div class="actions">
+      {{ icon_button("cb-save", "save", "Save contact", kind="primary", type="submit") }}
+      {{ icon_button("cb-cancel", "x", "Cancel, discard the changes") }}
+    </div>
+  </form>
+</section>
+
+<div class="reset-panel" id="cb-delete-panel" role="alertdialog" aria-labelledby="cb-delete-title" aria-describedby="cb-delete-text" tabindex="-1" hidden>
+  <h3 id="cb-delete-title">Delete contact?</h3>
+  <p id="cb-delete-text"></p>
+  <p class="reset-consequence" id="cb-delete-note"></p>
+  <div class="actions">
+    {{ icon_button("cb-delete-confirm", "trash", "Yes, delete the contact", kind="danger-solid") }}
+    {{ icon_button("cb-delete-cancel", "x", "Cancel, keep the contact") }}
+  </div>
+</div>
+
+<section class="card cb-book" aria-label="Contact list">
+  <div class="cb-search">
+    <label class="visually-hidden" for="cb-search">Search contacts</label>
+    <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"/></svg>
+    <input id="cb-search" type="search" placeholder="Search by name or number" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </div>
+  <p class="muted small" id="cb-count" role="status" aria-live="polite"></p>
+  <div class="notice cb-error" id="cb-error" role="alert" hidden>
+    <p>Could not load your contacts.</p>
+    {{ icon_button("cb-retry", "refresh", "Try loading contacts again") }}
+  </div>
+  <ul class="plain cb-list" id="cb-list" aria-label="Contacts"></ul>
+  <p class="muted" id="cb-empty" hidden>No contacts yet. Add one with the button at the top, or switch on Contacts sync in the phone app (Settings, Contacts) to copy your phone's address book here.</p>
+  <p class="cb-more" id="cb-more-row" hidden>{{ icon_button("cb-more", "plus", "Show more contacts", kind="default") }}</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactbookmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='contactspage.js') }}"></script>{% endblock %}

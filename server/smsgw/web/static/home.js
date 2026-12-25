@@ -14,6 +14,11 @@
       window.SGCompose.track(job, function (s) { state.textContent = s; state.className = "badge " + s; });
     }
   });
+  // Task 58: /?to=<number> (the Contacts page's "send message") pre-fills the recipient and goes on to the message box
+  (function prefill() {
+    var B = window.SGContactBook, to = B && B.toParam(window.location.search);
+    if (to) { field.addTyped(to); var t = document.getElementById("text"); if (t) { t.focus(); } }
+  })();
   // Task 48: the contacts panel follows a live contacts.synced event (the conversation list moved to /conversations, Task 54).
   SG.live.on("contacts.synced", function (d) { window.SGContactsPanel.nudge(d.device_id); });
 })();

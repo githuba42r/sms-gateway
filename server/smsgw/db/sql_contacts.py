@@ -84,6 +84,9 @@ class SqlContactRepo(Base):
             stmt = stmt.where(t.c.id > after)
         return self._all(Contact, stmt.order_by(t.c.id).limit(limit))
 
+    def get_for_account(self, account_id, contact_id):
+        return self._one(Contact, select(t).where(t.c.id == contact_id, t.c.account_id == account_id))
+
     def sync_states(self, account_id, device_id=None):
         stmt = select(cs).join(s.devices, s.devices.c.id == cs.c.device_id).where(
             s.devices.c.account_id == account_id)

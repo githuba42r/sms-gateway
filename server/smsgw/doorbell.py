@@ -11,7 +11,7 @@ from smsgw.fcm import FcmResult
 
 log = logging.getLogger(__name__)
 
-RingType = Literal["send", "sync", "ping", "contacts", "unpair"]
+RingType = Literal["send", "sync", "ping", "contacts", "contacts_apply", "unpair"]
 
 
 class DoorbellService:

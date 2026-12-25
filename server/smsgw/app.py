@@ -24,6 +24,7 @@ from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
 from .config import Settings
+from .contactbook import ContactBook
 from .contacts import ContactService
 from .crypto.signing import ServerKey
 from .db.engine import make_engine, run_migrations
@@ -127,6 +128,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, services.audit, live=live)
     live_sink.devices = devsvc
     contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock, live=live)
+    book = ContactBook(repos, services.crypto, settings, bell, services.audit, clock, contacts, limiter=services.limiter)
+    contacts.on_final = book.on_snapshot
     if services.pairing is not None:
         services.pairing.live = live
 
@@ -134,8 +137,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_admin_blueprint(services))
     app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks))
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
-    app.register_blueprint(make_contacts_blueprint(services, contacts))
-    app.register_blueprint(make_contacts_device_blueprint(services, contacts))
+    app.register_blueprint(make_contacts_blueprint(services, contacts, book))
+    app.register_blueprint(make_contacts_device_blueprint(services, contacts, book))
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
@@ -160,7 +163,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, contacts=contacts, engine=engine, fcm=fcm, adminops=ops, live=live)
+        webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:
