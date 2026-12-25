@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMS Gateway - Turn Your Android Phone into an SMS Gateway</title>
+<meta name="description" content="SMS Gateway is an Android app that turns your phone into an SMS gateway. Send texts through an API, web app, webhooks or browser extensions, with a self-hosted or hosted server.">
+<link rel="canonical" href="https://sms-gateway.a42r.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SMS Gateway">
+<meta property="og:title" content="SMS Gateway - Turn Your Android Phone into an SMS Gateway">
+<meta property="og:description" content="SMS Gateway is an Android app that turns your phone into an SMS gateway. Send texts through an API, web app, webhooks or browser extensions, with a self-hosted or hosted server.">
+<meta property="og:url" content="https://sms-gateway.a42r.com/">
+<meta property="og:image" content="https://sms-gateway.a42r.com/images/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SMS Gateway: turn your Android phone into an SMS gateway.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/images/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/images/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "SMS Gateway", "description": "An Android app that turns your phone into an SMS gateway driven by a self-hosted or hosted server.", "operatingSystem": "Android", "applicationCategory": "UtilitiesApplication", "url": "https://sms-gateway.a42r.com/", "image": "https://sms-gateway.a42r.com/images/logo-512.png"}</script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-row">
+    <div class="brandrow">
+      <a class="wordmark" href="https://www.a42r.com/" aria-label="a42r home">a42r</a>
+      <a class="proj" href="/"><img src="/images/logo-48.png" width="36" height="36" alt="">SMS Gateway</a>
+    </div>
+    <nav class="site-nav" aria-label="Site"><ul><li><a href="/" aria-current="page">Overview</a></li><li><a href="/#how">How it works</a></li><li><a href="/privacy/">Privacy Policy</a></li><li><a href="/terms/">Terms</a></li></ul></nav>
+  </div>
+</header>
+<main id="main" class="wrap">
+
+
+<section class="hero">
+  <div>
+    <h1>SMS Gateway</h1>
+    <p class="lede">Turn your Android phone into an SMS gateway you can drive from anywhere.</p>
+    <p>Post a message to your server. The server wakes your phone with a push, and the phone sends the text. Texts your phone receives are uploaded to the server, where you can read, search and forward them. No VPN, and no open port on the phone.</p>
+    <div class="actions">
+      <a class="btn" href="#how">How it works</a>
+      <a class="btn ghost" href="/privacy/">Privacy Policy</a>
+      <a class="btn ghost" href="/terms/">Terms and Conditions</a>
+    </div>
+  </div>
+  <div class="hero-art"><img src="/images/logo-512.png" width="512" height="512" alt="SMS Gateway logo: a speech bubble with signal arcs radiating outward"></div>
+</section>
+
+<section class="section" id="how">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li><strong>You send a request</strong>Use the web app, the API, a browser extension or a script. Your request goes to your SMS Gateway server over HTTPS.</li>
+    <li><strong>The server rings the phone</strong>It sends a small, encrypted wake-up (a &ldquo;doorbell&rdquo;) through Firebase Cloud Messaging. The doorbell carries no message text and no recipient.</li>
+    <li><strong>The phone sends the SMS</strong>The app calls your server, fetches the job and sends the text with the phone&rsquo;s own SIM. It reports sent, delivered or failed back to the server.</li>
+    <li><strong>Incoming texts come back</strong>The app copies each text the phone receives to your server, so you can read it in the web app or have it forwarded to a webhook.</li>
+  </ol>
+  <p>Each server is independent. It holds its own Firebase credentials and talks to Firebase Cloud Messaging itself. You can run one yourself, or use one run by someone you trust. The app only ever talks to the server you pair it with.</p>
+</section>
+
+<section class="section">
+  <h2>What you get</h2>
+  <div class="cards">
+    <div class="card"><h3>Android app</h3><p>Sends and receives SMS on your phone, supports several SIMs, and reports battery, network and delivery status. Pair it with a QR code or a short code.</p></div>
+    <div class="card"><h3>Web app</h3><p>Read conversations, search, send, manage devices, SIMs, webhooks and API tokens. Optional contact suggestions from your phone&rsquo;s address book.</p></div>
+    <div class="card"><h3>REST API</h3><p>Send and read messages from your own software with scoped API tokens. The device protocol and every endpoint are documented.</p></div>
+    <div class="card"><h3>Webhooks</h3><p>Forward received, sent, delivered and failed messages to other systems. Each delivery is HMAC-signed, retried on failure and logged.</p></div>
+    <div class="card"><h3>Browser extensions</h3><p>Chrome and Firefox extensions let you send an SMS and browse your conversations from the toolbar.</p></div>
+    <div class="card"><h3>Self-hosted or hosted</h3><p>Run the server yourself with Docker (SQLite, PostgreSQL or MySQL/MariaDB), or use a server run by someone else. You choose where your messages live.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Built to keep your messages yours</h2>
+  <ul>
+    <li>Message text and phone numbers are encrypted at rest on the server.</li>
+    <li>The app sends data only to the server you pair it with. It has no ads and no analytics.</li>
+    <li>Optional permissions (reading existing messages, reading contacts) stay off unless you grant them.</li>
+    <li>Removing a device deletes its messages, jobs, contacts, webhooks and tokens from the server.</li>
+  </ul>
+  <p>The details are in the <a href="/privacy/">Privacy Policy</a>, including a data safety summary.</p>
+  <div class="note"><strong>Distribution:</strong> Google Play restricts the SMS permissions, so SMS Gateway is not on Google Play. The Android app is distributed as an APK from the project&rsquo;s releases, and Android may ask you to allow &ldquo;restricted settings&rdquo; before it will grant the SMS permissions. The project documentation explains how.</div>
+</section>
+
+<section class="section">
+  <h2>Use it responsibly</h2>
+  <p>You are sending real texts from your own SIM, and your carrier and the law set the rules. Read the <a href="/terms/">Terms and Conditions</a> before you send anything, especially if you message people other than yourself.</p>
+</section>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p>© a42r <span aria-hidden="true">·</span> <a href="https://www.a42r.com/">All a42r projects</a> <span aria-hidden="true">·</span> <a href="/privacy/">Privacy Policy</a> <span aria-hidden="true">·</span> <a href="/terms/">Terms and Conditions</a></p>
+  </div>
+</footer>
+</body>
+</html>

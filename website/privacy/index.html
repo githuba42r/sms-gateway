@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy - SMS Gateway</title>
+<meta name="description" content="How SMS Gateway handles your data: what the Android app and server process, where it goes, how it is protected, how to delete it, and a data safety summary.">
+<link rel="canonical" href="https://sms-gateway.a42r.com/privacy/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="SMS Gateway">
+<meta property="og:title" content="Privacy Policy - SMS Gateway">
+<meta property="og:description" content="How SMS Gateway handles your data: what the Android app and server process, where it goes, how it is protected, how to delete it, and a data safety summary.">
+<meta property="og:url" content="https://sms-gateway.a42r.com/privacy/">
+<meta property="og:image" content="https://sms-gateway.a42r.com/images/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="SMS Gateway: turn your Android phone into an SMS gateway.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f7f4ee">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/images/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="/images/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/images/apple-touch-icon.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Privacy Policy - SMS Gateway", "url": "https://sms-gateway.a42r.com/privacy/"}</script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-row">
+    <div class="brandrow">
+      <a class="wordmark" href="https://www.a42r.com/" aria-label="a42r home">a42r</a>
+      <a class="proj" href="/"><img src="/images/logo-48.png" width="36" height="36" alt="">SMS Gateway</a>
+    </div>
+    <nav class="site-nav" aria-label="Site"><ul><li><a href="/">Overview</a></li><li><a href="/#how">How it works</a></li><li><a href="/privacy/" aria-current="page">Privacy Policy</a></li><li><a href="/terms/">Terms</a></li></ul></nav>
+  </div>
+</header>
+<main id="main" class="wrap">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/">SMS Gateway</a></li><li><span aria-current="page">Privacy Policy</span></li></ol></nav>
+
+<article class="doc">
+<h1>Privacy Policy</h1>
+<p class="meta">Effective date: <span class="todo">TODO: set the effective date</span> &middot; Applies to the SMS Gateway Android app (package <code>com.a42r.smsgateway</code>), the SMS Gateway server software and its web app and browser extensions, and this website.</p>
+<p class="lede">The short version: SMS Gateway moves your text messages between your phone and a server that <em>you</em> choose. The app sends your messages and contacts only to that server, and it has no ads and no analytics.</p>
+
+<div class="toc"><strong>On this page</strong>
+<ol>
+<li><a href="#who">Who is responsible</a></li>
+<li><a href="#data">What data is processed</a></li>
+<li><a href="#where">Where your data goes</a></li>
+<li><a href="#security">How it is protected</a></li>
+<li><a href="#retention">Keeping and deleting data</a></li>
+<li><a href="#permissions">Android permissions and why</a></li>
+<li><a href="#safety">Data safety summary</a></li>
+<li><a href="#website">This website</a></li>
+<li><a href="#other">Children, changes and contact</a></li>
+</ol></div>
+
+<h2 id="who">1. Who is responsible</h2>
+<p>SMS Gateway has two parts, and two different parties look after your data.</p>
+<ul>
+<li><strong>The server operator</strong> runs the SMS Gateway server you pair your phone with. That might be you (self-hosted), your employer, or someone running a hosted server. The server stores your messages, contacts and account details, so the operator decides how long they are kept and who can reach the server&rsquo;s database and keys. If your server is run by someone else, ask them for their privacy policy as well.</li>
+<li><strong>The app developer</strong> (<span class="todo">TODO: legal entity name, for example the company or individual that publishes SMS Gateway</span>, trading as a42r) wrote the Android app and the server software. The app developer does not receive your messages, contacts or phone numbers just because you use the app. It only sees data if it is also the operator of the server you use. <span class="todo">TODO: confirm whether a42r runs a hosted SMS Gateway server for the public; if so, say so here and add its operator details</span></li>
+</ul>
+
+<h2 id="data">2. What data is processed</h2>
+<p>This is what the app and server handle when you use them.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Data</th><th>Why</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><strong>Text messages you send</strong>: message text, recipient numbers, delivery status</td><td>To send the SMS you asked for, and show its progress.</td><td>The server queues the job. The phone fetches it and sends it with its own SIM.</td></tr>
+<tr><td><strong>Text messages the phone receives</strong>: text, sender, time, which SIM</td><td>To store, show and forward your incoming texts.</td><td>Needs the Receive SMS permission. The app does not become your default messages app. Your normal messages app still receives every text. MMS (pictures, group chats) is never read or uploaded.</td></tr>
+<tr><td><strong>Existing messages on the phone</strong> (optional)</td><td>To upload old texts so your server has your history.</td><td>Needs the Read SMS permission. Never done automatically: you choose 7, 30 or 90 days, or all, in the app, or you press Resync in the web app.</td></tr>
+<tr><td><strong>Contacts</strong> (optional): name, phone numbers and their labels (mobile, home, work)</td><td>To suggest recipients in the web app.</td><td>Needs the Contacts permission. No photos, email addresses, notes or groups. Each sync replaces the last. See <a href="#retention">section 5</a> for how to forget them.</td></tr>
+<tr><td><strong>Device status</strong> (heartbeat): battery level, network type (Wi-Fi, mobile, Ethernet, none), app version, whether battery optimisation is off for the app, the check-in interval, and the list of SIMs with their numbers</td><td>To show whether your phone is online and able to send, and which numbers it has.</td><td>The SIM list is sent only if you grant the Phone permission.</td></tr>
+<tr><td><strong>Push token and pairing keys</strong>: the Firebase Cloud Messaging (FCM) token, a device public key and a shared wake-up key</td><td>So the server can wake your phone and the phone can prove it is yours.</td><td>The matching private key stays on the phone in Android&rsquo;s Keystore-protected storage.</td></tr>
+<tr><td><strong>Account details</strong> on the server: username, optional email address, sign-in credentials, optional two-factor (TOTP) secret, API tokens, webhook URLs and secrets, audit log entries</td><td>To sign you in and run the service.</td><td>If Google sign-in is enabled on the server, the server also receives the Google account identity and email that Google confirms. The administrator&rsquo;s audit log records administrator actions without secrets.</td></tr>
+</tbody></table></div>
+<p>On the phone, the app also keeps its settings (check-in interval, sending limits) and a short-lived outbox of received texts waiting to be uploaded. Received texts are removed from that outbox as soon as the server has them. The app turns off Android backup, so none of this is copied to Google&rsquo;s cloud backup.</p>
+
+<h2 id="where">3. Where your data goes</h2>
+<ul>
+<li><strong>Your server only.</strong> The app sends messages, contacts, device status and keys only to the server you paired it with, over HTTPS. Each request is signed with the phone&rsquo;s key. There is no central SMS Gateway server that sees your traffic.</li>
+<li><strong>Google Firebase Cloud Messaging (FCM).</strong> The server uses FCM to wake your phone. The wake-up message is encrypted, always the same size, and contains no message text and no recipient. Google does process the push itself, including your phone&rsquo;s FCM token and the fact that a push was delivered, under <a href="https://policies.google.com/privacy" rel="noopener">Google&rsquo;s privacy policy</a>. The Firebase project that does this belongs to the server operator.</li>
+<li><strong>Google sign-in (optional).</strong> If the server operator turns on Google sign-in through Firebase Authentication, the server&rsquo;s login page loads Google&rsquo;s sign-in code and contacts Google when it opens. Local username and password sign-in is always available.</li>
+<li><strong>Webhook receivers you configure.</strong> If you set up a webhook, the server posts message details (event, device, SIM, sender or recipient, text, time) to the URL you gave it. That receiver then holds the data under its own rules.</li>
+<li><strong>Email (optional).</strong> If the operator configures an email server, the server sends invitations and verification messages through it.</li>
+<li><strong>Carriers.</strong> Texts travel over your mobile carrier&rsquo;s network like any other SMS. Your carrier can see them as it normally does.</li>
+</ul>
+<p><strong>What the app does not do:</strong> it shows no ads, has no analytics or tracking, and does not sell or share your data with third parties. It uses no third-party service other than Firebase Cloud Messaging (and, if the server enables it, Firebase Authentication).</p>
+
+<h2 id="security">4. How it is protected</h2>
+<ul>
+<li>All traffic between the app, the web app, the browser extensions and the server uses TLS. The app does not allow plain-text (HTTP) connections.</li>
+<li>On the server, message text, sender and recipient numbers, synced contacts, webhook secrets and two-factor secrets are encrypted at rest with keys the server holds. The server operator, or anyone with access to both the database and the key file, can still decrypt them. This is not end-to-end encryption.</li>
+<li>Phone numbers in server logs are masked, and the app never writes message content or contacts to its logs.</li>
+<li>The wake-up push is encrypted per device, and the phone ignores job instructions that are not signed by your server.</li>
+<li>Account administrators cannot read synced contacts. They can manage users and devices as records, but the contact lists are only available to the account that owns them.</li>
+</ul>
+
+<h2 id="retention">5. Keeping and deleting data</h2>
+<ul>
+<li><strong>Messages</strong> stay on the server until you or the operator delete them. The server has no automatic expiry. Webhook delivery logs are pruned after 14 days.</li>
+<li><strong>Removing a device</strong> (Devices page in the web app) permanently deletes that device&rsquo;s SIMs, queued jobs, messages, synced contacts, webhooks and API tokens from the server. The server also tries to tell the phone to wipe its pairing. If the phone is offline, it wipes its pairing the next time it contacts the server. A short audit log entry recording that the device was removed is kept.</li>
+<li><strong>Forgetting contacts</strong> is available at any time without removing the device: use &ldquo;Forget synced contacts&rdquo; in the web app. Your phone&rsquo;s own address book is never changed. To stop the phone uploading contacts, take away the Contacts permission in Android settings.</li>
+<li><strong>Deleting an account</strong> is done by the server&rsquo;s administrator. It permanently deletes the account&rsquo;s devices, messages, jobs, webhooks and tokens. Ask your server operator to do this. <span class="todo">TODO: confirm whether self-service account deletion will be offered, and the contact for deletion requests on any a42r-run server</span></li>
+<li><strong>Unpairing in the app</strong> clears the pairing and the phone&rsquo;s local queue of waiting uploads. Uninstalling the app removes the app&rsquo;s data from the phone.</li>
+<li><strong>Backups.</strong> A server operator may keep database backups. Deleting data on the server does not remove it from backups the operator has already made.</li>
+</ul>
+
+<h2 id="permissions">6. Android permissions and why</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>Permission</th><th>Required?</th><th>Why the app asks for it</th></tr></thead>
+<tbody>
+<tr><td><code>SEND_SMS</code></td><td>Yes, to send</td><td>To send the texts you queue on your server.</td></tr>
+<tr><td><code>RECEIVE_SMS</code></td><td>Yes, to receive</td><td>To copy texts the phone receives to your server. Without it nothing is copied.</td></tr>
+<tr><td><code>READ_SMS</code></td><td>Optional</td><td>Only to upload messages that were already on the phone (history upload and Resync).</td></tr>
+<tr><td><code>READ_CONTACTS</code></td><td>Optional</td><td>To upload your contacts snapshot to your own server for recipient suggestions.</td></tr>
+<tr><td><code>READ_PHONE_STATE</code>, <code>READ_PHONE_NUMBERS</code></td><td>Optional</td><td>To tell your server which SIMs and numbers the phone has, so you can choose a SIM when sending.</td></tr>
+<tr><td><code>POST_NOTIFICATIONS</code></td><td>Recommended</td><td>To show notifications, including the one Android requires while a send runs in the foreground.</td></tr>
+<tr><td><code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_DATA_SYNC</code></td><td>Automatic</td><td>To let a send finish reliably when Android needs it to run in the foreground.</td></tr>
+<tr><td><code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code></td><td>Automatic</td><td>To talk to your server, and to report whether the phone is on Wi-Fi or mobile data.</td></tr>
+</tbody></table></div>
+<p>You can withdraw any permission in Android settings at any time. The app also asks you to set battery use to &ldquo;Unrestricted&rdquo; so Android does not delay background sends.</p>
+
+<h2 id="safety">7. Data safety summary</h2>
+<p>SMS Gateway is not distributed on Google Play, so it has no Play Console data safety form. This summary follows the same headings so you can compare it with other apps.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Question</th><th>Answer</th></tr></thead>
+<tbody>
+<tr><td>Data collected</td><td>SMS content and metadata (messages and phone numbers), contacts (optional), device information (battery, network, app version, SIM numbers), a push token and device keys, and account details. All of it goes to the server you pair with.</td></tr>
+<tr><td>Data shared with third parties</td><td>None by the app. Google Firebase Cloud Messaging carries the encrypted wake-up push and sees your push token. Webhooks, email and Google sign-in are optional, and are set up by the server operator or you.</td></tr>
+<tr><td>Ads or analytics</td><td>None.</td></tr>
+<tr><td>Data sold</td><td>No.</td></tr>
+<tr><td>Encrypted in transit</td><td>Yes (TLS).</td></tr>
+<tr><td>Encrypted at rest</td><td>On the server: yes, for message text, numbers, contacts and secrets. On the phone: pairing keys and sending limits are in Keystore-protected storage. The app-private queue of received texts relies on Android&rsquo;s device encryption and is emptied once the server has the texts.</td></tr>
+<tr><td>Optional data</td><td>Contacts and existing-message history are optional and off until you grant the permission. SIM numbers need the Phone permission.</td></tr>
+<tr><td>Can you request deletion?</td><td>Yes. Remove the device or ask the server administrator to delete the account (see section 5). Use &ldquo;Forget synced contacts&rdquo; for contacts only.</td></tr>
+<tr><td>Cloud backup</td><td>Turned off for the app.</td></tr>
+</tbody></table></div>
+
+<h2 id="website">8. This website</h2>
+<p>This website is a static site. It sets no cookies, runs no analytics and makes no requests to third parties. As with <a href="https://www.a42r.com/privacy/">www.a42r.com</a>, the web server and any service in front of it may keep standard access logs (IP address, time and page requested) for a short time for security and troubleshooting. <span class="todo">TODO: confirm the hosting and logging arrangements for this subdomain</span></p>
+
+<h2 id="other">9. Children, changes and contact</h2>
+<p><strong>Children.</strong> SMS Gateway is a tool for adults who manage their own phone and server. It is not aimed at children. <span class="todo">TODO: confirm the age statement and any jurisdiction-specific rights, such as GDPR or Australian Privacy Act wording, that your legal adviser requires</span></p>
+<p><strong>Changes.</strong> If this policy changes, the new version will be posted here with a new effective date.</p>
+<p><strong>Contact.</strong> Questions or requests about this policy: <span class="todo">TODO: contact email address</span>. Postal address: <span class="todo">TODO: postal address</span>.</p>
+<p class="meta"><a href="/terms/">Terms and Conditions</a></p>
+</article>
+
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <p>© a42r <span aria-hidden="true">·</span> <a href="https://www.a42r.com/">All a42r projects</a> <span aria-hidden="true">·</span> <a href="/privacy/">Privacy Policy</a> <span aria-hidden="true">·</span> <a href="/terms/">Terms and Conditions</a></p>
+  </div>
+</footer>
+</body>
+</html>

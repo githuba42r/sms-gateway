@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">SMS Gateway</title>
+  <!-- single colour (currentColor-style ink); text bars are cut out of the bubble -->
+  <path fill="#1c2430" fill-rule="evenodd" d="M92 150H288A52 52 0 0 1 340 202V318A52 52 0 0 1 288 370H178L92 452V370A52 52 0 0 1 40 318V202A52 52 0 0 1 92 150ZM110 212H270A14 14 0 0 1 270 240H110A14 14 0 0 1 110 212ZM110 278H200A14 14 0 0 1 200 306H110A14 14 0 0 1 110 278Z"/>
+  <g fill="none" stroke="#1c2430" stroke-width="22" stroke-linecap="round">
+    <path d="M360 114A50 50 0 0 1 410 164"/>
+    <path d="M360 78A86 86 0 0 1 446 164"/>
+    <path d="M360 42A122 122 0 0 1 482 164"/>
+  </g>
+  <circle cx="360" cy="164" r="18" fill="#1c2430"/>
+</svg>
