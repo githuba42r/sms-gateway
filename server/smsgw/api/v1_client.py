@@ -17,7 +17,7 @@ from .admin import Services, abort_json, enforce_csrf, forbid_admin, resolve_pri
 def make_client_blueprint(services: Services, jobs: JobService,
                           messages: MessageService | None = None,
                           devsvc: DeviceService | None = None,
-                          webhooks: WebhookService | None = None) -> Blueprint:
+                          webhooks: WebhookService | None = None, mms=None) -> Blueprint:
     bp = Blueprint("v1_client", __name__)
 
     @bp.before_request
@@ -45,10 +45,15 @@ def make_client_blueprint(services: Services, jobs: JobService,
         if not isinstance(b, dict):
             abort_json(400, "JSON object body required")
         restrict = g.api_token.device_id if g.auth_via == "token" else None
+        if b.get("attachments"):        # MMS: carriers block bulk MMS, so on top of the per-minute send limit
+            n = len(b["to"]) if isinstance(b.get("to"), list) else 1
+            for _ in range(max(1, min(n, 20))):
+                rate_limit(services, f"mmssend:acct:{g.account.id}", services.settings.mms_send_rate_per_hour, 3600)
         try:
             created_jobs, created = jobs.enqueue_ex(
                 g.account, b.get("to"), b.get("text"), b.get("device_id"), b.get("sim"),
-                request.headers.get("Idempotency-Key") or None, restrict_device_id=restrict)
+                request.headers.get("Idempotency-Key") or None, restrict_device_id=restrict,
+                attachments=b.get("attachments"), subject=b.get("subject"))
         except JobError as e:
             return jsonify(error=e.code, detail=e.detail), e.status
         return jsonify(jobs=[_brief(j) for j in created_jobs]), (202 if created else 200)
@@ -82,7 +87,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
             abort_json(403, "token lacks read scope")
         return g.api_token.device_id
 
-    def _pub(m):
+    def _pub(m, atts=None):
         d = {"id": m.id, "device_id": m.device_id, "direction": m.direction,
              "address": m.address, "body": m.body,
              "sim_subscription_id": m.sim_subscription_id, "ts_ms": m.ts_ms}
@@ -91,7 +96,15 @@ def make_client_blueprint(services: Services, jobs: JobService,
                      segments_total=m.segments_total, segments_sent=m.segments_sent,
                      segments_delivered=m.segments_delivered, segments_failed=m.segments_failed,
                      updated_ts=m.updated_ts)
+        if m.kind == "mms":             # MMS entries only (an entry without "kind" is an SMS): metadata, never bytes
+            d.update(kind="mms", subject=m.subject, attachments=(atts or {}).get(m.job_id or m.id, []))
+            if m.participants:
+                d["participants"] = list(m.participants)
         return d
+
+    def _pubs(entries):
+        atts = mms.attachments_for(entries) if mms is not None else {}
+        return [_pub(m, atts) for m in entries]
 
     @bp.get("/api/v1/messages")
     def list_messages():
@@ -110,7 +123,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
                 limit=limit, order=request.args.get("order") or "asc")
         except MessageError as e:
             return jsonify(error=e.code, detail=e.detail), e.status
-        return jsonify(messages=[_pub(m) for m in msgs], next_cursor=nxt)
+        return jsonify(messages=_pubs(msgs), next_cursor=nxt)
 
     @bp.delete("/api/v1/messages/<entry_id>")
     def delete_message(entry_id):
@@ -144,7 +157,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
             abort_json(400, f"q too long (max {MAX_QUERY_CHARS})")
         rate_limit(services, f"search:acct:{g.account.id}", 30, 60)     # decrypts up to 10000 rows per call
         res, truncated, skipped = messages.search(g.account.id, q, restrict)
-        return jsonify(results=[_pub(m) for m in res], window_days=SEARCH_WINDOW_DAYS,
+        return jsonify(results=_pubs(res), window_days=SEARCH_WINDOW_DAYS,
                        truncated=truncated, skipped=skipped)
 
     @bp.post("/api/v1/devices/<device_id>/resync")

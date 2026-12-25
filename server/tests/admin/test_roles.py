@@ -28,6 +28,9 @@ ROUTES = {
     ("POST", "/api/v1/device/heartbeat"): "device", ("POST", "/api/v1/device/jobs/pull"): "device",
     ("POST", "/api/v1/device/jobs/<job_id>/report"): "device", ("POST", "/api/v1/device/messages"): "device",
     ("GET", "/api/v1/device/sync-cursor"): "device", ("GET", "/api/v1/device/account"): "device", ("POST", "/api/v1/device/contacts"): "device",
+    ("GET", "/api/v1/device/jobs/<job_id>/attachments/<attachment_id>"): "device",
+    ("PUT", "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>"): "device",
+    ("PUT", "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>/missing"): "device",
     # ---- shared ----
     ("GET", "/account/security"): "shared", ("POST", "/api/v1/auth/logout"): "shared",
     ("GET", "/api/v1/auth/csrf"): "shared", ("GET", "/api/v1/account/security"): "shared",
@@ -74,6 +77,8 @@ ROUTES = {
     ("GET", "/api/v1/messages/<job_id>"): "user",
     ("DELETE", "/api/v1/messages/<entry_id>"): "user", ("GET", "/api/v1/conversations"): "user",
     ("GET", "/api/v1/search"): "user",
+    ("POST", "/api/v1/attachments"): "user", ("GET", "/api/v1/attachments/<id>"): "user",
+    ("DELETE", "/api/v1/attachments/<id>"): "user",
     ("POST", "/api/v1/tokens"): "user", ("GET", "/api/v1/tokens"): "user",
     ("DELETE", "/api/v1/tokens/<token_id>"): "user",
     ("POST", "/api/v1/webhooks"): "user", ("GET", "/api/v1/webhooks"): "user",

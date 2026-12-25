@@ -250,6 +250,11 @@ class PairingService:
         key = load_public_key(s("device_pubkey", 8192))
         signature = s("signature")
         sims = self._parse_sims(body.get("sims", []))
+        try:                                                    # MMS: caps + per-SIM carrier limit (spec §3.5)
+            from .mms import parse_caps, parse_mms_limits
+            caps, limits = parse_caps(body.get("caps")), parse_mms_limits(body.get("sims", []))
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
 
         hw = body.get("hardware_id")
         if hw is not None and not (isinstance(hw, str) and HARDWARE_ID_RE.fullmatch(hw)):
@@ -273,9 +278,9 @@ class PairingService:
                              device_pubkey=public_pem(key), device_auth_hash=sha256_hex(device_auth),
                              push_key_enc=self._crypto.encrypt(push_key, device_id.encode()), status="active",
                              default_sim=sims[0][0] if sims else None, created_ts=int(self._now()),
-                             hardware_id=hw)
+                             hardware_id=hw, caps=caps)
                 try:
-                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None),
+                    self._r.devices.create(dev, self._sim_rows(device_id, sims, sims[0][0] if sims else None, limits),
                                            claim_default=True, pairing_id=pt.id)
                 except Conflict:       # lost the race for this (account, hardware_id): update the winner
                     existing = self._r.devices.by_hardware_id(pt.account_id, hw)
@@ -291,8 +296,8 @@ class PairingService:
                           push_key_enc=self._crypto.encrypt(push_key, existing.id.encode()), status="active",
                           default_sim=default, last_heartbeat_ts=None, heartbeat_interval_s=None, battery=None,
                           network=None, app_version=None, unrestricted_battery=None, probe_sent_ts=None,
-                          offline_notified=False)
-            if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default),
+                          offline_notified=False, caps=caps)
+            if self._r.devices.repair(existing.id, values, self._sim_rows(existing.id, sims, default, limits),
                                       int(self._now()), claim_default_for=pt.account_id, pairing_id=pt.id):
                 return self._paired(Registration(existing.id, device_auth, base64.b64encode(push_key).decode(),
                                                  pt.account_id, True, pt.id, name))
@@ -330,11 +335,12 @@ class PairingService:
                           reg.device_id)
         return reg
 
-    def _sim_rows(self, device_id: str, sims, default: Optional[int]) -> list[Sim]:
+    def _sim_rows(self, device_id: str, sims, default: Optional[int], limits=None) -> list[Sim]:
         aad = device_id.encode()
+        limits = limits or {}
         return [Sim(device_id=device_id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                    label=label, is_default=(sid == default))
+                    label=label, is_default=(sid == default), mms_max_bytes=limits.get(sid))
                 for sid, num, label in sims]
 
     @staticmethod

@@ -174,6 +174,8 @@ class AdminOps(UserActions):
             st = self._dev.status(d, self._now())
             devices[st if st in devices else "other"] += 1
         return {"users": users, "devices": devices, "queued_jobs": self._r.jobs.count_queued(),
+                # MMS: server-wide stored attachment ciphertext only (never per user, never names or types)
+                "attachment_bytes": self._r.blobs.total_bytes() if self._r.blobs is not None else 0,
                 "services": {"fcm": self._fcm.get() is not None, "firebase_auth": self._auth.firebase_ready(),
                              "smtp": bool(self._mail.configured())}}
 

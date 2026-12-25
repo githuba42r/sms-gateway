@@ -20,6 +20,7 @@ LEASE_TTL_S = 45
 LEASE_SAFETY_S = 10          # a step must finish this long before the lease would lapse
 TICK_S = 15
 PRUNE_EVERY_S = 3600
+MMS_SWEEP_EVERY_S = 600      # expired staged MMS uploads + orphan blobs (spec §3.1, §3.6)
 DOORBELL_BUDGET_S = 20
 DOORBELL_MAX_JOBS = 100
 ATTEMPT_ALLOWANCE_S = 15     # one webhook attempt may overrun the batch budget by this much
@@ -41,9 +42,10 @@ class LeaseLost(Exception):
 
 class Scheduler:
     def __init__(self, jobs, devices, webhooks, settings_repo, clock: Callable[[], float] = time.time,
-                 *, holder: Optional[str] = None, mail=None, housekeeping=None):
+                 *, holder: Optional[str] = None, mail=None, housekeeping=None, mms=None):
         self._jobs, self._devices, self._hooks = jobs, devices, webhooks
         self._mail, self._housekeeping = mail, housekeeping
+        self._mms, self._last_mms_sweep = mms, None
         self._settings, self._clock = settings_repo, clock
         self.holder = holder or uuid.uuid4().hex
         self._last_prune: Optional[float] = None
@@ -103,6 +105,10 @@ class Scheduler:
             step("webhooks", lambda: self._deliver(cur))
             if self._mail is not None:
                 step("outbox", lambda: self._send_outbox(cur))
+            if self._mms is not None and (self._last_mms_sweep is None
+                                          or cur() - self._last_mms_sweep >= MMS_SWEEP_EVERY_S):
+                self._last_mms_sweep = cur()
+                step("mms_sweep", lambda: self._mms.sweep(cur()))
             if self._last_prune is None or cur() - self._last_prune >= PRUNE_EVERY_S:
                 self._last_prune = cur()
                 step("prune", lambda: self._hooks.prune_deliveries(cur()))

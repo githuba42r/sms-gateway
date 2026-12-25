@@ -15,6 +15,7 @@ from contacts.conftest import World, c, page
 BOB_TEXT = "BOB-SECRET-TEXT-4711"
 BOB_TO = "+61400777888"
 BOB_CONTACT = "Bobs Secret Contact"
+BOB_JPEG = b"\xff\xd8\xff\xe0BOB-SECRET-PIXELS-0815" + b"\x00" * 64
 
 
 @pytest.fixture
@@ -38,6 +39,17 @@ def world(tmp_path):
          "ts_ms": int(w.clock.t * 1000)}]}).status_code == 200
     assert w.upload([c("1", BOB_CONTACT, "0400 777 888")], dev=bob_dev).status_code == 200
     w.bob_msg = w.ns.repos.messages.get_by_device_msg(w.bob_dev.device_id, "b1").id
+    # MMS: Bob's staged upload, his sent MMS job's attachment and a part of his received MMS
+    assert bob_dev.post("/api/v1/device/heartbeat", {"caps": ["mms_recv", "mms_send"]}).status_code == 200
+    up = lambda: bob_cl.post("/api/v1/attachments", data=BOB_JPEG, headers=dict(bob_csrf, **{"Content-Type": "image/jpeg"}))
+    w.bob_staged, w.bob_sent_att = up().json["id"], up().json["id"]
+    r = bob_cl.post("/api/v1/messages", headers=bob_csrf, json={"to": BOB_TO, "text": "", "attachments": [w.bob_sent_att]})
+    assert r.status_code == 202, r.json
+    w.bob_mms_job = r.json["jobs"][0]["id"]
+    assert bob_dev.post("/api/v1/device/messages", {"messages": [
+        {"device_msg_id": "bm1", "direction": "in", "address": BOB_TO, "body": BOB_TEXT, "sim_subscription_id": 1,
+         "ts_ms": 5, "kind": "mms", "parts": [{"ordinal": 0, "content_type": "image/jpeg", "size": len(BOB_JPEG)}]}]}
+                         ).status_code == 200
     w.alice_tok = w.token(["read", "send"])
     return w
 
@@ -61,6 +73,12 @@ def _calls(w):
         ("POST", f"/api/v1/devices/{d}/contacts/sync", {}, "/api/v1/devices/<device_id>/contacts/sync"),
         ("DELETE", f"/api/v1/devices/{d}/contacts", {"confirm": "forget"}, "/api/v1/devices/<device_id>/contacts"),
         ("GET", f"/api/v1/pairing/{p}", None, "/api/v1/pairing/<pairing_id>"),
+        ("GET", f"/api/v1/attachments/{w.bob_staged}", None, "/api/v1/attachments/<id>"),
+        ("GET", f"/api/v1/attachments/{w.bob_sent_att}?thumb=1", None, "/api/v1/attachments/<id>"),
+        ("GET", f"/api/v1/attachments/{w.bob_sent_att}", None, "/api/v1/attachments/<id>"),
+        ("DELETE", f"/api/v1/attachments/{w.bob_staged}", None, "/api/v1/attachments/<id>"),
+        ("POST", f"/api/v1/attachments?thumb_of={w.bob_staged}", None, None),
+        ("POST", "/api/v1/messages", {"to": "+61400111222", "text": "", "attachments": [w.bob_staged]}, None),
         # ids inside bodies / query strings
         ("PUT", "/api/v1/account/default-device", {"device_id": d}, None),
         ("POST", "/api/v1/messages", {"to": "+61400111222", "text": "x", "device_id": d}, None),
@@ -77,7 +95,10 @@ _OTHER = re.compile(r"^/(api/v1/admin/|invite/|totp/recover/|verify-email/|admin
 
 
 def test_matrix_covers_every_id_route(world):
-    covered = {x[3] for x in _calls(world) if x[3]} | {"/api/v1/device/jobs/<job_id>/report"}
+    covered = {x[3] for x in _calls(world) if x[3]} | {"/api/v1/device/jobs/<job_id>/report",
+                                                       "/api/v1/device/jobs/<job_id>/attachments/<attachment_id>",
+                                                       "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>",
+                                                       "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>/missing"}
     rules = {r.rule for r in world.app.url_map.iter_rules() if "<" in r.rule and not _OTHER.match(r.rule)
              and not r.rule.startswith("/static")}
     assert rules - covered == set(), "add these routes to the IDOR matrix"
@@ -87,7 +108,7 @@ def test_matrix_covers_every_id_route(world):
 def test_other_accounts_ids_are_refused_and_leak_nothing(world, via):
     w = world
     secrets_ = [BOB_TEXT, BOB_TO, "400777888", BOB_CONTACT, "bob-phone", "hooks.example.com/bob", w.bob_token,
-                w.bob.username + "@", "bobtok"]
+                w.bob.username + "@", "bobtok", "BOB-SECRET-PIXELS"]
     for method, url, body, _ in _calls(w):
         headers = dict(w.alice_tok) if via == "token" else dict(w.csrf)   # session-only routes refuse a token (401)
         kw = {"headers": headers}
@@ -114,6 +135,8 @@ def test_other_accounts_ids_are_refused_and_leak_nothing(world, via):
     assert w.ns.repos.accounts.get(w.bob.id).default_device_id == w.bob_dev.device_id
     assert w.ns.repos.accounts.get(w.acct.id).default_device_id != w.bob_dev.device_id
     assert w.ns.repos.jobs.list_queued_for_device(w.dev.device_id) == []     # nothing was sent via Bob's phone
+    assert w.ns.repos.attachments.get(w.bob_staged).state == "staged"       # Bob's upload is untouched, not consumed
+    assert w.ns.repos.attachments.thumb_for(w.bob_staged) is None
 
 
 def test_list_endpoints_never_return_another_accounts_data(world):
@@ -131,6 +154,23 @@ def test_list_endpoints_never_return_another_accounts_data(world):
                 assert s not in text, (url, s)
     text = w.client.get("/api/v1/tokens", headers=w.csrf).get_data(as_text=True)
     assert w.bob_token_id not in text and "bobtok" not in text
+
+
+def test_a_device_cannot_reach_another_accounts_mms_bytes(world):
+    w = world
+    path = f"/api/v1/device/jobs/{w.bob_mms_job}/attachments/{w.bob_sent_att}"
+    r = w.dev.get(path)
+    assert r.status_code == 404 and b"BOB-SECRET" not in r.data
+    w.bob_dev.post("/api/v1/device/jobs/pull", {})            # Bob's SMS job, then his MMS job
+    w.bob_dev.post("/api/v1/device/jobs/pull", {})            # leased by Bob's phone: still nothing for Alice's
+    assert w.dev.get(path).status_code == 404
+    assert w.bob_dev.get(path).data == BOB_JPEG
+    for sub in ("", "/missing"):
+        p = "/api/v1/device/messages/bm1/parts/0" + sub
+        r = w.dev.c.put(p, data=BOB_JPEG if not sub else b"", headers=w.dev.headers("PUT", p, BOB_JPEG if not sub else b""))
+        assert r.status_code == 404, (p, r.status_code)
+    m = w.ns.repos.messages.get_by_device_msg(w.bob_dev.device_id, "bm1")
+    assert w.ns.repos.attachments.by_ordinal(m.id, 0).state == "pending"
 
 
 def test_a_device_cannot_report_or_pull_another_accounts_job(world):
