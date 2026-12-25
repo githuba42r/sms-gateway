@@ -13,7 +13,7 @@ from ..authconfig import AuthSettingsError
 from .admin import Services, enforce_csrf, require_admin_session, resolve_principal
 
 
-def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint:
+def make_admin_console_blueprint(services: Services, ops: AdminOps, phoneauth=None) -> Blueprint:
     bp = Blueprint("v1_admin", __name__)
     audit = services.audit
 
@@ -106,18 +106,31 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps) -> Blueprint
         return _device_action("remove", lambda: ops.remove_device(device_id, _body().get("confirm")))
 
     # ---- authentication settings ----
+    def _describe() -> dict:
+        d = services.auth.describe()
+        if phoneauth is not None:
+            # phone sign-in (spec §3.4): FCM must be configured; counts only, never who
+            d["phone_signin_ready"] = bool(phoneauth.push_ready())
+            d["phone_signin_counts"] = phoneauth.counts()
+        return d
+
     @bp.get("/api/v1/admin/auth")
     def get_auth():
-        return jsonify(services.auth.describe())
+        return jsonify(_describe())
 
     @bp.put("/api/v1/admin/auth")
     def put_auth():
+        body = request.get_json(silent=True)
+        if (isinstance(body, dict) and body.get("phone_signin_enabled") is True and phoneauth is not None
+                and not phoneauth.push_ready()):
+            return jsonify(error="push_not_configured",
+                           detail="phone sign-in needs push messaging (FCM): set it up under Settings, Push messaging"), 422
         try:
-            fields = services.auth.update(request.get_json(silent=True))
+            fields = services.auth.update(body)
         except AuthSettingsError as e:
             return jsonify(error=e.code, detail=e.detail), 422
         audit.record(g.account.id, "settings.auth.update", "settings", "auth", "fields=" + ",".join(fields))
-        return jsonify(services.auth.describe())
+        return jsonify(_describe())
 
     # ---- audit log ----
     @bp.get("/api/v1/admin/audit")

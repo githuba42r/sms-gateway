@@ -15,7 +15,8 @@ this file (and if a heading names a route that no longer exists). Keep the headi
 
 Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | [Messages](#messages) | [Devices](#devices) | [Contacts](#contacts) |
 [Webhooks](#webhooks) | [API tokens](#api-tokens) | [Account security](#account-security) | [Admin](#admin) |
-[Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) | [Webhook format](#webhook-format-and-verification)
+[Phone sign-in](#phone-sign-in) | [Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) |
+[Webhook format](#webhook-format-and-verification)
 
 ## Conventions
 
@@ -782,12 +783,15 @@ Revokes and deletes the device with its jobs/messages/SIMs. Body `{"confirm":"<d
 ### `GET /api/v1/admin/auth`
 
 `200 {"firebase_enabled","firebase_configured","project_id","web_config":{apiKey,authDomain,appId,projectId,messagingSenderId?}|null,
-"local_login_enabled": true,"signup_enabled","signup_requires_approval"}`.
+"local_login_enabled": true,"signup_enabled","signup_requires_approval","phone_signin_enabled","phone_signin_ready",
+"phone_signin_counts":{"users_with_email","users_with_mobile_field","users_with_sim_number","users_with_approving_phone"}}`.
+`phone_signin_ready` = push messaging (FCM) is configured; the counts are numbers only (never who).
 
 ### `PUT /api/v1/admin/auth`
 
-Any of `firebase_enabled`, `project_id`, `web_config`, `signup_enabled`, `signup_requires_approval` (applied immediately,
-env values are only the defaults). `web_config.projectId` must equal `project_id`; enabling needs both. Local
+Any of `firebase_enabled`, `project_id`, `web_config`, `signup_enabled`, `signup_requires_approval`, `phone_signin_enabled`
+(applied immediately, env values are only the defaults; `PHONE_SIGNIN_ENABLED` defaults to false). Turning phone sign-in on
+without FCM is `422 push_not_configured`. `web_config.projectId` must equal `project_id`; enabling needs both. Local
 username/password sign-in cannot be turned off: `{"local_login_enabled": false}` is `422 local_login_cannot_be_disabled`.
 `200` as GET; `422 invalid | invalid_project_id | invalid_web_config | project_mismatch | firebase_not_configured | nothing_to_update`.
 Audit-logged (field names only).
@@ -875,6 +879,154 @@ Sending messages returns `503 push_unavailable` until a key is added again.
 Reset the saved client options (the four public values from `google-services.json`; the service account is not touched).
 Same confirmation rule (`{"confirm":"reset"}` or `?confirm=reset`, else `422 confirmation_required`). `200` status. Audit action
 `settings.fcm.client_options.reset` (no values). New pairing QR codes then carry no `fcm` block until the options are saved again.
+
+## Phone sign-in
+
+Phone-approved sign-in with number matching for **user** accounts (administrators keep password + two-factor). Design:
+`docs/superpowers/specs/2026-12-25-phone-auth-design.md`. It is offered only while the administrator switched it on
+(`phone_signin_enabled`, Settings > Authentication, step 6) **and** push messaging (FCM) is configured; otherwise every
+public route below answers `404 {"error":"phone_signin_disabled"}` (the status/complete routes `404`), and the device routes
+answer an empty list / `404`. Local username/password and Google sign-in are unchanged. Every endpoint is
+`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`.
+
+Flow: the browser `start`s with an email or mobile number and shows "Sign-in pending" with a 2-digit number. The account's
+phones that advertise the heartbeat capability `phone_auth` get an encrypted [`auth` doorbell](#the-auth-doorbell); the phone
+shows that number and two decoys, and posts a signed [decision](#post-apiv1deviceauthrequest_iddecision). The browser polls
+`status` every 2 s and calls `complete`, which creates the session (web) or an API token (extension), or first asks for
+the TOTP code (an approval with `uv=false` on a two-factor account).
+
+**Identifier.** One string: containing `@` it is an email (matched case-insensitively against the account email);
+otherwise a phone number in any format, normalised with `DEFAULT_REGION` to E.164 and matched against the account's
+[mobile number](#get-apiv1accountmobile) **and** the SIM numbers its non-revoked devices report. It must resolve to
+**exactly one** account; zero or several are a no-match. Only an active local `user` account (with a password; Google-only
+accounts do not match), not suspended, under 10 rings per hour, with at least one *ringable* phone (status `active`, push
+token and key, capability `phone_auth`; at most 5 ring) gets a real request. **Every other case gets the identical answer**
+through a *phantom* request that can only expire: the response never says whether an account or a phone exists, and the
+FCM ring is sent from a background executor, never inside the request.
+
+**Lifetime and states.** 120 s, single use; one active request per account (a new start makes the old one `superseded`).
+`pending -> approved -> completed`, `approved -> awaiting_code -> completed`, `pending -> denied | expired | cancelled |
+superseded`, `approved | awaiting_code -> expired` (`complete` must follow an approval within 60 s, a TOTP code within
+5 min). Rows are purged 24 h after creation.
+
+**Fatigue limits.** At most 10 rings per rolling hour per account (starts + resends; beyond it starts are phantoms and
+resends ring nothing). Three refusals within an hour (deny, wrong number, "It wasn't me") suspend phone sign-in for that
+account for 1 h (audited as `auth.phone.suspended`; the account's verified email is told when SMTP is configured).
+Password sign-in is not affected.
+
+**Browser binding.** `start` returns `poll_secret` (256 bits); send it in the `X-Login-Secret` header on every later call.
+It is never accepted from the URL (a query-string copy is ignored). For `client=web`, `start` also sets the binding cookie
+`__Host-smsgw_plogin` (`smsgw_plogin` when `PUBLIC_URL` is plain http; HttpOnly, `SameSite=Strict`, `Path=/`, 180 s), which
+`complete` and `cancel` require (`403 binding_mismatch`). Only SHA-256 hashes of both are stored.
+
+### `GET /api/v1/auth/methods`
+
+**public.** `200 {"password": true, "google": <bool>, "phone": <bool>}` (server settings only, nothing per account).
+
+### `POST /api/v1/auth/phone/start`
+
+**public**, no CSRF. Body `{"identifier", "client": "web"|"extension", "label"?}`. `label` is for the extension only: 1-40
+characters from `[A-Za-z0-9 ._()-]` (shown on the phone); with `client=web` any label is `422 bad_label`.
+`200 {"request_id": "<22 base64url>", "number_to_match": 10-99, "expires_in": 120, "poll_secret": "<43 base64url>",
+"poll_interval_ms": 2000}`, identical for phantoms (which get a random number too), plus the binding cookie for web.
+`404 phone_signin_disabled`, `409 setup_required`, `422 invalid_identifier | bad_client | bad_label`,
+`429 rate_limited` (10/min and 60/h per client IP, 5 per 15 min per identifier whatever its spelling, at most 500 pending
+requests server-wide).
+
+### `GET /api/v1/auth/phone/{request_id}/status`
+
+**public** + `X-Login-Secret`. `200 {"status": "pending"|"approved"|"awaiting_code"|"denied"|"expired"|"cancelled"|
+"superseded"|"completed", "expires_in", "resend_in"}` (seconds). `denied` carries no reason. A wrong secret or an unknown
+id is `404 not_found`. 60/min per request and 240/min per IP.
+
+### `POST /api/v1/auth/phone/{request_id}/resend`
+
+**public** + `X-Login-Secret`. Rings the phones again (a new `push_id`, the same `st`). `200 {"resend_in": 30}`;
+`429 rate_limited` during the 30 s cooldown or after 3 rings of the request (`Retry-After`), `409 not_pending`. Phantoms
+answer the same.
+
+### `POST /api/v1/auth/phone/{request_id}/cancel`
+
+**public** + `X-Login-Secret` (+ the binding cookie for web). `200 {"ok": true}`, idempotent. A pending request becomes
+`cancelled` and its phones get `auth_resolved`.
+
+### `POST /api/v1/auth/phone/{request_id}/complete`
+
+**public** + `X-Login-Secret`; `Content-Type: application/json` is required (`415` otherwise: a cross-site form cannot send
+it, and a script needs a CORS preflight), and for web the binding cookie (`403 binding_mismatch`). Body (optional)
+`{"code"}` | `{"recovery_code"}` (the TOTP step), and for the extension `{"replaces_token"}`.
+- web: `200 {"account", "csrf_token"}` and the session cookie (as `POST /api/v1/auth/login`; the session records
+  `amr=phone`); `recovery_codes_remaining` is added after a recovery code.
+- extension: `200 {"token": "smsgw_...", "token_id", "scopes": ["read","send"], "label": "Browser extension (<label>)"}`,
+  shown once and listed under [API tokens](#api-tokens). A valid `replaces_token` of the same account is revoked. At most
+  10 live extension tokens per account: the oldest is revoked (audited `token.revoke.cap`).
+- An approval with `uv=false` on an account with two-factor: `200 {"totp_required": true, "email_recovery": <SMTP
+  configured>, "challenge"}` and the request becomes `awaiting_code` (5 min). Send `complete` again with the code. A wrong
+  code is `401 {"error":"invalid credentials"}` and counts in the account's shared lockout. `challenge` is a normal
+  half-login challenge: `POST /api/v1/auth/login/totp/email-recovery` accepts it unchanged.
+- `409 not_approved` (not approved yet, refused, cancelled, superseded or already completed), `410 expired`, `404`.
+  10/min per IP.
+
+### `DELETE /api/v1/tokens/current`
+
+**token** (any scope; a session gets `401`, an administrator `403 admin_cannot_use_user_features`). Revokes the bearer token
+itself (the extension's Sign out). `200 {"ok": true}`.
+
+### `GET /api/v1/device/auth/pending`
+
+**device.** `200 {"requests": [<view>]}`: the pending, unexpired requests that target this phone and that it has not
+answered. Call it when the app opens or resumes (covers a missed notification).
+
+### `GET /api/v1/device/auth/{request_id}`
+
+**device.** `200 <view>`, else `404` (not this account's request, not a target of it, or a phantom). The view is
+`{"request_id", "status", "client": "web"|"extension", "label", "requester": {"ip", "ua"}, "ts", "exp", "account_id", "n",
+"st", "m", "server"}`; `ua` is a family + OS summary ("Chrome on Linux"), `server` the `PUBLIC_URL`, and `st` is `null`
+unless the request is pending and this phone has not answered. Optional for the app: the decision is the authoritative check.
+
+### `POST /api/v1/device/auth/{request_id}/decision`
+
+**device** (the standard [signature](#signing-device-requests) over this exact body). Body `{"decision": "approve"|"deny",
+"account_id", "mobile": "+61412345678"|null, "state", "chosen_number": 10-99|null, "decided_ts", "uv": true|false,
+"reason"?: "declined"|"not_me"}`, echoing `aid`, `m` and `st` of the doorbell. Checked in this order, and a failure changes
+nothing: the signature (`401`); `account_id` is this phone's account and the phone is a target (`404`); `SHA-256(state)`
+matches this phone's state (`422 bad_state`), the state is unused (`409 already_decided`), the request is pending
+(`409 already_decided`) and unexpired (`409 expired`); `mobile` equals the expected value (`422 bad_mobile`); `decided_ts`
+is within 300 s of the server time (`422 bad_ts`); a malformed body is `422 bad_decision`. Then the phone's state is used up
+and the request moves once (compare-and-swap): approve with `chosen_number == n` -> `approved` (storing `uv`); approve with
+another number -> `denied` (wrong number); deny -> `denied` (`declined` unless `reason` says `not_me`). The other phones get
+`auth_resolved`. `200 {"status": "approved"|"denied"}`. 30/min per phone. Audited (`auth.phone.approve | deny`, ids only).
+
+### The `auth` doorbell
+
+Sealed like every [doorbell](#doorbell-fcm-push), one per target phone and ring. Plaintext (sorted keys, compact):
+`{"aid","challenge_key","exp","m","n","push_id","rid","server_url","st","ts","type":"auth","v":1}`: `rid` request id, `ts`
+request time and `exp` expiry (Unix seconds, `exp = ts + 120`), `aid` the account id (must equal the paired account's
+id), `n` the correct number (10-99), `st` this phone's single-use state (22 base64url), `m` the expected mobile: the
+identifier when the sign-in used a number, else the phone's default-SIM number when it reports one, else `null`. The phone
+picks two distinct decoys (10-99, not `n`) itself. `push_id` is fresh for every ring (`auth-<32 hex>`), so a resend has a
+new `push_id` and the same `st`; the payload is fixed per `push_id`. `auth_resolved`:
+`{"challenge_key","push_id","rid","server_url","type":"auth_resolved","v":1}` (`push_id` `auth-resolved-<32 hex>`).
+
+The capability: `POST /api/v1/device/heartbeat` / `register` `"caps"` gains `"phone_auth"` while the app's *Approve sign-ins
+on this phone* is on (absent `caps` leaves the stored value unchanged; a list without it turns approvals off).
+
+### `GET /api/v1/account/mobile`
+
+**session**, user. `200 {"mobile": "+61412345678"|null, "phone_signin": {"enabled", "sim_numbers_known": <count>,
+"approving_devices": [{"id", "name"}]}}`. SIM numbers are counted, never shown here.
+
+### `PUT /api/v1/account/mobile`
+
+**session**, user. `{"mobile", "password", "code"?|"recovery_code"?}` (the password, plus a TOTP or recovery code when
+two-factor is on; the shared lockout applies, `403 invalid_credentials`). Normalised to E.164, stored encrypted with a
+server-wide lookup index; unique per server. `200` (as GET), `409 mobile_in_use`, `422 invalid`, 5 changes per hour per
+account. Audited `account.mobile.set` (no number).
+
+### `DELETE /api/v1/account/mobile`
+
+**session**, user. `{"password", "code"?|"recovery_code"?}`. Clears the number. `200` (as GET). Audited
+`account.mobile.clear`.
 
 ## Device protocol
 
@@ -1227,7 +1379,7 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair"|"auth"|"auth_resolved","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<b64>"}`.
   `challenge_key` is 16 bytes in base64, `HMAC-SHA256(push_key, "smsgw/doorbell/challenge_key/v1\0" + push_id)[:16]`:
   every field is fixed for a given `push_id`, so a retried doorbell (same `push_id`, same IV) is byte-identical and the
   IV never seals two different plaintexts. Clients must not rely on its value.
@@ -1235,9 +1387,12 @@ travels through Google.
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
   Contacts sync; `push_id` is a random id). `contacts_apply`: fetch and apply the contact changes made in the web app
   (`GET /api/v1/device/contacts/changes`, then report with `POST .../changes/result`; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
-  pairing (no server call is needed or possible: the row is gone). Unknown `type` values must be ignored (`v` is the format version).
+  pairing (no server call is needed or possible: the row is gone). `auth`: a [phone sign-in](#phone-sign-in) request; it
+  also carries `rid`, `ts`, `aid`, `n`, `st`, `exp`, `m` (see [The `auth` doorbell](#the-auth-doorbell)). `auth_resolved`
+  (also carries `rid`): that request was decided elsewhere, cancelled or expired; remove its notification. Unknown `type`
+  values must be ignored (`v` is the format version).
 
-Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`), `docs/test-vectors-contacts-apply.json` (type `contacts_apply`, plus sample request and response bodies of the change protocol) and `docs/test-vectors-unpair.json` (type `unpair`).
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`), `docs/test-vectors-contacts-apply.json` (type `contacts_apply`, plus sample request and response bodies of the change protocol), `docs/test-vectors-unpair.json` (type `unpair`) and `docs/test-vectors-phone-auth.json` (types `auth` and `auth_resolved`, the signed decision, the lookup index and sample bodies).
 
 ## Webhook format and verification
 

@@ -1,0 +1,147 @@
+{
+  "decision": {
+    "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61412345678\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":true}",
+    "body_sha256_hex": "32a90d3b77a8fc4d0b46fcea65e65f255835992216935df4317e9fb417486a0c",
+    "deny_example_body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1767225620,\"decision\":\"deny\",\"mobile\":null,\"reason\":\"not_me\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
+    "device_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoF6y4sIvPxWUKlzs0/ek24JgjA4y\n9hSTctgv6lpoqaMs+9JQQWbF73kpwMTPuZEmXX3oy9ogc+ke8TPLla11Bw==\n-----END PUBLIC KEY-----\n",
+    "headers": {
+      "Authorization": "Bearer <device_auth>",
+      "Content-Type": "application/json",
+      "X-Device-Signature": "MEYCIQCKEl46sFh9aaNb+MwqXuvjQt/qQCAFehnq6GV3QMKHRQIhAIwGHsp3g/8JRoRaFcZSNqFYCYXwUiZvOruk/P2SWjbC",
+      "X-Device-Timestamp": "1767225620"
+    },
+    "path": "/api/v1/device/auth/R2xvd2luZ1JlcXVlc3QwMQ/decision",
+    "signature_b64": "MEYCIQCKEl46sFh9aaNb+MwqXuvjQt/qQCAFehnq6GV3QMKHRQIhAIwGHsp3g/8JRoRaFcZSNqFYCYXwUiZvOruk/P2SWjbC",
+    "signed_string": "POST|/api/v1/device/auth/R2xvd2luZ1JlcXVlc3QwMQ/decision|32a90d3b77a8fc4d0b46fcea65e65f255835992216935df4317e9fb417486a0c|1767225620",
+    "timestamp": "1767225620"
+  },
+  "doorbell": [
+    {
+      "expected": {
+        "i": "DhlqzLKIGw8D+nr0",
+        "p": "DvJ9AqKWpRV1xxNKPkW19+qg013NgSX/MzpoZv78PETGtmcP7/RwGRR0+3G2ktJh8uk1bs/hmVbF5dlTiqYaZ3QEJYzoYis7xPMxWaMy8WCgrSYo5fipqohJExGAPrzX7Mj2WC/mc9bsLVLBxrdHaPpYMPl8H1llp2RC+oDdizQsG8c1Iix9FIbSM2JH4L/NI2rHoQv/DAcs4nTaDovkBU01OXc3oOKbQ31JYBORV7E9chs2ZZ0kmwJunTXc3hVRvw0DOkJ1A/6p12T5ljlIzOdgEnfYHvx1bhg3282MXwuDYwwk3O2y76i/vWMU+J4E3RZePK05xqhxI6W+IyiTe/xjEqo+SmLKeqMY9sH68gDMw4Rw1rCuxvTKo8LABfalzDL+y4rKvrpPYU+ufCaxt19zFb2q0IcMfChoDMne8oUt38jSqoGVCxWaeZueCw+of4qQrSB9bE/7b+FP0oSKaX+Lz8jS0E1N676xNM00SvIoFC3R4aAh4/alDRnViEc7I+d3B4sOvltluZocnmReKy1ic7mt7gTz0wz+f5BysUWP/rpAenKyRLkfrnjotUarw9/yQpbj6gYsccXPsxHFM+3fzEjlnuyy04Y135bOfLWiFo23KBVuxPBnTXyqbaPP6rHk6SN1G0BiZgYAyDM+3+IMRA/hY0pntecegXB5FAqjDtEaTPpUgV3VZLmeEz2I"
+      },
+      "payload": {
+        "aid": "0123456789abcdef0123456789abcdef",
+        "challenge_key": "UZbFnpxhRluXr3r9ymMk7A==",
+        "exp": 1767225720,
+        "m": "+61412345678",
+        "n": 47,
+        "push_id": "auth-0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e",
+        "rid": "R2xvd2luZ1JlcXVlc3QwMQ",
+        "server_url": "https://sms.example.com",
+        "st": "U3RhdGVGb3JEZXZpY2UwMQ",
+        "ts": 1767225600,
+        "type": "auth",
+        "v": 1
+      },
+      "push_id": "auth-0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    },
+    {
+      "expected": {
+        "i": "tF1Ur7PHFTaGLUB5",
+        "p": "f+vJAGpXD/DAXOH9FvYBxHPvcehu71AkHo9NWOuismG4NWA2EV8otus58An18S0CL1V0jQXEBTcoKYzuRoOgr7mlKPV062eAsZLyUQjopi4pE+tA64kyZmQ5Qy8Z2ZVf6gDlPFWtKY2LEpu4DgMYC3ZY44aU/5VWe20UrVdchrzG/y9ahJdTWzsu/vx/xN9XcPdbDeMT5v7MNEZNhS6pES/k3URxVa3TkHSED1N2pGtKpJMsLNn5ZgNzVRvijJu1RhXVc6u9vk1jiawQmikyul1Nr3l7iMjmpvmylitoXgEBDxIl3cGkCaxHifng1W6Fbam31KvJS9eyiCSM2f9auOziy0puskLpoFlieKMdSJJ6OYoEYela5Fl2mv873cjWzziq4lEdxAB0FdBMhU930dA7RnOCvI02xa3mm7axKYpBQXbrDlkrOpxEvyMjxzakjYdQ675KTL3eW+84Ptx+ECu1o/t0Rac6hrKZbAv3yp7S0fEOYPD3umfWAFXDWJBjdHOzTTC2mEUuVHsM2WALso1HsCdXLjgv/4V8V3nXWEJcI0bZrL5JSszRM+/rLqkC0RpkBMgNWJY5AQmwY+Zl2OitlaDommFYiEIr+VlyI3Xx+NPeNTbkYJWrcBDKPKT27Uxm+Bq73csy0R+CJiFfCC7ZBaednoJcNubAsMT1ykdW7cofeeQ+hRGaeWEsvBOV"
+      },
+      "payload": {
+        "challenge_key": "cd1l7jZ0VsSIqnXVzzK4fg==",
+        "push_id": "auth-resolved-5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
+        "rid": "R2xvd2luZ1JlcXVlc3QwMQ",
+        "server_url": "https://sms.example.com",
+        "type": "auth_resolved",
+        "v": 1
+      },
+      "push_id": "auth-resolved-5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
+      "push_key_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    }
+  ],
+  "identifier": [
+    {
+      "default_region": "AU",
+      "e164": "+61412345678",
+      "input": "0412 345 678"
+    },
+    {
+      "default_region": "AU",
+      "e164": "+61412345678",
+      "input": "+61 412 345 678"
+    },
+    {
+      "default_region": "AU",
+      "e164": "+61412345678",
+      "input": "(04) 1234 5678"
+    }
+  ],
+  "login_bidx": {
+    "bidx_hex": "6a41eaa0083707885237ff45b374eb952df7e10649aa691c137c34f721ce3a74",
+    "derived_key_hex": "874e1365f1ad33404bc57241c3ae2cd20a4bc248abb1db1c24bd21b9e3970179",
+    "hkdf_info": "smsgw|login-bidx",
+    "master_key_b64": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+    "notes": "key = HKDF-SHA256(ikm=master_key, salt=none, info='smsgw|login-bidx', L=32); bidx = HMAC-SHA256(key, e164) hex",
+    "value": "+61412345678"
+  },
+  "notes": "Phone sign-in contract. Doorbells: same sealing as docs/test-vectors.json (512-byte padded plaintext, IV = HMAC-SHA256(push_key, push_id)[:12], AES-256-GCM); plaintext JSON has sorted keys, compact separators. push_id is fresh per ring; challenge_key = base64(HMAC-SHA256(push_key, 'smsgw/doorbell/challenge_key/v1\\0' || push_id)[:16]) (the Task 66 helper). Decision: the standard device signature over METHOD|PATH|SHA256_HEX(body)|TIMESTAMP with the device key; the vector signature is deterministic (RFC 6979) so the file is reproducible, the app's randomised ECDSA signatures verify the same way.",
+  "samples": {
+    "complete_extension_response": {
+      "label": "Browser extension (Firefox on Linux)",
+      "scopes": [
+        "read",
+        "send"
+      ],
+      "token": "smsgw_<shown once>",
+      "token_id": "<id>"
+    },
+    "complete_totp_response": {
+      "challenge": "<half-login challenge>",
+      "email_recovery": false,
+      "totp_required": true
+    },
+    "complete_web_response": {
+      "account": {
+        "created_ts": 1000,
+        "id": "0123456789abcdef0123456789abcdef",
+        "role": "user",
+        "status": "active",
+        "username": "alice"
+      },
+      "csrf_token": "<csrf>"
+    },
+    "decision_response": {
+      "status": "approved"
+    },
+    "device_view": {
+      "account_id": "0123456789abcdef0123456789abcdef",
+      "client": "extension",
+      "exp": 1767225720,
+      "label": "Firefox on Linux",
+      "m": "+61412345678",
+      "n": 47,
+      "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
+      "requester": {
+        "ip": "203.0.113.7",
+        "ua": "Firefox on Linux"
+      },
+      "server": "https://sms.example.com",
+      "st": "U3RhdGVGb3JEZXZpY2UwMQ",
+      "status": "pending",
+      "ts": 1767225600
+    },
+    "start_request": {
+      "client": "extension",
+      "identifier": "alice@example.com",
+      "label": "Firefox on Linux"
+    },
+    "start_response": {
+      "expires_in": 120,
+      "number_to_match": 47,
+      "poll_interval_ms": 2000,
+      "poll_secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E",
+      "request_id": "R2xvd2luZ1JlcXVlc3QwMQ"
+    },
+    "status_response": {
+      "expires_in": 107,
+      "resend_in": 17,
+      "status": "pending"
+    }
+  }
+}

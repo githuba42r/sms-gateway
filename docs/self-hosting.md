@@ -87,6 +87,7 @@ matter on day one:
 | `MASTER_KEY_FILE`, `SERVER_KEY_FILE` | `/data/master.key`, `/data/server.pem` | Created on first start with mode 0600. |
 | `IDENTITY_PROVIDER`, `FIREBASE_PROJECT_ID` | `local`, unset | Defaults only. With `IDENTITY_PROVIDER=firebase` and a project id (this variable, or one saved in the admin UI) Google sign-in is **on by default** until an administrator saves a choice on the Authentication page; it still needs a complete Web app config, entered there or in the legacy settings key `firebase_web_config` (read as a validated fallback). `FIREBASE_PROJECT_ID` alone does not switch it on. Otherwise Google (Firebase) sign-in is switched on and configured at run time under *Settings, Authentication* (`/admin/auth`: project id and the Web app config; no restart). The Firebase JS SDK is vendored in the repository (`server/tools/vendor_firebase.sh` rebuilds it); the page shows a warning if it is missing. Local username/password sign-in cannot be turned off. |
 | `SIGNUP_ENABLED`, `SIGNUP_REQUIRES_APPROVAL` | `false`, `true` | Defaults for the signup policy, which is editable at run time on `/admin/auth`. Anonymous signup is off by default; invite users from *Users* instead. |
+| `PHONE_SIGNIN_ENABLED` | `false` | Default for phone-approved sign-in (users approve on their registered phone, number matching). Editable at run time on `/admin/auth`, step 6; it is only offered while push (FCM) is configured. See *Phone sign-in* below. |
 | `ALLOW_PRIVATE_WEBHOOKS` | `false` | See the security checklist. |
 | `TRUST_PROXY` | `false` | See the reverse proxy section. |
 | `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
@@ -744,6 +745,29 @@ Administrators never see message content, SIM numbers, webhook URLs or secrets, 
 a user stops their sessions, API tokens, phones, webhooks and queued jobs immediately and can be undone; blocking a device
 refuses the phone (its queued jobs fail with `device_blocked`) until unblocked. Administrators cannot block or delete
 themselves. Every administrator mutation is recorded in the audit log without secrets or setting values.
+
+### Phone sign-in (optional)
+
+Users can sign in by approving a request on their registered phone (like an authenticator app with number matching): on the
+login page's **Phone** tab they type their email or mobile number, the browser shows a 2-digit number, and the phone's
+notification opens a screen with three numbers. Tapping the matching one signs the browser in. The **Password** tab keeps
+username/password and the Google button. Administrators always use the Password tab.
+
+- Turn it on under **Settings, Authentication, step 6** (needs push messaging; off by default). The step shows counts only:
+  users with an email, with a mobile number on Account security, whose phone reports its SIM number, and with a phone that
+  approves sign-ins.
+- A phone approves while the app setting *Approve sign-ins on this phone* is on (the default; the app advertises the
+  heartbeat capability `phone_auth`). The app can require the fingerprint or screen lock first (*Require fingerprint to
+  approve sign-ins*, on by default); an account with two-factor still enters its code when the phone approved without it.
+- Users can add a mobile number on **Account security** (password + code to change it; unique per server). The SIM numbers
+  the phone reports also work, but many carriers do not tell the phone its number.
+- Safety rails: requests expire after 2 minutes; one active request per account; 10 rings per hour per account; three
+  refusals within an hour pause phone sign-in for that account for an hour (audited, and emailed when SMTP is configured).
+  An unknown email or number looks exactly like a known one. No reverse-proxy change is needed (same-origin requests; the
+  binding cookie is `__Host-smsgw_plogin`). Data model, API and threat model: `docs/api.md` (*Phone sign-in*) and
+  `docs/superpowers/specs/2026-12-25-phone-auth-design.md`.
+- The lookup index of phone numbers is an HMAC under a key derived from the master key: a database-only leak does not reveal
+  the numbers, a leak of the database **and** the master key does (as for every blind index).
 
 ### Login security setup (also in the app: Settings, Authentication)
 

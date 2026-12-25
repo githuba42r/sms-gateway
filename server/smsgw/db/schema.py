@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     JSON, BigInteger, Boolean, Column, ForeignKey, Index, Integer, LargeBinary,
-    MetaData, String, Table, Text, UniqueConstraint, false, true,
+    MetaData, SmallInteger, String, Table, Text, UniqueConstraint, false, true,
 )
 from sqlalchemy.dialects.mysql import LONGBLOB
 
@@ -50,7 +50,13 @@ accounts = Table(
     Column("email_verified", Boolean, nullable=False, server_default=false()),
     # set once, when the account first becomes active; displacement/purge only ever touch accounts where it is NULL
     Column("activated_ts", BigInteger),
+    # phone sign-in (0016): the optional account mobile number (E.164, EnvelopeCrypto, aad = id + b":mobile") and its
+    # server-wide login lookup index (unique per server; NULLs allowed); phone sign-in refused until this time (3 refusals)
+    Column("mobile_enc", LargeBinary),
+    Column("mobile_bidx", String(64)),
+    Column("phone_auth_suspended_until", BigInteger),
     Index("uq_accounts_email_norm", "email_norm", unique=True),
+    Index("uq_accounts_mobile_bidx", "mobile_bidx", unique=True),
 )
 
 devices = Table(
@@ -89,7 +95,10 @@ sims = Table(
     Column("label", String(150)),
     Column("is_default", Boolean, nullable=False, server_default=false()),
     Column("mms_max_bytes", Integer),        # MMS (0015): the carrier's MMS size limit for this SIM, NULL = unknown
+    # phone sign-in (0016): server-wide login lookup index of the E.164 number (NOT unique: two accounts may report one SIM)
+    Column("login_bidx", String(64)),
     UniqueConstraint("device_id", "subscription_id", name="uq_sims_device_sub"),
+    Index("ix_sims_login_bidx", "login_bidx"),
 )
 
 jobs = Table(
@@ -401,4 +410,49 @@ attachment_blobs = Table(
     Column("size", BigInteger, nullable=False),                                        # ciphertext bytes (quota)
     Column("created_ts", BigInteger, nullable=False),
     Index("ix_attachment_blobs_account", "account_id"),
+)
+
+# Phone-approved sign-in (0016, docs/superpowers/specs/2026-12-25-phone-auth-design.md §8). ``account_id`` NULL = a phantom
+# request (no match / not ringable): it can only end as expired. Secrets are stored as SHA-256 hex only (poll secret, web
+# binding cookie, per-device state); the state itself is envelope-encrypted (aad = request id + "|" + device id) because it is
+# re-sent on resend and in the device GET. Rows are purged 24 h after creation.
+#   status  pending | approved | awaiting_code | completed | denied | expired | cancelled | superseded
+#   reason  declined | wrong_number | not_me (denied only)
+login_requests = Table(
+    "login_requests", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE)),
+    Column("client", String(10), nullable=False),
+    Column("label", String(40)),
+    Column("poll_secret_hash", String(64), nullable=False),
+    Column("binding_hash", String(64)),
+    Column("number", SmallInteger, nullable=False),
+    Column("via", String(6), nullable=False),
+    Column("status", String(14), nullable=False),
+    Column("reason", String(16)),
+    Column("uv", Boolean),
+    Column("requester_ip", String(45), nullable=False),
+    Column("requester_ua", String(80)),
+    Column("rings", SmallInteger, nullable=False, server_default="0"),
+    Column("last_ring_ts", BigInteger),
+    Column("created_ts", BigInteger, nullable=False),
+    Column("expires_ts", BigInteger, nullable=False),
+    Column("decided_ts", BigInteger),
+    Column("completed_ts", BigInteger),
+    Column("code_deadline_ts", BigInteger),
+    Column("decided_device_id", _ID),
+    Index("ix_login_requests_account_status", "account_id", "status"),
+    Index("ix_login_requests_status_expires", "status", "expires_ts"),
+    Index("ix_login_requests_created", "created_ts"),
+)
+
+login_request_targets = Table(
+    "login_request_targets", metadata,
+    Column("request_id", _ID, ForeignKey("login_requests.id", **_CASCADE), primary_key=True),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), primary_key=True),
+    Column("state_hash", String(64), nullable=False),
+    Column("state_enc", LargeBinary, nullable=False),
+    Column("mobile_enc", LargeBinary),
+    Column("used", Boolean, nullable=False, server_default=false()),
+    Index("ix_login_request_targets_device", "device_id"),
 )

@@ -22,6 +22,11 @@ ROUTES = {
     ("POST", "/api/v1/auth/invite/claim"): "public", ("DELETE", "/api/v1/auth/invite/claim"): "public",
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
     ("GET", "/static/<path:filename>"): "public", ("GET", "/pair"): "public",
+    # phone sign-in (spec docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.1): the poll secret is the credential
+    ("GET", "/api/v1/auth/methods"): "public", ("POST", "/api/v1/auth/phone/start"): "public",
+    ("GET", "/api/v1/auth/phone/<request_id>/status"): "public", ("POST", "/api/v1/auth/phone/<request_id>/resend"): "public",
+    ("POST", "/api/v1/auth/phone/<request_id>/cancel"): "public",
+    ("POST", "/api/v1/auth/phone/<request_id>/complete"): "public",
     # ---- device (signature auth) ----
     ("POST", "/api/v1/device/register"): "public", ("GET", "/api/v1/device/bootstrap"): "public",
     ("PUT", "/api/v1/device/fcm-token"): "device",
@@ -31,6 +36,8 @@ ROUTES = {
     ("GET", "/api/v1/device/jobs/<job_id>/attachments/<attachment_id>"): "device",
     ("PUT", "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>"): "device",
     ("PUT", "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>/missing"): "device",
+    ("GET", "/api/v1/device/auth/pending"): "device", ("GET", "/api/v1/device/auth/<request_id>"): "device",
+    ("POST", "/api/v1/device/auth/<request_id>/decision"): "device",
     # ---- shared ----
     ("GET", "/account/security"): "shared", ("POST", "/api/v1/auth/logout"): "shared",
     ("GET", "/api/v1/auth/csrf"): "shared", ("GET", "/api/v1/account/security"): "shared",
@@ -85,7 +92,9 @@ ROUTES = {
     ("POST", "/api/v1/attachments"): "user", ("GET", "/api/v1/attachments/<id>"): "user",
     ("DELETE", "/api/v1/attachments/<id>"): "user",
     ("POST", "/api/v1/tokens"): "user", ("GET", "/api/v1/tokens"): "user",
-    ("DELETE", "/api/v1/tokens/<token_id>"): "user",
+    ("DELETE", "/api/v1/tokens/<token_id>"): "user", ("DELETE", "/api/v1/tokens/current"): "user",
+    ("GET", "/api/v1/account/mobile"): "user", ("PUT", "/api/v1/account/mobile"): "user",
+    ("DELETE", "/api/v1/account/mobile"): "user",
     ("POST", "/api/v1/webhooks"): "user", ("GET", "/api/v1/webhooks"): "user",
     ("PATCH", "/api/v1/webhooks/<webhook_id>"): "user", ("DELETE", "/api/v1/webhooks/<webhook_id>"): "user",
     ("GET", "/api/v1/webhooks/<webhook_id>/deliveries"): "user",

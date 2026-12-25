@@ -47,5 +47,11 @@ def alembic_config(url: str) -> Config:
     return cfg
 
 
-def run_migrations(url: str) -> None:
-    command.upgrade(alembic_config(url), "head")
+def run_migrations(url: str, *, master_key: bytes | None = None, region: str | None = None) -> None:
+    """Upgrade to head. ``master_key``/``region`` are only used by data migrations that need them (0016 indexes the SIM
+    numbers); without them such a backfill is left to the application start."""
+    cfg = alembic_config(url)
+    if master_key is not None:
+        cfg.attributes["master_key"] = master_key
+        cfg.attributes["region"] = region
+    command.upgrade(cfg, "head")

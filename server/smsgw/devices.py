@@ -10,6 +10,7 @@ from typing import Any, Callable, Optional
 from .accountdisplay import account_display
 from .db.repos import Device, Sim
 from .fcm import FcmResult
+from .loginindex import sim_login_bidx
 from .mms import device_caps
 from .pairing import FCM_TOKEN_RE, MAX_SIMS, token_shape, valid_fcm_token  # noqa: F401  (FCM_TOKEN_RE re-exported)
 
@@ -171,7 +172,8 @@ class DeviceService:
             new_default = flagged if flagged is not None else (sims[0][0] if sims else None)
         rows = [Sim(device_id=device.id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                    label=label, is_default=(sid == new_default), mms_max_bytes=(limits or {}).get(sid))
+                    label=label, is_default=(sid == new_default), mms_max_bytes=(limits or {}).get(sid),
+                    login_bidx=sim_login_bidx(self._crypto, num, self._settings.default_region))
                 for sid, num, label in sims]
         self._r.devices.replace_sims(device.id, rows)
         if new_default != device.default_sim:

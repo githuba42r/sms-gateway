@@ -126,6 +126,26 @@ class SqlAccountRepo(Base):
     def delete(self, account_id) -> bool:
         return self._exec(delete(s.accounts).where(s.accounts.c.id == account_id)) == 1
 
+    # ---- phone sign-in ----
+    def set_mobile(self, account_id, mobile_enc, mobile_bidx):
+        t = s.accounts
+        dup = select(t.c.id).where(t.c.mobile_bidx == mobile_bidx, t.c.id != account_id) if mobile_bidx else None
+        self._insert(update(t).where(t.c.id == account_id).values(mobile_enc=mobile_enc, mobile_bidx=mobile_bidx), dup)
+
+    def ids_by_mobile_bidx(self, bidx):
+        with self.engine.connect() as c:
+            return [r[0] for r in c.execute(select(s.accounts.c.id).where(s.accounts.c.mobile_bidx == bidx))]
+
+    def ids_by_sim_bidx(self, bidx):
+        d = s.devices
+        with self.engine.connect() as c:
+            return sorted({r[0] for r in c.execute(
+                select(d.c.account_id).select_from(s.sims.join(d, d.c.id == s.sims.c.device_id))
+                .where(s.sims.c.login_bidx == bidx, d.c.status != "revoked"))})
+
+    def set_phone_auth_suspended(self, account_id, until):
+        self._set(account_id, phone_auth_suspended_until=until)
+
     def count(self) -> int:
         with self.engine.connect() as c:
             return c.execute(select(func.count()).select_from(s.accounts)).scalar_one()

@@ -44,6 +44,7 @@ class Settings:
     default_region: str = "AU"
     signup_enabled: bool = False
     signup_requires_approval: bool = True
+    phone_signin_enabled: bool = False
     firebase_project_id: str | None = None
     allow_private_webhooks: bool = False
     heartbeat_default_s: int = 3600
@@ -126,6 +127,7 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         default_region=env.get("DEFAULT_REGION") or "AU",
         signup_enabled=_bool(env, "SIGNUP_ENABLED", False),
         signup_requires_approval=_bool(env, "SIGNUP_REQUIRES_APPROVAL", True),
+        phone_signin_enabled=_bool(env, "PHONE_SIGNIN_ENABLED", False),
         firebase_project_id=env.get("FIREBASE_PROJECT_ID") or None,
         allow_private_webhooks=_bool(env, "ALLOW_PRIVATE_WEBHOOKS", False),
         heartbeat_default_s=_int(env, "HEARTBEAT_DEFAULT_S", 3600),

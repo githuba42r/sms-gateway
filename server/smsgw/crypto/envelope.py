@@ -6,7 +6,9 @@ import hashlib
 import hmac
 import os
 
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 VERSION = b"v1"
 _WRAPPED_LEN = 12 + 32 + 16
@@ -32,9 +34,27 @@ def _wrap(master: bytes, data_key: bytes) -> bytes:
     return n + AESGCM(master).encrypt(n, data_key, VERSION)
 
 
+LOGIN_BIDX_INFO = b"smsgw|login-bidx"
+
+
+def login_bidx_key(master_key: bytes) -> bytes:
+    """Server-wide key of the sign-in lookup index (phone sign-in, spec D5): HKDF-SHA256(master_key, info="smsgw|login-bidx")."""
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=LOGIN_BIDX_INFO).derive(_check_master(master_key))
+
+
+def login_bidx_with_key(key: bytes, value: str) -> str:
+    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
+
+
 class EnvelopeCrypto:
     def __init__(self, master_key: bytes):
         self._master = _check_master(master_key)
+        self._login_key = login_bidx_key(self._master)
+
+    def login_bidx(self, value: str) -> str:
+        """Server-wide HMAC lookup index (hex) of a normalised E.164 number (or of ``"email|" + email_norm`` for the
+        identifier rate-limit bucket). Server-wide on purpose: sign-in must find the account before it knows it."""
+        return login_bidx_with_key(self._login_key, value)
 
     def encrypt(self, plain: bytes, aad: bytes) -> bytes:
         data_key = AESGCM.generate_key(256)

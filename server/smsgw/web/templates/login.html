@@ -2,7 +2,7 @@
 {% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Sign in - SMS Gateway{% endblock %}
 {% block page %}login{% endblock %}
-{% block bodydata %}{% if google %} data-google="1"{% endif %}{% endblock %}
+{% block bodydata %}{% if google %} data-google="1"{% endif %}{% if phone %} data-phone="1"{% endif %}{% endblock %}
 {% block content %}
 <section class="card narrow">
 <h1>Sign in</h1>
@@ -15,6 +15,44 @@
   <p>Accepting the invitation for <strong>{{ claimed_email }}</strong> &mdash; sign in with any Google account to finish.</p>
   {{ icon_button("claim-cancel", "x", "Cancel the invitation and sign in normally") }}
 </div>
+{% endif %}
+{% if phone %}
+{# Phone sign-in (spec §4.1). Without JavaScript the tablist and the phone panel stay hidden: the password panel shows as before. #}
+<div role="tablist" aria-label="Sign-in method" id="login-tabs" class="seg-tabs" hidden></div>
+<div id="panel-phone" class="login-panel" hidden>
+<form id="phone-form" autocomplete="on">
+  <label>Email or mobile number <input name="identifier" autocomplete="username" inputmode="email" required></label>
+  {{ icon_button("phone-submit", "phone", "Send to my phone", kind="primary", type="submit", text="Send to my phone") }}
+  <p class="muted">Administrators sign in on the Password tab.</p>
+</form>
+<div id="phone-wait" hidden>
+  <h2 id="phone-wait-title" tabindex="-1">Sign-in pending</h2>
+  <p>On your phone, open the notification and tap this number:</p>
+  <p class="match-number" id="match-number" aria-label="Number to match: --">--</p>
+  <p class="countdown" id="phone-countdown">Expires in 2:00</p>
+  <div class="actions">{{ icon_button("phone-resend", "refresh", "Resend to my phone", kind="primary", text="Resend to my phone") }} <span class="muted" id="phone-resend-in"></span> {{ icon_button("phone-cancel", "x", "Cancel the sign-in request") }} {{ icon_button("phone-use-password", "key", "Use password instead") }}</div>
+  <p class="muted" id="phone-hint">No notification? Open the SMS Gateway app on your phone. Sign-in approval must be on in the app. Or use the Password tab.</p>
+</div>
+<div id="phone-result" hidden>
+  <p class="notice" id="phone-result-text"></p>
+  {{ icon_button("phone-retry", "refresh", "Start again", kind="primary", text="Start again") }}
+</div>
+<form id="phone-totp-form" autocomplete="off" hidden>
+  <p>Approved on your phone. Two-factor authentication: enter the 6-digit code from your authenticator app.</p>
+  <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+  <label class="inline"><input type="checkbox" name="recovery"> Use a recovery code instead</label>
+  <div class="actions">{{ icon_button("phone-totp-verify", "shield", "Verify the code", kind="primary", type="submit", text="Verify") }}</div>
+  <p class="muted">Lost your authenticator? {{ icon_button("phone-totp-lost", "key", "Lost your authenticator? Show the recovery options", kind="subtle") }}</p>
+</form>
+<div id="phone-lost" hidden>
+  <p id="phone-lost-email">We can email a one-time recovery link (valid for 30 minutes) to the verified email address on your account. Using it turns off two-factor authentication.</p>
+  <p id="phone-lost-noemail" hidden>Email recovery is not available because this server cannot send email. Use a recovery code, or ask an administrator.</p>
+  <div class="actions">{{ icon_button("phone-lost-send", "mail", "Email me a recovery link", kind="primary", text="Email me a recovery link") }} {{ icon_button("phone-lost-back", "arrow-left", "Back to the code") }}</div>
+  <p id="phone-lost-sent" class="notice" hidden>If the account has a verified email address, a recovery link has been sent. Open it on this or any device.</p>
+</div>
+<p class="visually-hidden" id="phone-live" role="status" aria-live="polite"></p>
+</div>
+<div id="panel-password" class="login-panel">
 {% endif %}
 <form id="login-form" autocomplete="on">
   <label>Username <input name="username" autocomplete="username" required></label>
@@ -47,6 +85,9 @@
 <p class="sep" id="google-sep">or sign in with Google</p>
 <p class="center">{{ icon_button("google-signin", "google", "Sign in with Google", text="Google", extra_attrs={"aria-describedby": "google-sep"}) }}</p>
 {% endif %}
+{% if phone %}
+</div>
+{% endif %}
 {% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
 </section>
 {% endif %}
@@ -57,5 +98,7 @@
 <script src="{{ url_for('web.static', filename='loginflow.js') }}"></script>
 {% if google %}<script src="{{ url_for('web.static', filename='googlelogin.js') }}"></script>{% endif %}
 <script src="{{ url_for('web.static', filename='login.js') }}"></script>
+{% if phone %}<script src="{{ url_for('web.static', filename='phoneflow.js') }}"></script>
+<script src="{{ url_for('web.static', filename='phonelogin.js') }}"></script>{% endif %}
 {% endif %}
 {% endblock %}

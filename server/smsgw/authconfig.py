@@ -24,7 +24,7 @@ _PATTERNS = {
     "projectId": _PROJECT_RE,
     "messagingSenderId": re.compile(r"^[0-9]{3,30}$"),
 }
-_BOOLS = ("firebase_enabled", "signup_enabled", "signup_requires_approval")
+_BOOLS = ("firebase_enabled", "signup_enabled", "signup_requires_approval", "phone_signin_enabled")
 
 
 class AuthSettingsError(ValueError):
@@ -71,6 +71,12 @@ class AuthConfig:
         v = self._stored().get("signup_requires_approval")
         return self._env.signup_requires_approval if v is None else bool(v)
 
+    def phone_signin_enabled(self) -> bool:
+        """The administrator's choice (Settings > Authentication, step 6), else ``PHONE_SIGNIN_ENABLED``. It only takes
+        effect while push (FCM) is configured (``PhoneAuthService.enabled``)."""
+        v = self._stored().get("phone_signin_enabled")
+        return bool(getattr(self._env, "phone_signin_enabled", False)) if v is None else bool(v)
+
     def web_config(self) -> Optional[dict]:
         """The public web config iff complete and consistent with the project id, else None."""
         cfg = self._stored().get("web_config")
@@ -100,7 +106,8 @@ class AuthConfig:
                 "web_config": self.web_config() or (self._stored().get("web_config") or self._legacy_web_config() or None),
                 "firebase_configured": self.web_config() is not None,
                 "local_login_enabled": True,
-                "signup_enabled": self.signup_enabled(), "signup_requires_approval": self.requires_approval()}
+                "signup_enabled": self.signup_enabled(), "signup_requires_approval": self.requires_approval(),
+                "phone_signin_enabled": self.phone_signin_enabled()}
 
     # ---- update ----
     def update(self, body: Any) -> list[str]:

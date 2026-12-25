@@ -216,7 +216,7 @@ def _open(env: Mapping[str, str], *, migrate: bool, init: bool, note: Callable[[
             raise RuntimeError(f"database schema is at {current or 'nothing'}, this version needs {head}; "
                                "start the server once or pass --migrate (do this deliberately: it changes the "
                                "database)")
-        run_migrations(settings.database_url)
+        run_migrations(settings.database_url, master_key=master, region=settings.default_region)
     repos = build_repos(engine)
     return repos, settings, TwoFactorService(repos.accounts, EnvelopeCrypto(master), master)
 

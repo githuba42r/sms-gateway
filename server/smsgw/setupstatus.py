@@ -60,6 +60,16 @@ def build(repos, fcm, mail, auth, sdk_available=lambda: True) -> list[dict]:
         detail = "Optional: lets people sign in with Google. Local username and password sign-in works without it."
     items.append(_item("authentication", "Authentication (Google sign-in)", OPTIONAL, ready, detail, "/admin/auth#step-4"))
 
+    phone_on = bool(getattr(auth, "phone_signin_enabled", lambda: False)())
+    if phone_on and key_ok:
+        pdetail = "Users can sign in by approving a request on their registered phone (number matching)."
+    elif phone_on:
+        pdetail = "Phone sign-in is switched on but push messaging (FCM) is not ready, so it is not offered yet."
+    else:
+        pdetail = ("Optional: lets users sign in by approving a request on their phone. Needs push messaging. "
+                   "Password and Google sign-in stay available.")
+    items.append(_item("phone_signin", "Phone sign-in", OPTIONAL, phone_on and key_ok, pdetail, "/admin/auth#step-6"))
+
     items.append(_item("local-signin", "Local sign-in", INFO, True,
                        "Username and password sign-in is always on (it cannot be switched off, so the server cannot "
                        "lock itself out).", "/admin/auth#step-1"))
