@@ -62,3 +62,23 @@ test("no IndexedDB: a clear rejection, and loading the file touched nothing", as
   const ks = KS.make({});
   await assert.rejects(ks.newKey(), (e) => e.code === "no_keystore");
 });
+
+test("contact-cache key: non-extractable AES-256-GCM, kept in the same store, one key, prune leaves it, removeCacheKey deletes it", async () => {
+  const idb = fakeIndexedDB(), ks = KS.make({ indexedDB: idb });
+  assert.strictEqual(await ks.cacheKey(false), null, "none until a write asks for one");
+  const [a, b] = await Promise.all([ks.cacheKey(true), ks.cacheKey(true)]);
+  assert.strictEqual(a, b, "concurrent callers share one key");
+  assert.strictEqual(a.extractable, false);
+  assert.strictEqual(a.algorithm.name, "AES-GCM"); assert.strictEqual(a.algorithm.length, 256);
+  assert.deepStrictEqual([...a.usages].sort(), ["decrypt", "encrypt"]);
+  for (const fmt of ["raw", "jwk"]) { await assert.rejects(crypto.subtle.exportKey(fmt, a), undefined, fmt); }
+  const store = idb.dbs.get("smsgw-extension").stores.get("keys");
+  assert.strictEqual(store.get(KS.AES_ID).key, a, "the CryptoKey object is stored, never key bytes");
+  const k = await ks.newKey();
+  store.get(KS.AES_ID).created = Date.now() - 3600e3;
+  await ks.prune([k.thumbprint], 600e3); await ks.prune([]);
+  assert.strictEqual(await ks.cacheKey(false), a, "prune is for abandoned sign-in keys only");
+  await ks.removeCacheKey();
+  assert.strictEqual(await ks.cacheKey(false), null);
+  assert.notStrictEqual(await ks.cacheKey(true), a, "a later write gets a new key");
+});

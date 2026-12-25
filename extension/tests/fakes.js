@@ -72,9 +72,24 @@ function scriptFetch(answers) {
     const a = answers.length > 1 ? answers.shift() : answers[0];
     if (a === "network") { throw new TypeError("network"); }
     const [status, body, headers] = a;
-    return { ok: status >= 200 && status < 300, status, headers: { get: (h) => (headers || {})[h] || null }, json: async () => { if (body === undefined) { throw new Error("no body"); } return body; } };
+    return { ok: status >= 200 && status < 300, status, headers: { get: (h) => (headers || {})[h] || null }, body: streamFrom([]),
+      json: async () => { if (body === undefined) { throw new Error("no body"); } return body; } };
   };
   return seen;
+}
+
+// A ReadableStream of the given chunks (strings are UTF-8 encoded). opts.hold: stay open after the last chunk until `signal`
+// aborts (a live SSE connection); otherwise close.
+function streamFrom(chunks, opts) {
+  opts = opts || {};
+  const te = new TextEncoder();
+  return new ReadableStream({
+    start(c) {
+      for (const ch of chunks) { c.enqueue(typeof ch === "string" ? te.encode(ch) : ch); }
+      if (!opts.hold) { c.close(); return; }
+      if (opts.signal) { opts.signal.addEventListener("abort", () => { try { c.error(new DOMException("aborted", "AbortError")); } catch (e) { /* closed */ } }); }
+    }
+  });
 }
 
 function b64urlDecode(s) { return new Uint8Array(Buffer.from(String(s).replace(/-/g, "+").replace(/_/g, "/"), "base64")); }
@@ -90,4 +105,4 @@ async function verifyProof(publicRawB64, method, pathWithQuery, body, headers) {
   return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, sig, enc(msg));
 }
 
-module.exports = { fakeIndexedDB, fakeStorage, scriptFetch, b64urlDecode, sha256hex, verifyProof, enc };
+module.exports = { fakeIndexedDB, fakeStorage, scriptFetch, streamFrom, b64urlDecode, sha256hex, verifyProof, enc };

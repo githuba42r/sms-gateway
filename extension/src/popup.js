@@ -1,21 +1,24 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var C = window.SGClient, N = window.SGNames, S = window.SGSend, clean = window.smsgwSanitize || String, current = null, cfg = {}, more = null, nameOf = function () { return ""; }, book = [], devices = [];
+  var C = window.SGClient, N = window.SGNames, S = window.SGSend, CC = window.SGContactCache, L = window.SGLive, clean = window.smsgwSanitize || String,
+      current = null, cfg = {}, more = null, nameOf = function () { return ""; }, book = [], devices = [], convRows = [], live = null;
 
   function say(msg, ok) { var s = $("status"); s.textContent = msg || ""; s.hidden = !msg; s.className = ok ? "ok" : ""; }
   function show(name) {
     ["send", "list", "thread", "signin"].forEach(function (v) { $("view-" + v).hidden = v !== name; });
     $("tab-send").classList.toggle("on", name === "send");
     $("tab-list").classList.toggle("on", name !== "send");
+    $("refresh-contacts").hidden = name === "signin";
     say("");
   }
   // A 401 means the token was revoked or is wrong: forget it (keep the server) and offer sign-in again. A token whose browser
   // key no longer matches (key_proof_required/invalid) was already dropped by client.call: say why. A clock off by more than
   // 5 minutes (key_proof_skew) and an allow-list 403 keep the token and only show the message.
+  // Either way the token (and with it the contact cache, client.clearToken) is gone: stop the live stream, drop the names.
   function fail(e) {
-    if (e && e.kind === "auth") { C.forget().then(function () { cfg.token = ""; show("signin"); say("Your session ended. Sign in again."); $("signin").focus(); }); return; }
-    if (e && e.kind === "rebind") { cfg.token = ""; show("signin"); say(e.message); $("signin").focus(); return; }
+    if (e && e.kind === "auth") { signedOut(); C.forget().then(function () { show("signin"); say("Your session ended. Sign in again."); $("signin").focus(); }); return; }
+    if (e && e.kind === "rebind") { signedOut(); show("signin"); say(e.message); $("signin").focus(); return; }
     say(e && e.message ? e.message : "Something went wrong.");
   }
   function web(path) { (window.browser || window.chrome).tabs.create({ url: cfg.server + path }); window.close(); }
@@ -37,29 +40,80 @@
     } catch (e) { fail(e); }
   }
 
-  // Contact names are a nicety: once per popup, and any failure (offline, token without read scope) just leaves numbers.
+  // ---- Contact names (spec 8.3): from the encrypted cache at once, revalidated (If-None-Match) when older than 10 minutes, on
+  // Refresh contacts and on a live contacts event. Any failure (offline, no read scope) just leaves numbers or the cached names.
   var namesLoaded = null;
+  function applyNames(entry) { book = entry ? entry.contacts : []; nameOf = N.index(book); redrawNames(); }
+  CC.onChange(applyNames);   // a refresh changed the cache, or it was wiped
   function loadNames() {
-    if (!namesLoaded) { namesLoaded = C.contacts().then(function (cs) { book = cs; nameOf = N.index(cs); }, function () { /* numbers only */ }); }
+    if (!C.signedIn(cfg)) { return Promise.resolve(); }
+    if (!namesLoaded) {
+      namesLoaded = CC.read(cfg).then(function (entry) {
+        applyNames(entry);
+        if (CC.isStale(entry, Date.now())) { refreshNames(); }   // not awaited: the cached names are shown meanwhile
+      });
+    }
     return namesLoaded;
   }
+  function refreshNames() {
+    if (!C.signedIn(cfg)) { return Promise.resolve({ state: "discarded", entry: null }); }
+    return CC.refresh(cfg, C.contactsPage).then(function (r) {
+      if (r.state === "error" && r.error && (r.error.kind === "auth" || r.error.kind === "rebind")) { fail(r.error); }
+      return r;
+    });
+  }
+  // Names changed under an open view: relabel the list rows, the thread title and the open suggestions in place.
+  function redrawNames() {
+    convRows.forEach(drawConvName);
+    if (current && !$("view-thread").hidden) { var l = N.label(nameOf(current), current); $("thread-title").textContent = clean(l.title); $("thread-number").textContent = clean(l.subtitle); }
+    if (document.activeElement === $("to") && $("to").value.trim()) { sugg = S.suggest(book, $("to").value, 6); active = -1; drawSuggest(); }
+  }
+  function signedOut() { cfg.token = ""; stopLive(); namesLoaded = null; applyNames(null); }
+
+  // Live (spec 8.2/8.3): while the popup is open, GET /api/v1/events; contacts.synced / contacts.changed refresh at once,
+  // contacts.changed {reason: forgotten} wipes the cache first. A reconnect may have missed events: refresh then too.
+  // 401/403 (an older server or a token without the stream) = no live updates; the 10-minute rule and the button still work.
+  function onLive(ev) {
+    var d = null;
+    try { d = JSON.parse(ev.data); } catch (e) { /* no data */ }
+    if (ev.event === "contacts.changed" && d && d.reason === "forgotten") { CC.wipe().then(refreshNames); return; }
+    if (ev.event === "contacts.synced" || ev.event === "contacts.changed" || ev.event === "resync") { refreshNames(); }
+  }
+  function startLive() {
+    if (live || !L || !C.signedIn(cfg)) { return; }
+    live = L.start({ open: C.openEvents, onEvent: onLive, onConnect: function (n) { if (n > 1) { refreshNames(); } },
+      onUnavailable: function () { $("refresh-contacts").dataset.live = "off"; } });
+  }
+  function stopLive() { if (live) { live.stop(); live = null; } }
+  window.addEventListener("pagehide", stopLive);
+  window.addEventListener("unload", stopLive);
+  // Signed out or in again from another page (options, sign-in tab): this popup's names and stream belong to the old token.
+  (window.browser || window.chrome).storage.onChanged.addListener(function (ch, area) {
+    if (area === "local" && ch.token && ch.token.newValue !== cfg.token) { signedOut(); }
+  });
 
   async function loadList() {
     show("list");
     if (!(await ready())) { return; }
     try {
       var got = await Promise.all([C.conversations(), loadNames()]), d = got[0], ul = $("convs");
-      ul.textContent = "";
+      ul.textContent = ""; convRows = [];
       d.conversations.forEach(function (c) {
         var li = document.createElement("li"), b = document.createElement("button"), a = document.createElement("span"), t = document.createElement("small"),
-            l = N.label(nameOf(c.address), c.address), num = document.createElement("small");
-        a.textContent = clean(l.title); if (l.subtitle) { num.textContent = clean(l.subtitle); a.append(num); }
+            row = { address: c.address, a: a, num: document.createElement("small") };
+        drawConvName(row); convRows.push(row);
         t.textContent = when(c.last_ts_ms) + " (" + c.count + ")";
         b.append(a, t); b.onclick = function () { openThread(c.address); };
         li.append(b); ul.append(li);
       });
       if (!d.conversations.length) { say("No conversations yet.", true); }
     } catch (e) { fail(e); }
+  }
+
+  function drawConvName(row) {
+    var l = N.label(nameOf(row.address), row.address);
+    row.a.textContent = clean(l.title); row.num.textContent = clean(l.subtitle);
+    if (l.subtitle) { row.a.append(row.num); }
   }
 
   function bubble(m) {
@@ -117,6 +171,11 @@
   $("open-web").onclick = async function () { if (await ready()) { web("/"); } };
   $("open-thread").onclick = function () { if (!current) { return; } web("/conversation/" + encodeURIComponent(current)); };
   $("back").onclick = loadList;
+  // Refresh contacts: a conditional re-read of the server's copy (it does not ring the phone).
+  $("refresh-contacts").onclick = async function () {
+    if (!(await ready())) { return; }
+    CC.pressRefresh($("refresh-contacts"), refreshNames, function (t, ok) { if (C.signedIn(cfg)) { say(t, ok); } });
+  };
   var sendNow = guarded($("send"), function () {
     return doSend($("to").value.trim(), $("text").value, function () { $("text").value = ""; }, S.sendOptions({ deviceId: $("dev").value, sim: $("sim").value }));
   });
@@ -178,6 +237,6 @@
   // A number picked from the page's context menu arrives through storage (background.js).
   (window.browser || window.chrome).storage.session.get("prefill", function (v) {
     if (v && v.prefill) { $("to").value = v.prefill; (window.browser || window.chrome).storage.session.remove("prefill"); }
-    ready().then(function (ok) { if (ok) { loadAdvanced(); loadNames(); } });
+    ready().then(function (ok) { if (ok) { loadAdvanced(); loadNames(); startLive(); } });
   });
 })();

@@ -7,6 +7,8 @@
   // oauth.js and keystore.js load before this file (script tags); under node they are required.
   var O = root.SGOAuth || (typeof require === "function" ? require("./oauth.js") : null);
   var KS = root.SGKeystore || (typeof require === "function" ? require("./keystore.js") : null);
+  // contactcache.js loads before this file too: the encrypted contact cache is wiped with the token (spec 8.3).
+  var CC = root.SGContactCache || (typeof require === "function" ? require("./contactcache.js") : null);
   function noop() {}
 
   // "sms.example.com", "https://Sms.Example.com/app?x" -> "https://sms.example.com" (origin: lowercase host, port kept, no path or
@@ -40,9 +42,11 @@
       api.storage.local.set(v, function () { if (tokenId) { ok(); } else { api.storage.local.remove("token_id", ok); } });
     });
   }
-  // Forget the token, its id and binding but keep the server, so sign-in is offered again for it.
+  // Forget the token, its id and binding but keep the server, so sign-in is offered again for it. The contact cache (data and its
+  // AES key) goes with it: sign out, a plain 401 (forget) and a key mismatch drop all come through here.
   function clearToken() {
-    return new Promise(function (ok) { api.storage.local.remove(["token", "token_id", "bound", "thumbprint"], ok); });
+    return new Promise(function (ok) { api.storage.local.remove(["token", "token_id", "bound", "thumbprint"], ok); })
+      .then(function () { return CC.wipe(); });
   }
   function dropKey(thumbprint) { return thumbprint ? KS.remove(thumbprint).catch(noop) : Promise.resolve(); }
 
@@ -55,32 +59,43 @@
     return O.proofHeaders(method, O.wirePath(server, path), O.utf8(bodyStr || ""), signFn, Date.now());
   }
 
-  // One request with the given config (the stored one, or a previous one being revoked). Error kinds: setup | network |
-  // auth (plain 401) | rebind (key_proof_required/invalid, or the key is gone) | clock (key_proof_skew) | keystore | api.
-  async function callWith(cfg, method, path, body) {
+  // One signed request with the given config (the stored one, or a previous one being revoked) -> the Response. opts: {headers,
+  // signal, cache}. Error kinds: setup | network | auth (plain 401) | rebind (key_proof_required/invalid, or the key is gone) |
+  // clock (key_proof_skew) | keystore | api.
+  async function request(cfg, method, path, body, opts) {
+    opts = opts || {};
     if (!signedIn(cfg)) { throw { kind: "setup", message: "Sign in first." }; }
     var bad = serverProblem(cfg.server);
     if (bad) { throw { kind: "setup", message: bad }; }
     var bodyStr = body ? JSON.stringify(body) : undefined;
-    var headers = Object.assign({ Authorization: "Bearer " + cfg.token }, body ? { "Content-Type": "application/json" } : {});
+    var headers = Object.assign({ Authorization: "Bearer " + cfg.token }, body ? { "Content-Type": "application/json" } : {}, opts.headers || {});
     try { Object.assign(headers, await proofFor(KS.signer(cfg.thumbprint), cfg.server, method, path, bodyStr)); }
     catch (e) {
       if (e && e.code === "key_missing") { throw { kind: "rebind", status: 0, code: "key_missing", message: MSG_REBIND }; }
       throw { kind: "keystore", status: 0, code: "keystore", message: "This browser could not use its key for the extension. Try again." };
     }
-    var res;
-    try {
-      res = await fetch(cfg.server + path, { method: method, headers: headers, body: bodyStr, credentials: "omit" });
-    } catch (e) {
+    var init = { method: method, headers: headers, body: bodyStr, credentials: "omit" };
+    if (opts.signal) { init.signal = opts.signal; }
+    if (opts.cache) { init.cache = opts.cache; }
+    try { return await fetch(cfg.server + path, init); }
+    catch (e) {
+      if (opts.signal && opts.signal.aborted) { throw { kind: "aborted", message: "" }; }
       throw { kind: "network", message: MSG_NETWORK };
     }
+  }
+  function refused(res, data) {
+    var code = (data && data.error) || String(res.status);
+    return { kind: authKind(res.status, code), status: res.status, code: code, message: describe(res.status, code, data) };
+  }
+  // opts.full: resolve {status, etag, data} and let a 304 through (conditional GET); otherwise the parsed JSON body.
+  async function callWith(cfg, method, path, body, opts) {
+    var res = await request(cfg, method, path, body, opts);
+    var etag = res.headers && typeof res.headers.get === "function" ? res.headers.get("ETag") : null;
+    if (opts && opts.full && res.status === 304) { return { status: 304, etag: etag, data: null }; }
     var data = null;
     try { data = await res.json(); } catch (e) { /* no body */ }
-    if (!res.ok) {
-      var code = (data && data.error) || String(res.status);
-      throw { kind: authKind(res.status, code), status: res.status, code: code, message: describe(res.status, code, data) };
-    }
-    return data;
+    if (!res.ok) { throw refused(res, data); }
+    return opts && opts.full ? { status: res.status, etag: etag, data: data } : data;
   }
   function authKind(status, code) {
     if (status !== 401) { return "api"; }
@@ -89,9 +104,9 @@
     return "auth";
   }
 
-  async function call(method, path, body) {
+  async function call(method, path, body, opts) {
     var cfg = await load();
-    try { return await callWith(cfg, method, path, body); }
+    try { return await callWith(cfg, method, path, body, opts); }
     catch (e) {
       // The token cannot be used from this browser any more: drop it (and the useless key) so sign-in is offered with the reason.
       if (e && e.kind === "rebind") { await clearToken(); await dropKey(cfg.thumbprint); }
@@ -218,6 +233,7 @@
       if (opts.onAuthorized) { opts.onAuthorized(); }
       var d = await oauthToken(server, { code: r.code, verifier: verifier, redirectUri: redirectUri }, key);
       var prev = await load();
+      await CC.wipe();   // a new registration (maybe another server): the old cache could not be opened any more anyway
       await save(server, d.access_token, d.token_id, key.thumbprint);
       stored = true;
       if (prev.token && prev.token !== d.access_token) { await retire(prev); } else if (prev.thumbprint && prev.thumbprint !== key.thumbprint) { await dropKey(prev.thumbprint); }
@@ -243,7 +259,7 @@
     // The server refused the token (a plain 401): forget the token and its key locally; the server is remembered.
     forget: async function () { var cfg = await load(); await clearToken(); await dropKey(cfg.thumbprint); },
     oauthToken: oauthToken, oauthSignIn: oauthSignIn, describeOAuth: describeOAuth, describeFlow: describeFlow, retire: retire,
-    useKeystore: function (ks) { KS = ks; }, keystore: function () { return KS; },
+    useKeystore: function (ks) { KS = ks; CC.useKeystore(ks); }, keystore: function () { return KS; }, cache: CC,
     // Sign out: revoke with the key's proof (best effort), then forget the token, its id and the key. The server is remembered.
     signOut: async function () {
       var cfg = await load(), revoked = false;
@@ -261,16 +277,23 @@
     devices: function () { return call("GET", "/api/v1/devices"); },
     conversations: function () { return call("GET", "/api/v1/conversations"); },
     messages: function (number, limit, after) { return call("GET", messagesPath(number, limit, after)); },
-    // Every page of the merged contact book (names for display); the caller treats any failure as "no names".
-    contacts: async function () {
-      var out = [], cursor = "";
-      for (var i = 0; i < 10; i++) {
-        var d = await call("GET", "/api/v1/contacts?limit=1000" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
-        out = out.concat(d.contacts || []);
-        if (!d.next_cursor) { break; }
-        cursor = d.next_cursor;
+    // One page of the merged contact book, conditional when etag is given -> {status: 200|304, etag, data}. Only the contact
+    // cache (contactcache.js) calls it; the popup never downloads the whole book on open.
+    contactsPage: function (cursor, etag) {
+      return call("GET", "/api/v1/contacts?limit=1000" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""), undefined,
+        { full: true, cache: "no-store", headers: etag ? { "If-None-Match": etag } : {} });
+    },
+    // The live stream (spec 8.2): GET /api/v1/events with the key proof at connect time, read by live.js. No token drop here:
+    // a 401/403 only means "live updates unavailable" (the next normal request decides about the token).
+    openEvents: async function (signal) {
+      var cfg = await load();
+      var res = await request(cfg, "GET", "/api/v1/events", undefined, { signal: signal, cache: "no-store", headers: { Accept: "text/event-stream" } });
+      if (!res.ok || !res.body) {
+        var data = null;
+        try { data = await res.json(); } catch (e) { /* no body */ }
+        throw refused(res, data);
       }
-      return out;
+      return res;
     },
     job: function (id) { return call("GET", "/api/v1/messages/" + encodeURIComponent(id)); },
     hasAccess: function (server) {
@@ -280,5 +303,6 @@
       return new Promise(function (ok) { api.permissions.request({ origins: [server + "/*"] }, ok); });
     }
   };
+  CC.useLoadCfg(load);   // a refresh that finishes after a sign out (or a new sign-in) elsewhere writes nothing
   if (typeof module !== "undefined" && module.exports) { module.exports = client; } else { root.SGClient = client; }
 })(typeof self !== "undefined" ? self : this);
