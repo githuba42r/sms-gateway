@@ -12,7 +12,7 @@ One tag builds everything and deploys the server. The workflows are in `.github/
 
 ```
 ./bump_version.sh patch        # or minor / major; edits version.properties, bumps VERSION_CODE, commits
-git tag vX.Y.Z                 # must equal version.properties
+git tag -a vX.Y.Z -m vX.Y.Z    # must equal version.properties; annotated, because --follow-tags skips lightweight tags
 git push --follow-tags
 ```
 
