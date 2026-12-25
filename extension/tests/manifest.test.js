@@ -65,3 +65,21 @@ test("popup.html loads sanitize.js before popup.js", () => {
   const h = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
   assert.ok(h.indexOf("sanitize.js") > 0 && h.indexOf("sanitize.js") < h.indexOf("popup.js"));
 });
+
+test("every page that loads client.js loads oauth.js and keystore.js before it", () => {
+  for (const page of ["popup.html", "options.html", "signin.html"]) {
+    const h = fs.readFileSync(path.join(root, "src", page), "utf8"), c = h.indexOf('src="client.js"');
+    assert.ok(c > 0, page);
+    for (const dep of ["oauth.js", "keystore.js"]) { const i = h.indexOf('src="' + dep + '"'); assert.ok(i > 0 && i < c, page + ": " + dep); }
+  }
+});
+
+test("sign-in tab offers account sign-in first; options label the manual token as unrestricted", () => {
+  const s = fs.readFileSync(path.join(root, "src", "signin.html"), "utf8");
+  const b = /<button id="oauth"([^>]*)>([^<]*)<\/button>/.exec(s);
+  assert.ok(b && /aria-label="Sign in with your account"/.test(b[1]) && /title="Sign in with your account"/.test(b[1]));
+  assert.ok(s.indexOf('id="oauth"') < s.indexOf('id="identifier"'), "above the phone approval");
+  const o = fs.readFileSync(path.join(root, "src", "options.html"), "utf8");
+  assert.match(o, /API token \(not restricted to the extension\)/);
+  assert.match(o, /id="binding" role="status"/);
+});
