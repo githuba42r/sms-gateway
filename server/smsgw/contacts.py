@@ -283,12 +283,19 @@ class ContactService:
     def forget_device(self, device: Device, actor_id: str) -> int:
         n = self._r.contacts.delete_for_device(device.id)
         self._audit.record(actor_id, "contacts.forget", "device", device.id, f"devices=1 contacts={n}")
+        self._changed(device.account_id, {"reason": "forgotten", "device_id": device.id}, device.id)
         return n
 
     def forget_all(self, account_id: str) -> tuple[int, int]:
         devs, n = self._r.contacts.delete_for_account(account_id)
         self._audit.record(account_id, "contacts.forget", "account", account_id, f"devices={devs} contacts={n}")
+        self._changed(account_id, {"reason": "forgotten"})
         return devs, n
+
+    def _changed(self, account_id: str, payload: dict, device_id: Optional[str] = None) -> None:
+        """Task 61: ``contacts.changed`` {reason, device_id?} (no names or numbers): the pages that show contact names re-read them."""
+        if self._live is not None:
+            self._live.publish(account_id, "contacts.changed", payload, device_id)
 
     def push_configured(self) -> bool:
         return self._bell.configured()

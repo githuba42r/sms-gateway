@@ -19,9 +19,35 @@
     for (var i = 0; i < as.length; i++) { if (as[i].getAttribute("data-number") === address) { return as[i]; } }
     return null;
   }
-  var listStale = false;      // a redraw wanted while a row is being dragged waits for the drag to end (the dragged row must stay in the page)
-  function renderList() {
-    if (dragRow) { listStale = true; return; }
+  // Task 61: a redraw wanted while a row is being dragged, a context menu or a delete confirm is open waits until it closes (the row
+  // the user is working on must stay in the page, focus must not be lost). The data is already current; flush() draws it.
+  var listStale = false, threadStale = false, staleMode, flushTimer = null;
+  function held() { return !!dragRow || Menu.isOpen() || !!bulk.address || !!del.id; }
+  function flush() {
+    window.clearTimeout(flushTimer); flushTimer = null;
+    if (held()) { flushTimer = window.setTimeout(flush, 250); return; }
+    if (listStale) { listStale = false; renderList(true); }
+    if (threadStale) { threadStale = false; render(staleMode); }
+  }
+  function defer() { if (flushTimer === null) { flushTimer = window.setTimeout(flush, 250); } }
+  // The focused control of a container as {id, kind}, to give the same control focus again after a redraw.
+  function focusMark(box, rowSel, idAttr) {
+    var ae = document.activeElement, row = ae && box.contains(ae) && ae.closest ? ae.closest(rowSel) : null;
+    if (!row) { return null; }
+    var kind = ae === row ? "" : (ae.className || "").split(" ").filter(function (c) { return /^(conv-item|conv-more|msg-more|msg-del)$/.test(c); })[0] || "";
+    return { id: row.getAttribute(idAttr), kind: kind };
+  }
+  function focusBack(box, rowSel, idAttr, mark) {
+    if (!mark) { return; }
+    var rows = box.querySelectorAll(rowSel), row = null;
+    for (var i = 0; i < rows.length; i++) { if (rows[i].getAttribute(idAttr) === mark.id) { row = rows[i]; } }
+    var t = row && (mark.kind ? row.querySelector("." + mark.kind) : row);
+    if (t && t.focus) { t.focus({ preventScroll: true }); }
+  }
+  function renderList(force) {
+    if (!force && held()) { listStale = true; defer(); return; }
+    listStale = false;
+    var mark = focusMark(listEl, "li.conv-row", "data-number");
     var rows = M.convRows(convs, lookup, Date.now());
     SG.clear(listEl);
     $("conv-empty").hidden = rows.length > 0;
@@ -47,6 +73,7 @@
       listEl.appendChild(li);
     });
     keys.prune(rows.map(function (r) { return r.address; }));
+    focusBack(listEl, "li.conv-row", "data-number", mark);
   }
 
   // ---- Task 56: context menu of a conversation (right-click, ContextMenu / Shift+F10, long-press, the "more" button) ----
@@ -135,6 +162,7 @@
     var from = bulk.from, addr = bulk.address;
     bulk = { id: bulk.id + 1, address: null, action: null, ready: false, from: null };
     bpanel.hidden = true;
+    window.setTimeout(flush, 0);
     if (!focus) { return; }
     var t = (from && document.body.contains(from)) ? from : (addr && convLink(addr)) || listEl.querySelector("a");
     if (t) { t.focus(); }
@@ -176,7 +204,7 @@
   function dragEnd() {
     if (dragRow) { dragRow.classList.remove("dragging"); dragRow = null; }
     root.classList.remove("is-dragging");
-    if (listStale) { listStale = false; renderList(); }
+    flush();
   }
   listEl.addEventListener("pointerdown", function (ev) { downOnControl = !!(ev.target.closest && ev.target.closest(".icon-btn")); }, true);
   document.addEventListener("pointerup", function () { downOnControl = false; }, true);
@@ -254,8 +282,8 @@
     return SG.api("GET", "/api/v1/conversations").then(function (res) {
       if (!res.ok) { if (res.status !== 0) { SG.flash("Could not load conversations: " + SG.errorText(res)); } return; }
       convs = res.data.conversations || [];
-      renderList();
-      if (M.needsRead(convs, number)) { markReadSoon(number); }       // an inbound message arrived in the open thread
+      // an inbound message arrived in the open conversation: it is read at once (no badge flashes up), the server is told
+      if (number && document.visibilityState !== "hidden" && M.needsRead(convs, number)) { markRead(number, true); } else { renderList(); }
     });
   }
 
@@ -300,6 +328,7 @@
   function closeDelete(focus) {
     var id = del.id, b = del.btn;
     del.id = null; del.btn = null; panel.hidden = true; marked();
+    window.setTimeout(flush, 0);
     if (!focus) { return; }
     if (!b || !document.body.contains(b)) {            // the thread was redrawn meanwhile: find the same message's button again
       b = id ? threadEl.querySelector('li[data-id="' + id + '"] .msg-del') : null;
@@ -350,8 +379,11 @@
     $("thread-empty").hidden = entries.length > 0;
     $("load-earlier-row").hidden = !older;
     if (s === sig) { return; }
-    var wasBottom = sig === null || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
-    var oldHeight = scrollEl.scrollHeight;
+    if (held()) { threadStale = true; staleMode = mode; defer(); return; }       // Task 61: drawn when the menu / confirm closes
+    threadStale = false;
+    var first = sig === null, wasBottom = first || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
+    var oldHeight = scrollEl.scrollHeight, mark = focusMark(threadEl, "li.msg", "data-id");
+    var newest = entries.length ? entries[entries.length - 1].id : null;
     sig = s;
     SG.clear(threadEl);
     M.groupByDay(entries, Date.now()).forEach(function (g) {
@@ -359,9 +391,20 @@
       g.items.forEach(function (m) { threadEl.appendChild(bubble(m)); });
     });
     marked();
+    focusBack(threadEl, "li.msg", "data-id", mark);
     if (mode === "earlier") { scrollEl.scrollTop += scrollEl.scrollHeight - oldHeight; }
-    else if (wasBottom) { scrollEl.scrollTop = scrollEl.scrollHeight; }
+    else if (wasBottom) { scrollEl.scrollTop = scrollEl.scrollHeight; newMsgs(false); }
+    else if (!first && newest !== lastId) { newMsgs(true); }          // scrolled up: not moved, a button offers the jump
+    lastId = newest;
   }
+  // "New messages" jump button (Task 61): shown when something new arrived while the user is reading further up.
+  var lastId = null, newBtn = $("new-msgs"), newRow = $("new-msgs-row");
+  function newMsgs(on) {
+    if (on && newRow.hidden) { SG.announce("New messages below"); }
+    newRow.hidden = !on;
+  }
+  newBtn.addEventListener("click", function () { scrollEl.scrollTop = scrollEl.scrollHeight; newMsgs(false); $("peer").focus(); });
+  scrollEl.addEventListener("scroll", function () { if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80) { newMsgs(false); } });
 
   function fetchPage(cursor) {
     var q = "?conversation=" + encodeURIComponent(number) + "&order=desc&limit=" + M.PAGE + (cursor ? "&after=" + encodeURIComponent(cursor) : "");
@@ -414,7 +457,8 @@
     $("conv-none").hidden = open;
     root.setAttribute("data-view", open ? "thread" : "list");
     if (push) { window.history.pushState({ n: n }, "", M.pathFor(n)); }
-    renderList();
+    lastId = null; newMsgs(false);
+    renderList(true);
     if (open) {
       renderHead();
       $("thread-empty").hidden = true; $("load-earlier-row").hidden = true;
@@ -452,8 +496,11 @@
   // safety poll.
   var lastLoad = Date.now();
   function refresh() { lastLoad = Date.now(); loadList(); loadNewest(); }
-  var soon = SG.live.debounce(refresh, 300);
-  ["message.new", "job.updated"].forEach(function (t) { SG.live.on(t, soon); });
+  var soon = SG.live.debounce(refresh, 300, undefined, 2000);        // a history burst converges: at least every 2 s while events keep coming
+  // message.updated is reserved for attachments (MMS) and later edits: it carries ids only and goes through the same refresh.
+  ["message.new", "job.updated", "message.updated"].forEach(function (t) { SG.live.on(t, soon); });
+  SG.live.on("contacts.changed", function () { store.reload(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") { markReadSoon(number); soon(); } });
   // Task 55: a deletion in another tab. The newest-page merge never removes anything, so drop the entry here; `resync` (events
   // missed) rebuilds the open thread from the newest page instead, for the same reason.
   SG.live.on("message.deleted", function (d) { if (d && d.id) { if (del.id === d.id) { closeDelete(false); } gone(d.id); } soon(); });

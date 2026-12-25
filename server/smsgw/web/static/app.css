@@ -481,3 +481,9 @@ body[data-page="conversations"] main { max-width: 80rem; }
 .conv-trash.blocked { border-color: var(--border-strong); color: var(--muted); cursor: not-allowed; }
 @keyframes trash-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .conv-trash { animation: none; } .conv-trash .icon { transition: none; } }
+
+/* Task 61: the "new messages" jump button sits at the bottom of the thread while the reader is further up; it points down. */
+.new-msgs { position: sticky; bottom: .25rem; margin: 0; text-align: center; pointer-events: none; }
+.new-msgs[hidden] { display: none; }
+.new-msgs .icon-btn { pointer-events: auto; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); border-radius: 999px; }
+.flip-v .icon { transform: rotate(180deg); }

@@ -38,6 +38,7 @@
         <p class="load-earlier" id="load-earlier-row" hidden>{{ icon_button("load-earlier", "chevron-up", "Load earlier messages", kind="default") }}</p>
         <ol id="thread" class="thread" aria-live="polite"></ol>
         <p id="thread-empty" class="muted" hidden>No messages yet.</p>
+        <p class="new-msgs" id="new-msgs-row" hidden>{{ icon_button("new-msgs", "chevron-up", "New messages, jump to the latest", kind="primary", cls="flip-v") }}</p>
       </div>
       {# Task 55: confirm panel for deleting one message (same pattern as the device-remove panel; static/conversations.js) #}
       <div class="reset-panel msgdel-panel confirm-pop" id="msgdel-panel" role="alertdialog" aria-labelledby="msgdel-title" aria-describedby="msgdel-text" tabindex="-1" hidden>

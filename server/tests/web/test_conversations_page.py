@@ -110,3 +110,15 @@ def test_drag_and_popover_scripts_are_csp_safe_and_carry_only_the_custom_type():
     assert "application/x-smsgw-conversation" not in js and "text/plain" not in js and "text/uri-list" not in js   # the type lives in dragmodel.js
     assert "clearData" in js and "D.payload" in js and 'M.parseAction("delete-all")' in js
     assert "text/plain" not in (STATIC / "dragmodel.js").read_text().replace("no text/plain or text/uri-list", "")
+
+
+# ---- Task 61: live updates ----
+def test_new_messages_jump_button_and_live_handlers(user_client):
+    html = get(user_client, "/conversations")
+    assert 'id="new-msgs"' in html and 'aria-label="New messages, jump to the latest"' in html and 'id="new-msgs-row"' in html
+    assert not lint_html(html, "/conversations")
+    js = (STATIC / "conversations.js").read_text()
+    for ev in ("message.new", "message.updated", "job.updated", "message.deleted", "conversation.updated", "contacts.changed",
+               "contacts.synced", "resync"):
+        assert f'"{ev}"' in js, ev
+    assert "function held()" in js and "Menu.isOpen()" in js          # a redraw waits for an open menu / confirm / drag

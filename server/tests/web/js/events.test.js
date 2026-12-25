@@ -163,6 +163,16 @@ test("debounce collapses bursts", () => {
   w.advance(1); assert.strictEqual(n, 1);
 });
 
+test("debounce with a max wait still fires during a steady stream of calls", () => {
+  const w = world();
+  let n = 0;
+  const f = E.debounce(() => n++, 200, w.timers, 1000);
+  for (let i = 0; i < 20; i++) { f(); w.advance(100); }           // 2000 ms of calls 100 ms apart: never quiet for 200 ms
+  assert.ok(n >= 1, "fired at least once");
+  f(); w.advance(200); const before = n; w.advance(5000);
+  assert.strictEqual(n, before);                                       // nothing left pending afterwards
+});
+
 // ---- pairing panel model ----
 test("pair countdown", () => {
   assert.deepStrictEqual(P.countdown(1000, 1000), { expired: true, text: "This code has expired." });
