@@ -27,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,8 +55,8 @@ import com.a42r.smsgateway.auth.AuthRequestStore
 import com.a42r.smsgateway.auth.FingerprintSettingPolicy
 import com.a42r.smsgateway.auth.PendingAuthSync
 import com.a42r.smsgateway.auth.PhoneAuthSettings
+import com.a42r.smsgateway.auth.ScreenLock
 import com.a42r.smsgateway.auth.StoredAuth
-import com.a42r.smsgateway.auth.deviceSecure
 import com.a42r.smsgateway.auth.rememberUserVerification
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -168,24 +167,36 @@ private fun Notice(text: String, error: Boolean) {
 // ---- settings page "Sign-in approval" ----------------------------------------------------------------------------
 
 @HiltViewModel
-class SignInSettingsViewModel @Inject constructor(private val settings: PhoneAuthSettings) : ViewModel() {
+class SignInSettingsViewModel @Inject constructor(private val settings: PhoneAuthSettings, private val lock: ScreenLock) : ViewModel() {
     private val _approve = MutableStateFlow(settings.approveEnabled)
     private val _fingerprint = MutableStateFlow(settings.requireFingerprint)
+    private val _secure = MutableStateFlow(lock.secure())
     val approve: StateFlow<Boolean> get() = _approve
     val fingerprint: StateFlow<Boolean> get() = _fingerprint
+    /** Whether the phone has a screen lock (re-read on resume: the user may have just set one). */
+    val secure: StateFlow<Boolean> get() = _secure
+    /**
+     * Review M4 (accepted risk, Task 74b): without a screen lock anyone holding the phone can approve sign-ins and turn the fingerprint
+     * requirement off. No behaviour change: only a warning row on this page.
+     */
+    fun noLockWarning(secure: Boolean = _secure.value): Boolean = !secure
+    fun refreshLock() { _secure.value = lock.secure() }
     fun setApprove(v: Boolean) { settings.approveEnabled = v; _approve.value = settings.approveEnabled }
     fun setFingerprint(v: Boolean) { settings.requireFingerprint = v; _fingerprint.value = settings.requireFingerprint }
 }
 
 @Composable
 fun SignInPage(@Suppress("UNUSED_PARAMETER") e: SettingsEnv, vm: SignInSettingsViewModel = hiltViewModel()) {
-    val context = LocalContext.current
     val approve by vm.approve.collectAsStateWithLifecycle()
     val fingerprint by vm.fingerprint.collectAsStateWithLifecycle()
-    var secure by remember { mutableStateOf(deviceSecure(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { secure = deviceSecure(context) }
+    val secure by vm.secure.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshLock() }
     val verifyOff = rememberUserVerification(stringResource(R.string.signin_prompt_off_title), stringResource(R.string.signin_prompt_off_subtitle)) { ok ->
         if (ok) vm.setFingerprint(false)
+    }
+    if (vm.noLockWarning(secure)) {
+        Text(stringResource(R.string.signin_setting_no_lock_warning), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("signin_no_lock_warning").semantics { liveRegion = LiveRegionMode.Polite })
     }
     LabelledSwitch(stringResource(R.string.signin_setting_approve), approve, "signin_approve") { vm.setApprove(it) }
     Text(stringResource(R.string.signin_setting_approve_help), style = MaterialTheme.typography.bodySmall)

@@ -18,6 +18,28 @@ class EmailTaken(Conflict):
 
 
 @dataclass(frozen=True)
+class NumberHolder:
+    """Who holds a phone number (or a phone, by hardware id) that another account tried to register: the holding account and
+    its non-revoked devices that report it (empty when it is the account's mobile field). ``via``: sim | mobile | hardware."""
+    account_id: str
+    device_ids: tuple = ()
+    via: str = "sim"
+
+
+class NumberConflict(Exception):
+    """Number uniqueness (Task 74b): a phone number (or the phone itself) is already registered on another account. Nothing was
+    written. NOT a Conflict subclass: callers that retry a lost (account, hardware_id) race must never retry this."""
+
+    def __init__(self, holders):
+        super().__init__("number_registered_elsewhere")
+        self.holders = tuple(holders)
+
+
+class PairingSpent(Exception):
+    """The pairing token was used or expired by the time the registration's transaction consumed it (nothing was written)."""
+
+
+@dataclass(frozen=True)
 class Account:
     id: str
     username: str
@@ -87,6 +109,7 @@ class Device:
     offline_notified: bool = False
     hardware_id: Optional[str] = None
     caps: Optional[str] = None              # MMS: JSON list reported by the app (mms_recv, mms_send); None = none
+    number_alert_ts: Optional[int] = None   # another account tried to register this device's number (web alert)
 
 
 @dataclass(frozen=True)
@@ -180,6 +203,7 @@ class LoginRequest:
     completed_ts: Optional[int] = None
     code_deadline_ts: Optional[int] = None
     decided_device_id: Optional[str] = None
+    ident_bidx: Optional[str] = None          # the identifier's login index: supersession is per identifier (0018)
 
 
 @dataclass(frozen=True)
@@ -389,9 +413,11 @@ class AccountRepo(Protocol):
 
 class LoginRequestRepo(Protocol):
     """Phone sign-in requests (spec §8). Every status change is a compare-and-swap on the current status."""
-    # inserts the request and its targets in ONE transaction; for a real request (account_id set) every other pending
-    # request of the account becomes ``superseded`` in the same transaction (one active request per account); returns
-    # the superseded request ids
+    # inserts the request and its targets in ONE transaction. Every pending request with the same ident_bidx (phantom or
+    # real) becomes ``superseded``; for a real request (account_id set) the other pending requests of the account are
+    # *retired*: their targets are marked used so no phone can list or approve them, while their status stays ``pending``
+    # (to the browser they look exactly like a phantom and just expire). Returns the ids of the real requests superseded
+    # or retired (their phones get ``auth_resolved``).
     def create(self, req: LoginRequest, targets: Sequence[LoginTarget]) -> list[str]: ...
     def get(self, request_id: str) -> Optional[LoginRequest]: ...
     def transition(self, request_id: str, expect: Sequence[str], new: str, **values) -> bool: ...
@@ -437,7 +463,12 @@ class OutboxRepo(Protocol):
 
 class DeviceRepo(Protocol):
     def create(self, device: Device, sims: Sequence[Sim] = (), *, claim_default: bool = False,
-               pairing_id: Optional[str] = None) -> Device: ...
+               pairing_id: Optional[str] = None, consume_at: Optional[int] = None,
+               exclusive: bool = False) -> Device: ...
+    # exclusive (Task 74b, create and repair): in the SAME transaction, serialised on the number lock row, raise NumberConflict
+    # (nothing written) when another account holds one of the SIM numbers (login_bidx: a non-revoked device's SIM or the
+    # account mobile field) or a non-revoked device with the same hardware_id. consume_at: consume the pairing token
+    # ``pairing_id`` in the same transaction (PairingSpent when it is used/expired; nothing written).
     # Conflict on (account, hardware_id). claim_default: IN THE SAME TRANSACTION make it the account's default device
     # when the account has no default and no other device row (the "first device" rule). pairing_id (create and
     # repair): record the outcome on that pairing token in the same transaction.
@@ -447,7 +478,8 @@ class DeviceRepo(Protocol):
     # False = the device is gone or ``blocked`` (nothing written).
     def repair(self, device_id: str, values: dict, sims: Sequence[Sim], now: int, *,
                claim_default_for: Optional[str] = None,
-               pairing_id: Optional[str] = None) -> bool: ...  # claim_default_for=account id: first-device rule
+               pairing_id: Optional[str] = None, consume_at: Optional[int] = None,
+               exclusive_for: Optional[str] = None) -> bool: ...  # claim_default_for=account id: first-device rule
     def get(self, device_id: str) -> Optional[Device]: ...
     def by_auth_hash(self, device_auth_hash: str) -> Optional[Device]: ...
     def list_for_account(self, account_id: str) -> list[Device]: ...
@@ -469,7 +501,11 @@ class DeviceRepo(Protocol):
                          battery: Optional[int] = None, network: Optional[str] = None,
                          app_version: Optional[str] = None,
                          unrestricted_battery: Optional[bool] = None, caps: Optional[str] = None) -> None: ...
-    def replace_sims(self, device_id: str, sims: Sequence[Sim]) -> None: ...
+    # account_id (Task 74b): numbers another account holds are written WITHOUT number and index (withheld), in the same
+    # transaction as the check (number lock row). Returns [(subscription_id, NumberHolder...)] of the withheld SIMs.
+    def replace_sims(self, device_id: str, sims: Sequence[Sim], account_id: Optional[str] = None) -> list: ...
+    def set_number_alert(self, device_ids: Sequence[str], ts: int) -> None: ...
+    def clear_number_alert(self, device_id: str) -> bool: ...   # True when an alert was set
     def list_sims(self, device_id: str) -> list[Sim]: ...
     def set_default_sim(self, device_id: str, subscription_id: Optional[int]) -> None: ...
     def rename(self, device_id: str, name: str) -> None: ...
@@ -670,6 +706,11 @@ class SettingsRepo(Protocol):
     def all(self) -> dict[str, str]: ...
 
 
+class NumberNoticeRepo(Protocol):
+    # atomic: True (and last_ts = now) when no notice went to ``holder`` for ``attempter`` in the last ``window_s`` seconds
+    def claim(self, holder_account_id: str, attempting_account_id: str, now: int, window_s: int) -> bool: ...
+
+
 class AuditRepo(Protocol):
     def add(self, entry: AuditEntry) -> None: ...
     def list(self, *, limit: int = 200, action: Optional[str] = None, actor_id: Optional[str] = None,
@@ -694,3 +735,4 @@ class Repos:
     attachments: AttachmentRepo = None  # type: ignore[assignment]
     blobs: BlobStore = None  # type: ignore[assignment]
     login_requests: LoginRequestRepo = None  # type: ignore[assignment]
+    number_notices: NumberNoticeRepo = None  # type: ignore[assignment]

@@ -344,7 +344,11 @@ A job appears as an outbound entry with the same extra fields as in [`GET /api/v
 
 ## Devices
 
-A device view is `{"id","name","status","last_heartbeat_ts","battery","network","app_version","unrestricted_battery","default_sim","is_default","sims":[{"subscription_id","number","label","is_default"}]}`.
+A device view is `{"id","name","status","last_heartbeat_ts","battery","network","app_version","unrestricted_battery","default_sim","is_default","sims":[{"subscription_id","number","label","is_default"}],"alerts":[{"kind","ts"}]}`.
+`alerts` (Task 74b) is empty unless another account tried to register this phone's number (or this phone):
+`[{"kind":"number_conflict","ts":<unix seconds of the latest attempt>}]`. It names nobody; the Devices page shows it as one line
+until the owner dismisses it ([`DELETE /api/v1/devices/{device_id}/alerts/{kind}`](#delete-apiv1devicesdevice_idalertskind)),
+and removing the device clears it. A live `device.updated` carries it too.
 `status` is `online` (heartbeat within 2x its interval), `stale`, `unreachable` (a probe went unanswered), `unregistered`
 (FCM says the token is gone) or `revoked` (unpaired).
 
@@ -403,6 +407,12 @@ queued/leased jobs, messages, synced contacts, webhooks bound to it and API toke
 default device. Only the audit entry `device.remove` (`phone_notified=true`, or `phone_notified=false reason=<reason>`) stays.
 Push trouble never blocks the removal. `200 {"ok": true, "phone_notified": true|false, "reason"?: "fcm_unconfigured"|"push_failed"|"not_pushable"}`;
 `404 not_found`. The phone's next signed call gets `401 device_unknown` (see [Device authentication errors](#device-authentication-errors)).
+
+### `DELETE /api/v1/devices/{device_id}/alerts/{kind}`
+
+Dismiss a device alert (Task 74b; `kind` is `number_conflict`). **session or token** (scope `send`; a device-bound token only
+for its device). `200 {"ok":true,"cleared":true|false}` (`false`: it was already dismissed); `404 not_found` for an unknown
+`kind` or a device of another account.
 
 ### `POST /api/v1/devices/{device_id}/probe`
 
@@ -935,7 +945,10 @@ token and key, capability `phone_auth`; at most 5 ring) gets a real request. **E
 through a *phantom* request that can only expire: the response never says whether an account or a phone exists, and the
 FCM ring is sent from a background executor, never inside the request.
 
-**Lifetime and states.** 120 s, single use; one active request per account (a new start makes the old one `superseded`).
+**Lifetime and states.** 120 s, single use; one active request per identifier: a new start with the same email or number
+makes the older pending request `superseded`, whether or not either matched an account, so superseding reveals nothing.
+Only one request per account rings: a start for the same account by its other identifier withdraws the older request from
+the phones (they get `auth_resolved`), and that older request then behaves like a no-match: it stays `pending` and expires.
 `pending -> approved -> completed`, `approved -> awaiting_code -> completed`, `pending -> denied | expired | cancelled |
 superseded`, `approved | awaiting_code -> expired` (`complete` must follow an approval within 60 s, a TOTP code within
 5 min). Rows are purged 24 h after creation.
@@ -948,7 +961,10 @@ Password sign-in is not affected.
 **Browser binding.** `start` returns `poll_secret` (256 bits); send it in the `X-Login-Secret` header on every later call.
 It is never accepted from the URL (a query-string copy is ignored). For `client=web`, `start` also sets the binding cookie
 `__Host-smsgw_plogin` (`smsgw_plogin` when `PUBLIC_URL` is plain http; HttpOnly, `SameSite=Strict`, `Path=/`, 180 s), which
-`complete` and `cancel` require (`403 binding_mismatch`). Only SHA-256 hashes of both are stored.
+`complete` and `cancel` require (`403 binding_mismatch`). The cookie only ties the browser to its request: every verified
+step's answer re-issues it (a `status` poll carrying the matching cookie, and the `totp_required` answer of `complete`, which
+re-issues it past the 300 s code window), so how long each step stays redeemable is decided by the request state alone. A
+correct code inside the code window is accepted however long ago the request started; after it, `complete` is `410 expired`. Only SHA-256 hashes of both are stored.
 
 ### `GET /api/v1/auth/methods`
 
@@ -1051,8 +1067,13 @@ on this phone* is on (absent `caps` leaves the stored value unchanged; a list wi
 
 **session**, user. `{"mobile", "password", "code"?|"recovery_code"?}` (the password, plus a TOTP or recovery code when
 two-factor is on; the shared lockout applies, `403 invalid_credentials`). Normalised to E.164, stored encrypted with a
-server-wide lookup index; unique per server. `200` (as GET), `409 mobile_in_use`, `422 invalid`, 5 changes per hour per
-account. Audited `account.mobile.set` (no number).
+server-wide lookup index; unique per server. `200` (as GET), `422 invalid`, 5 changes per hour per account. Audited
+`account.mobile.set` (no number).
+`409 {"error":"number_registered_elsewhere","message":"This phone number is already registered on another account. Contact
+the server administrator."}` (Task 74b, see [Number uniqueness](#number-uniqueness-one-account-per-phone-number)) when another
+account holds the number as its mobile field **or as the SIM number of one of its (non-revoked) phones**; the account's own SIM
+numbers are fine. The same answer whoever holds it; the refusal is audited for the administrator and the holder's phones get a
+`notice`.
 
 ### `DELETE /api/v1/account/mobile`
 
@@ -1109,10 +1130,19 @@ present), `created_ts`, contacts and message history are kept. The device's `que
 jobs become `unknown` (reason `device_repaired`; nothing is ever resent). The reply has the same shape as a fresh
 registration plus `"repaired": true` (absent on a fresh insert), and the audit log gets `device.repair`. The previous
 `device_auth` stops working (`401 device_unknown`). The match is per account: another account with the same
-`hardware_id` gets its own row. Two concurrent registrations for the same `(account, hardware_id)` end in one row
+`hardware_id` is refused (Task 74b, below) while that device is not revoked. Two concurrent registrations for the same `(account, hardware_id)` end in one row
 (a unique constraint arbitrates; the loser updates the winner's row).
 A device an administrator **blocked stays blocked**: re-pairing it answers `403 {"error":"device_blocked"}`, writes
 nothing and leaves the code unused.
+
+**Number uniqueness (Task 74b).** A phone number and a phone are registered on **one account at a time**. The registration
+is refused with `409 {"error":"number_registered_elsewhere","message":"This phone number is already registered on another
+account. Contact the server administrator."}` when one of the request's SIM numbers (normalised to E.164) is held by
+another account (the SIM of one of its non-revoked devices, or its mobile field), or when another account has a non-revoked
+device with the same `hardware_id`. Nothing is written and the code is **not spent** (the check, the code's consumption and the
+device write are one transaction): it can be used again once the holder has removed the device, within its 15 minutes. The
+same `hardware_id` on the **same** account is still the in-place re-pair above. See
+[Number uniqueness](#number-uniqueness-one-account-per-phone-number) for the audit entry and the notice.
 
 **`account`.** `account.display` is a masked label for the phone to show which account it is paired to: the user's
 email if one is set (`ph…@aspedia.net`: the first 2 characters of the local part, an ellipsis, the domain), otherwise the
@@ -1207,7 +1237,9 @@ and when the value is `null`).
 
 **device.** Body (all optional): `{"battery": 0-100, "network": "wifi", "app_version": "1.0.0", "unrestricted_battery": true,
 "interval_s": 60-86400, "sims": [{subscription_id, number, label}]}`. Strings up to 32 chars. `sims`, when present, replaces
-the device's SIM list. `200 {"server_time", "interval_s", "account":{"display"}, "contacts_changes_pending": true}` (`contacts_changes_pending` is present, as `true`, only while web contact changes wait for this phone: fetch them even if the `contacts_apply` push was missed; the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`; this is the only status change a heartbeat makes, and it is a compare-and-swap (`WHERE status='unreachable'`), so a block, removal or `unregistered` flag that lands while the heartbeat is in flight always stays. `400 bad_request`.
+the device's SIM list. A SIM whose number another account holds (Task 74b) is stored **without its number** (not indexed, so
+it can never identify this account) and listed in `"sims_withheld": [subscription_id...]`; the heartbeat itself succeeds.
+`200 {"server_time", "interval_s", "account":{"display"}, "sims_withheld"?: [...], "contacts_changes_pending": true}` (`contacts_changes_pending` is present, as `true`, only while web contact changes wait for this phone: fetch them even if the `contacts_apply` push was missed; the masked label, see [register](#post-apiv1deviceregister)). An `unreachable` device returns to `active`; this is the only status change a heartbeat makes, and it is a compare-and-swap (`WHERE status='unreachable'`), so a block, removal or `unregistered` flag that lands while the heartbeat is in flight always stays. `400 bad_request`.
 A device that has not been heard from for 2x its interval is reported `stale` and triggers `device.offline`.
 
 ### `GET /api/v1/device/account`
@@ -1408,6 +1440,39 @@ The provider part is gone (deleted on the phone): the part becomes `missing` ("n
   one). The client must compare its current FCM token with the last registered one on every start and heartbeat, and push
   the new one itself.
 
+## Number uniqueness: one account per phone number
+
+Task 74b (the operator's design for the review findings H2/M1). A phone number is registered on **one account at a time**:
+first registration wins. A number is held by an account when one of its non-revoked devices reports it as a SIM number, or it
+is the account mobile field; a phone (its `hardware_id`) is held by an account while one of its devices with that id is not
+revoked. Every write that adds a number checks it inside its own transaction, serialised on a lock row, so two concurrent
+writers cannot both win (SQLite, PostgreSQL and MariaDB):
+
+| Where | When another account holds the number | Answer |
+|---|---|---|
+| [`POST /api/v1/device/register`](#post-apiv1deviceregister) (new device or re-pair) | refused, nothing written, code not spent | `409 number_registered_elsewhere` + `message` |
+| [`POST /api/v1/device/heartbeat`](#post-apiv1deviceheartbeat) `sims` | that SIM is stored without its number | `200`, `sims_withheld` |
+| [`PUT /api/v1/account/mobile`](#put-apiv1accountmobile) | refused, nothing written | `409 number_registered_elsewhere` + `message` |
+
+The answer is the same whoever holds the number and says nothing about them. Removing the device on the holding account (or
+the phone unpairing itself, which revokes it) frees the number at once. Phone sign-in therefore matches at most one account by
+construction; data written before this rule can still hold one number on two accounts, and zero or several matches stay a
+no-match (phantom).
+
+Every refusal is written to the **admin audit log** (Settings, Audit log; filter `device.number_conflict`): actor = the
+account that tried, target = the holding device (`device`, or `account` when the number is the holder's mobile field), detail
+`holding_account=<id> source=pairing|heartbeat|mobile via=sim|mobile|hardware notice=queued|none|rate_limited`. Ids only: never the
+number, a name or message content. The server log gets a `WARNING number conflict: attempting_account=<id8>
+holding_account=<id8> source=... via=...`. A heartbeat repeats its SIM list every interval, so a heartbeat conflict is audited
+once per 24 h per pair of accounts (later repeats are an INFO line).
+
+The holding account's devices get the `alerts` entry (Devices page), and its **active** devices a `notice` doorbell
+(`kind: number_conflict`) at most once per 24 h per (holding account, attempting account); the phone shows "Someone tried to
+register your phone number on another account on <server>. If this was you, remove this device from your account first."
+
+Limits: carriers often hide the number from the phone, and nothing verifies the number a phone reports. The rule is the
+control: a number reported first stays with its account, and every later attempt is visible to the administrator.
+
 ## Doorbell (FCM push)
 
 The server wakes the phone with an FCM **data** message of exactly two keys, `p` and `i`, both base64. Nothing readable
@@ -1418,7 +1483,7 @@ travels through Google.
   a client must check that the decrypted `push_id` hashes to `i` (reject otherwise) and may reject repeated `push_id`s.
 - `p`: ciphertext plus 16-byte tag over a fixed 512-byte plaintext: 2-byte big-endian length `n`, then `n` bytes of compact
   JSON, then zero padding to 512 bytes (padding must be all zeros).
-- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair"|"auth"|"auth_resolved","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<b64>"}`.
+- JSON: `{"v":1,"type":"send"|"sync"|"ping"|"contacts"|"contacts_apply"|"unpair"|"auth"|"auth_resolved"|"notice","server_url":"<PUBLIC_URL>","push_id":"...","challenge_key":"<b64>"}`.
   `challenge_key` is 16 bytes in base64, `HMAC-SHA256(push_key, "smsgw/doorbell/challenge_key/v1\0" + push_id)[:16]`:
   every field is fixed for a given `push_id`, so a retried doorbell (same `push_id`, same IV) is byte-identical and the
   IV never seals two different plaintexts. Clients must not rely on its value.
@@ -1428,10 +1493,13 @@ travels through Google.
   (`GET /api/v1/device/contacts/changes`, then report with `POST .../changes/result`; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
   pairing (no server call is needed or possible: the row is gone). `auth`: a [phone sign-in](#phone-sign-in) request; it
   also carries `rid`, `ts`, `aid`, `n`, `st`, `exp`, `m` (see [The `auth` doorbell](#the-auth-doorbell)). `auth_resolved`
-  (also carries `rid`): that request was decided elsewhere, cancelled or expired; remove its notification. Unknown `type`
+  (also carries `rid`): that request was decided elsewhere, cancelled or expired; remove its notification. `notice`
+  (Task 74b; `push_id` `notice-<32 hex>`): information for the user, nothing to fetch; it also carries `kind` and `ts` (Unix
+  seconds). `kind` `number_conflict`: someone on this server tried to register this phone's number (or this phone) on another
+  account; it carries nothing about that account. Unknown `kind` values must be ignored. Unknown `type`
   values must be ignored (`v` is the format version).
 
-Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`), `docs/test-vectors-contacts-apply.json` (type `contacts_apply`, plus sample request and response bodies of the change protocol), `docs/test-vectors-unpair.json` (type `unpair`) and `docs/test-vectors-phone-auth.json` (types `auth` and `auth_resolved`, the signed decision, the lookup index and sample bodies).
+Python reference: `server/smsgw/crypto/doorbell.py` (`open_doorbell`). Test vectors: `docs/test-vectors.json` (types `send`...) `docs/test-vectors-contacts.json` (type `contacts`), `docs/test-vectors-contacts-apply.json` (type `contacts_apply`, plus sample request and response bodies of the change protocol), `docs/test-vectors-unpair.json` (type `unpair`), `docs/test-vectors-notice.json` (type `notice`) and `docs/test-vectors-phone-auth.json` (types `auth` and `auth_resolved`, the signed decision, the lookup index and sample bodies).
 
 ## Webhook format and verification
 

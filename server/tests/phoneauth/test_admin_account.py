@@ -74,7 +74,8 @@ def test_mobile_set_clear_reauth_unique_encrypted(pw):
     # unique per server
     bc, bh, _ = pw.user("bob", "bob@example.com")
     r = bc.put("/api/v1/account/mobile", json={"mobile": "+61412345678", "password": USER_PW}, headers=bh)
-    assert r.status_code == 409 and r.json["error"] == "mobile_in_use"
+    assert r.status_code == 409 and r.json["error"] == "number_registered_elsewhere"            # Task 74b
+    assert r.json["message"] == "This phone number is already registered on another account. Contact the server administrator."
     # clear (re-auth again)
     assert c.delete("/api/v1/account/mobile", json={"password": "wrong"}, headers=h).status_code == 403
     r = c.delete("/api/v1/account/mobile", json={"password": USER_PW}, headers=h)

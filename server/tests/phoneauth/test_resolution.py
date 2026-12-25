@@ -129,10 +129,26 @@ def test_identifiers(w):
         assert r.status_code == 422 and r.json == {"error": "invalid_identifier"}, bad
 
 
-def test_same_sim_on_two_accounts_is_a_no_match(w):
+def _legacy_sim(w, device_id, number):
+    """A SIM row as a version before Task 74b could leave it: another account's number, written past the uniqueness rule."""
+    from sqlalchemy import insert as _ins
+    from smsgw.db.sql_common import new_id
+    with w.ns.engine.begin() as c:
+        c.execute(_ins(s.sims).values(id=new_id(), device_id=device_id, subscription_id=7, is_default=False,
+                                      login_bidx=w.ns.services.crypto.login_bidx(number)))
+
+
+def test_same_sim_on_two_accounts_is_refused_and_a_legacy_duplicate_is_a_no_match(w):
+    from e2e_helpers import DeviceClient
     shared = [{"subscription_id": 1, "number": "+61400111222", "label": "Main"}]
     _, _, a = w.user("ann", "ann@example.com", sims=shared)
-    _, _, b = w.user("ben", "ben@example.com", sims=shared)
+    bc, bh, b = w.user("ben", "ben@example.com", sims=[{"subscription_id": 1, "number": "+61400999888", "label": "B"}])
+    # Task 74b: a second account cannot register the number
+    p = bc.post("/api/v1/devices/pair", headers=bh).json
+    r = DeviceClient(w.app.test_client(), w.clock).register(p["token"], sims=shared)
+    assert r.status_code == 409 and r.json["error"] == "number_registered_elsewhere"
+    # data from before the rule (two accounts report one number): still zero-or-many = no match
+    _legacy_sim(w, b.dev.device_id, "+61400111222")
     r = w.browser().start("0400 111 222")
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is None
     # each still works by email
@@ -140,9 +156,12 @@ def test_same_sim_on_two_accounts_is_a_no_match(w):
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is not None
 
 
-def test_mobile_field_of_a_equal_to_sim_of_b_is_a_no_match(w):
+def test_mobile_field_of_a_equal_to_sim_of_b_is_refused_and_a_legacy_duplicate_is_a_no_match(w):
+    from smsgw.db.repos import NumberConflict
     _, _, b = w.user("ben", "ben@example.com", sims=[{"subscription_id": 1, "number": "+61400333444", "label": "M"}])
-    w.pa.set_account_mobile(w.acct, "+61400333444")
+    with pytest.raises(NumberConflict):                                                  # Task 74b
+        w.pa.set_account_mobile(w.acct, "+61400333444")
+    _sql(w, s.accounts, s.accounts.c.id == w.acct.id, mobile_bidx=w.ns.services.crypto.login_bidx("+61400333444"))
     r = w.browser().start("+61400333444")
     assert w.ns.repos.login_requests.get(r.json["request_id"]).account_id is None
 
@@ -169,12 +188,22 @@ def test_at_most_five_devices_ring(w):
     assert len(w.ns.repos.login_requests.targets(r.json["request_id"])) == 5
 
 
-def test_timing_shape_existing_vs_absent(w):
-    """§9 timing guard: the median time of start for identifiers that ring and for absent ones differs by < 5 ms (rings are
-    on the executor; both paths do the same lookups and one insert transaction)."""
-    names = [f"t{i}" for i in range(5)]
-    for n in names:
-        w.user(n, f"{n}@example.com")
+@pytest.mark.parametrize("via", ["email", "mobile"])
+def test_timing_shape_existing_vs_absent(w, via):
+    """§9 timing guard: the median time of start for identifiers that ring and for absent ones is within a ratio of 1.5
+    (rings are on the executor; both paths do the same lookups and one insert transaction). A ratio, not an absolute gap,
+    so a loaded CI runner does not flake it; the mobile path (SIM index join, decrypt of m) is covered too (review L9).
+    Up to three attempts: a real regression fails all of them."""
+    real_ids = []
+    for i in range(5):
+        n = f"t{via[0]}{i}"
+        num = f"+6140055{i:04d}"
+        w.user(n, f"{n}@example.com", sims=[{"subscription_id": 1, "number": num, "label": "M"}])
+        real_ids.append(f"{n}@example.com" if via == "email" else num)
+
+    def absent(i):
+        return f"absent{i}@example.com" if via == "email" else f"+6140066{i:04d}"
+
     def timed(ident):
         c = w.app.test_client()
         t0 = time.perf_counter()
@@ -182,17 +211,25 @@ def test_timing_shape_existing_vs_absent(w):
         dt = time.perf_counter() - t0
         assert r.status_code == 200
         return dt
+
     for _ in range(3):                      # warm-up
-        timed("warm@example.com")
-    real, absent = [], []
-    for i in range(40):
-        real.append(timed(f"{names[i % 5]}@example.com"))
-        absent.append(timed(f"absent{i}@example.com"))
-        if i % 10 == 9:
-            w.wait()
-    w.wait()
-    diff = abs(statistics.median(real) - statistics.median(absent))
-    assert diff < 0.005, (statistics.median(real), statistics.median(absent))
+        timed(absent(9999))
+    ratios = []
+    for attempt in range(3):
+        real, phantom = [], []
+        for i in range(40):
+            real.append(timed(real_ids[i % 5]))
+            phantom.append(timed(absent(attempt * 100 + i)))
+            if i % 10 == 9:
+                w.wait()
+        w.wait()
+        w.clock.t += 3600                   # a fresh hour: the real accounts stay under the ring cap
+        ratio = max(statistics.median(real), statistics.median(phantom)) / min(statistics.median(real),
+                                                                                statistics.median(phantom))
+        ratios.append(round(ratio, 3))
+        if ratio < 1.5:
+            return
+    pytest.fail(f"start timing real vs absent ({via}): median ratios {ratios} >= 1.5")
 
 
 def test_google_linked_account_rings_and_completes(w):

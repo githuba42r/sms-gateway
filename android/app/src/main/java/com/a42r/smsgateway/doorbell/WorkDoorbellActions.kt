@@ -10,7 +10,9 @@ class WorkDoorbellActions(
     private val contactsApplyNow: () -> Unit = {},
     private val authNow: (com.a42r.smsgateway.auth.AuthRing) -> Boolean = { false },
     private val authResolvedNow: (String) -> Unit = {},
+    private val noticeNow: (com.a42r.smsgateway.notice.Notice) -> Unit = {},
 ) : DoorbellActions {
+    override fun notice(n: com.a42r.smsgateway.notice.Notice) = noticeNow(n)
     override fun requestAuth(ring: com.a42r.smsgateway.auth.AuthRing) = authNow(ring)
     override fun resolveAuth(rid: String) = authResolvedNow(rid)
     override fun enqueueSend() = send()

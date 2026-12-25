@@ -9,16 +9,23 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, make_response, request, session
 
-from ..db.repos import Conflict
+from ..db.repos import Conflict, NumberConflict
 from ..deviceauth import failure_limiter, require_device
 from ..identity import verify_password
-from ..phoneauth import LABEL_RE, REQUEST_TTL_S, PhoneAuthError, PhoneAuthService
+from ..phoneauth import (APPROVED_WINDOW_S, CODE_WINDOW_S, LABEL_RE, REQUEST_TTL_S, TERMINAL, PhoneAuthError,
+                         PhoneAuthService)
+from ..pairing import NUMBER_ELSEWHERE_MESSAGE
 from ..ratelimit import client_key, rate_limit
 from .admin import (Services, _public, abort_json, enforce_csrf, forbid_admin, resolve_principal,
                     start_session)
 
 SECRET_HEADER = "X-Login-Secret"
-COOKIE_TTL_S = 180
+# The binding cookie only ties the browser to its request; how long each step stays redeemable is the server's request state
+# (approval within 120 s, complete within 60 s of it, a TOTP code within the 300 s code window). Every verified step's answer
+# (status poll, the totp_required answer of complete) re-issues it, so the cookie never expires before the step does
+# (review M2, user ruling: the code is judged when it arrives, not by how long ago the account was identified).
+COOKIE_TTL_S = REQUEST_TTL_S + APPROVED_WINDOW_S      # 180 s, re-issued by every verified status poll
+CODE_COOKIE_TTL_S = CODE_WINDOW_S + APPROVED_WINDOW_S  # outlives the code window: a late code gets 410 expired, not 403
 
 
 def binding_cookie_name(public_url: str) -> str:
@@ -43,8 +50,8 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         if not svc.enabled():
             abort_json(404, "phone_signin_disabled")
 
-    def _set_cookie(resp, value):
-        resp.set_cookie(cookie, value, max_age=COOKIE_TTL_S, path="/", secure=secure, httponly=True, samesite="Strict")
+    def _set_cookie(resp, value, max_age=COOKIE_TTL_S):
+        resp.set_cookie(cookie, value, max_age=max_age, path="/", secure=secure, httponly=True, samesite="Strict")
 
     def _clear_cookie(resp):
         resp.delete_cookie(cookie, path="/", secure=secure, httponly=True, samesite="Strict")
@@ -85,11 +92,20 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
     def status(request_id):
         _require_enabled()
         rate_limit(services, f"pa:status:ip:{client_key()}", 240, 60)
-        rate_limit(services, f"pa:status:req:{request_id[:32]}", 60, 60)
+        seen = []
+
+        def gate(req):
+            rate_limit(services, f"pa:status:req:{req.id}", 60, 60)
+            seen.append(req)
         try:
-            return jsonify(svc.status(request_id, _secret()))
+            body = svc.status(request_id, _secret(), gate=gate)
         except PhoneAuthError as e:
             return _err(e)
+        resp = make_response(jsonify(body))
+        binding = request.cookies.get(cookie)
+        if body["status"] not in TERMINAL and seen and seen[0].client == "web" and svc.binding_matches(seen[0], binding):
+            _set_cookie(resp, binding, CODE_COOKIE_TTL_S if body["status"] == "awaiting_code" else COOKIE_TTL_S)
+        return resp
 
     @bp.post("/api/v1/auth/phone/<request_id>/resend")
     def resend(request_id):
@@ -122,7 +138,10 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         except PhoneAuthError as e:
             return _err(e)
         if res.kind == "totp":
-            return jsonify(res.body)
+            resp = make_response(jsonify(res.body))
+            if request.cookies.get(cookie):          # web only (complete just checked the binding): live through the code step
+                _set_cookie(resp, request.cookies[cookie], CODE_COOKIE_TTL_S)
+            return resp
         if res.kind == "token":
             return jsonify(res.body)
         csrf = start_session(res.account)
@@ -217,8 +236,12 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
             e164 = svc.set_account_mobile(acct, b.get("mobile"))
         except ValueError:
             return jsonify(error="invalid", detail="a valid mobile number is required"), 422
-        except Conflict:
-            return jsonify(error="mobile_in_use"), 409
+        except (NumberConflict, Conflict) as e:
+            # Task 74b: a number registered on another account (as a phone's SIM or its mobile field): refused, the admin is told
+            # (audit), the holder's phone gets a notice. One generic answer whoever holds it, and nothing about who.
+            if isinstance(e, NumberConflict) and services.conflicts is not None:
+                services.conflicts.refused(acct.id, e.holders, "mobile")
+            return jsonify(error="number_registered_elsewhere", message=NUMBER_ELSEWHERE_MESSAGE), 409
         services.audit.record(acct.id, "account.mobile.set", "account", acct.id)
         return jsonify(svc.account_summary(services.repos.accounts.get(acct.id)) | {"mobile": e164})
 

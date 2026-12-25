@@ -48,6 +48,16 @@
       onFinished: function () { load(); } });
   }
 
+  // Task 74b: one line per alert, dismissed for good with the x (server-side; deleting the device clears it too)
+  function alertBanner(d, a, name) {
+    return SG.el("div", { class: "banner device-alert", role: "status", "data-alert": a.kind },
+      SG.el("span", { text: D.alertText(a.kind) }),
+      act("x", "Dismiss this alert for " + name, "subtle", function () {
+        var q = D.dismissRequest(d.id, a.kind);
+        SG.api(q.method, q.path).then(function (res) { if (!res.ok) { SG.flash(SG.errorText(res)); } return load(); });
+      }));
+  }
+
   function card(d) {
     var removeBtn, forgetBtn, syncBtn, name = SG.clean(d.name);
     var simSel = SG.el("select", { "aria-label": "Default SIM" }, SG.el("option", { value: "", text: "Phone default" }));
@@ -60,8 +70,11 @@
     var line = D.contactsLine(C.syncedLine(synced[d.id]));
     var note = SG.el("span", { class: "small", role: "status" });
     noteEls[d.id] = note;
+    var shown = D.alertsOf(d), alerts = shown.length ? SG.el("div", { class: "device-alerts" }) : null;
+    shown.forEach(function (a) { alerts.appendChild(alertBanner(d, a, name)); });
     var el = SG.el("article", { class: "card" },
       SG.el("h2", {}, name + " ", stat, d.is_default ? SG.el("span", { class: "badge default", text: "default" }) : null),
+      alerts,
       SG.el("dl", {},
         SG.el("dt", { text: "Last heartbeat" }), SG.el("dd", { text: SG.fmtTime(d.last_heartbeat_ts, false) }),
         SG.el("dt", { text: "Battery" }), SG.el("dd", { text: d.battery === null || d.battery === undefined ? "unknown" : d.battery + "%" }),

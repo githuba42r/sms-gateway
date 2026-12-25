@@ -85,6 +85,9 @@ devices = Table(
     Column("hardware_id", String(64)),
     # MMS (migration 0015): JSON list of the capabilities the app reported (mms_recv, mms_send); NULL = an old app (none)
     Column("caps", String(255)),
+    # number uniqueness (0019): set when another account tried to register this device's phone number (the web Devices page
+    # shows a one-line alert until the owner dismisses it); the row's deletion clears it
+    Column("number_alert_ts", BigInteger),
     UniqueConstraint("account_id", "hardware_id", name="uq_devices_account_hardware"),
 )
 
@@ -420,6 +423,8 @@ attachment_blobs = Table(
 # re-sent on resend and in the device GET. Rows are purged 24 h after creation.
 #   status  pending | approved | awaiting_code | completed | denied | expired | cancelled | superseded
 #   reason  declined | wrong_number | not_me (denied only)
+# ``ident_bidx`` (0018) is the identifier's login index (the rate-limit bucket HMAC): a new start supersedes the pending requests
+# of the same identifier, phantom or real, never by account (supersession must not reveal an account or link identifiers).
 login_requests = Table(
     "login_requests", metadata,
     Column("id", _ID, primary_key=True),
@@ -443,9 +448,21 @@ login_requests = Table(
     Column("completed_ts", BigInteger),
     Column("code_deadline_ts", BigInteger),
     Column("decided_device_id", _ID),
+    Column("ident_bidx", String(64)),
     Index("ix_login_requests_account_status", "account_id", "status"),
+    Index("ix_login_requests_ident_status", "ident_bidx", "status"),
     Index("ix_login_requests_status_expires", "status", "expires_ts"),
     Index("ix_login_requests_created", "created_ts"),
+)
+
+# number uniqueness (0019): when the last ``notice`` doorbell went to the holding account for a refused attempt by the other
+# account (at most one per pair per 24 h). Ids only: never the number.
+number_notices = Table(
+    "number_notices", metadata,
+    Column("holder_account_id", _ID, ForeignKey("accounts.id", **_CASCADE), primary_key=True),
+    Column("attempting_account_id", _ID, ForeignKey("accounts.id", **_CASCADE), primary_key=True),
+    Column("last_ts", BigInteger, nullable=False),
+    Index("ix_number_notices_attempting", "attempting_account_id"),
 )
 
 login_request_targets = Table(

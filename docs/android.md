@@ -696,6 +696,10 @@ account. The browser shows "Sign-in pending" and a 2-digit number; the phone off
   lock once (if the phone has one), so someone holding the unlocked phone cannot lower it silently. When off, a tap sends at once with
   `uv: false`; an account with two-factor sign-in is then asked for the authenticator code in the browser. A phone without a screen lock
   can approve only with this setting off ("This phone has no screen lock..."). Both settings belong to the phone and survive an unpair.
+- **No screen lock warning** (review M4, accepted risk, Task 74b): while the phone has no secure screen lock (PIN, pattern or password;
+  `KeyguardManager.isDeviceSecure` false) the page shows at the top: "This phone has no screen lock. Anyone holding it can approve
+  sign-ins and turn off the fingerprint requirement." It is re-checked whenever the page comes back to the foreground. Nothing else
+  changes: set a screen lock to close the gap.
 
 **The request** (an `auth` doorbell, encrypted end to end like every doorbell): it carries the request id, the time, the account id,
 the correct number, a single-use state, the expiry (2 minutes) and the expected mobile number. The phone checks each field strictly
@@ -728,6 +732,18 @@ single-use record and the notifications.
 
 **Logs** (tag `GwAuth`): the first 6 characters of the request id and the outcome only; never the number, state, mobile, account, IP
 or server host.
+
+**Number already registered (the `notice` doorbell, Task 74b).** A phone number, and a phone, belong to one account on a server
+([api.md, Number uniqueness](api.md#number-uniqueness-one-account-per-phone-number)). When someone on the server tries to register
+this phone's number (or this phone) on **another** account, the server refuses it, tells the administrator (audit log) and rings this
+phone with a `notice` doorbell (`kind: number_conflict`, a time, nothing about the other account; push id `notice-<random>`; vector
+[test-vectors-notice.json](test-vectors-notice.json)). The phone then:
+- posts a normal-priority notification on its own channel **Account notices** (no heads-up; the channel can be silenced alone): "Someone
+  tried to register your phone number on another account on <server host>. If this was you, remove this device from your account
+  first." Tapping it opens the app's main (status) screen. Without the notification permission nothing is posted;
+- shows the same line as a banner on the main screen until you tap **Dismiss** (a later notice shows it again). Unpairing clears it.
+The server sends at most one such notice per other account per day. Anything else in a `notice` (another kind, a push id without the
+`notice-` prefix, a missing time) is dropped silently (`doorbell_bad_notice`).
 
 **Battery and Doze**: the request is a high-priority push, which wakes the app even in Doze; the app only checks, stores and notifies
 (milliseconds). On Samsung, a phone with the app in "Deep sleeping apps" may not get it: remove the app from that list.

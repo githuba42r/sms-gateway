@@ -178,7 +178,8 @@ object AppModule {
     @Provides @Singleton fun contactsApplyTrigger(@ApplicationContext c: Context, store: com.a42r.smsgateway.contacts.ContactsApplyStore, ps: PairingStore) =
         com.a42r.smsgateway.contacts.ContactsApplyTrigger(store, { runCatching { ps.load() != null }.getOrDefault(false) }, { WorkScheduler.enqueueContactsApply(c) })
     @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>, contacts: dagger.Lazy<ContactsCoordinator>,
-                 inbound: dagger.Lazy<InboundCoordinator>, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>, auth: AuthInbox) =
+                 inbound: dagger.Lazy<InboundCoordinator>, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>, auth: AuthInbox,
+                 notices: dagger.Lazy<com.a42r.smsgateway.notice.NoticeInbox>) =
         DoorbellProcessor(store, state, WorkDoorbellActions(
             send = { WorkScheduler.enqueueSend(c) },
             sync = { inbound.get().onDoorbellSync() },
@@ -190,9 +191,17 @@ object AppModule {
             // Phone sign-in: an encrypted-prefs write and a notify, nothing heavier on the FCM thread.
             authNow = { ring -> auth.onRing(ring) },
             authResolvedNow = { rid -> auth.onResolved(rid) },
+            // Task 74b: a prefs write and a notify (the number-conflict notice)
+            noticeNow = { n -> notices.get().onNotice(n) },
         ), auth = auth)
 
+    // ---- account notices (Task 74b: someone tried to register this phone's number on another account) ----
+    @Provides @Singleton fun noticeStore(@ApplicationContext c: Context) = com.a42r.smsgateway.notice.NoticeStore(PrefsKv(c, "gw_notice"))
+    @Provides @Singleton fun noticeInbox(@ApplicationContext c: Context, store: com.a42r.smsgateway.notice.NoticeStore, pairing: dagger.Lazy<PairingStore>) =
+        com.a42r.smsgateway.notice.NoticeInbox(store, com.a42r.smsgateway.notice.AndroidNoticeNotifier(c) { runCatching { pairing.get().load()?.serverUrl }.getOrNull() })
+
     // ---- phone sign-in approval (docs/superpowers/specs/2026-12-25-phone-auth-design.md §5) ----
+    @Provides @Singleton fun screenLock(@ApplicationContext c: Context): com.a42r.smsgateway.auth.ScreenLock = com.a42r.smsgateway.auth.AndroidScreenLock(c)
     @Provides @Singleton fun phoneAuthSettings(@ApplicationContext c: Context) =
         PhoneAuthSettings(PrefsKv(c, "gw_signin")) { WorkScheduler.enqueueHeartbeatNow(c) }
     @Provides @Singleton fun authStore(@ApplicationContext c: Context, state: GatewayState) =
@@ -275,14 +284,15 @@ object AppModule {
     @Provides @Singleton
     fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger, state: GatewayState, cs: ContactsSyncStore,
                    outbox: dagger.Lazy<InboundOutbox>, inboundStatus: InboundStatusStore, mms: dagger.Lazy<MmsStore>,
-                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>, auth: dagger.Lazy<AuthInbox>) =
+                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>, auth: dagger.Lazy<AuthInbox>,
+                   notices: dagger.Lazy<com.a42r.smsgateway.notice.NoticeInbox>) =
         PairingRepository(api, signer, boot, store, sims,
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
             ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
             hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state, forgetContacts = { cs.clear() },
-            forgetInbound = forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), forgetAuth = { auth.get().forget() }, appScope = appScope)
+            forgetInbound = forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), forgetAuth = { auth.get().forget(); notices.get().forget() }, appScope = appScope)
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

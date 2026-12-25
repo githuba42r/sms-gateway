@@ -9,7 +9,7 @@ from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
 from ..messages import MAX_BATCH, InboundItem, MessageError, MessageService
 
-from ..pairing import PairingError, normalize_code, sha256_hex
+from ..pairing import NUMBER_ELSEWHERE_MESSAGE, NumberRegisteredElsewhere, PairingError, normalize_code, sha256_hex
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 from ..ratelimit import client_key, rate_limit
@@ -75,6 +75,8 @@ def make_device_blueprint(services: Services, jobs: JobService | None = None,
             return jsonify(error="JSON object body required"), 400
         try:
             reg = services.pairing.register(body)
+        except NumberRegisteredElsewhere as e:
+            return jsonify(error="number_registered_elsewhere", message=NUMBER_ELSEWHERE_MESSAGE), e.status
         except PairingError as e:
             return jsonify(error=str(e)), e.status
         acct = services.repos.accounts.get(reg.account_id)

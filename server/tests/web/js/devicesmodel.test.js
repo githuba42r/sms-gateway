@@ -53,3 +53,25 @@ test("contacts sync labels name the device (unique per card) and the empty line 
   assert.match(D.noteClass("waiting"), /\bmuted\b/);
   assert.match(D.noteClass(undefined), /\bmuted\b/);
 });
+
+// Task 74b: the number-conflict alert on the Devices page
+test("alertsOf keeps only known alert kinds and tolerates missing data", () => {
+  assert.deepStrictEqual(D.alertsOf({ alerts: [{ kind: "number_conflict", ts: 5 }, { kind: "bogus" }, null] }),
+    [{ kind: "number_conflict", ts: 5 }]);
+  assert.deepStrictEqual(D.alertsOf({}), []);
+  assert.deepStrictEqual(D.alertsOf({ alerts: "x" }), []);
+  assert.deepStrictEqual(D.alertsOf(undefined), []);
+});
+
+test("the number-conflict text says what to do and names nobody", () => {
+  const t = D.alertText("number_conflict");
+  assert.match(t, /^Someone tried to register this phone's number on another account on this server\./);
+  assert.match(t, /remove this device from your account first\.$/);
+  assert.strictEqual(D.alertText("constructor"), "");
+  assert.strictEqual(D.alertText("other"), "");
+});
+
+test("dismissRequest deletes the one alert of the one device (ids escaped)", () => {
+  assert.deepStrictEqual(D.dismissRequest("ab/c", "number_conflict"),
+    { method: "DELETE", path: "/api/v1/devices/ab%2Fc/alerts/number_conflict" });
+});

@@ -32,6 +32,7 @@ from .crypto.signing import ServerKey
 from .db.engine import make_engine, run_migrations
 from .db.sql_repos import build_repos
 from .devices import DeviceService
+from .numberconflict import NumberConflictService
 from .doorbell import DoorbellService
 from .events import CompositeEventSink
 from .fcm import FcmProvider, default_transport, google_token_source
@@ -143,6 +144,10 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live, mms=mms)
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, services.audit, live=live)
     live_sink.devices = devsvc
+    conflicts = NumberConflictService(repos, bell, services.audit, clock, devsvc=devsvc)     # Task 74b
+    services.conflicts = devsvc.conflicts = conflicts
+    if services.pairing is not None:
+        services.pairing.conflicts = conflicts
     contacts = ContactService(repos, services.crypto, settings, bell, services.audit, clock, live=live)
     book = ContactBook(repos, services.crypto, settings, bell, services.audit, clock, contacts, limiter=services.limiter)
     contacts.on_final = book.on_snapshot
@@ -187,7 +192,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
         webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms,
-        phoneauth=phoneauth)
+        phoneauth=phoneauth, conflicts=conflicts)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

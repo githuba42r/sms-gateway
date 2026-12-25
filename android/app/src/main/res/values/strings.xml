@@ -291,9 +291,18 @@
     <string name="signin_setting_approve_help">When on, signing in to your server in a browser or the browser extension can be approved here: the browser shows a number and this phone offers three. Tap the one that matches.</string>
     <string name="signin_setting_fingerprint">Require fingerprint to approve sign-ins</string>
     <string name="signin_setting_fingerprint_help">When on, approving asks for your fingerprint, face or screen lock first. When off, a tap on the number approves at once, and accounts with two-factor sign-in are asked for the authenticator code in the browser.</string>
+    <string name="signin_setting_no_lock_warning">This phone has no screen lock. Anyone holding it can approve sign-ins and turn off the fingerprint requirement.</string>
     <string name="signin_setting_no_lock">This phone has no screen lock, so approval is only possible with the fingerprint setting off.</string>
     <string name="signin_setting_notifications">Without the notification permission, a request shows when you open the app.</string>
     <string name="signin_pending_title">Sign-in request waiting</string>
     <string name="signin_pending_body">A sign-in to your server is waiting for this phone.</string>
     <string name="signin_review">Review</string>
+    <!-- Task 74b: someone tried to register this phone's number on another account (the `notice` doorbell) -->
+    <string name="notice_channel_name">Account notices</string>
+    <string name="notice_channel_desc">Notices about your account on your SMS Gateway server</string>
+    <string name="notice_number_conflict_title">Phone number already registered</string>
+    <string name="notice_number_conflict">Someone tried to register your phone number on another account on %1$s. If this was you, remove this device from your account first.</string>
+    <string name="notice_number_conflict_generic">Someone tried to register your phone number on another account on your server. If this was you, remove this device from your account first.</string>
+    <string name="notice_dismiss">Dismiss</string>
+    <string name="notice_dismiss_cd">Dismiss this notice</string>
 </resources>

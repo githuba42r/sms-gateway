@@ -55,6 +55,7 @@ class Services:
     audit: AuditLog = None  # type: ignore[assignment]
     useradmin: UserActions = None  # type: ignore[assignment]
     claims: InviteClaims = None  # type: ignore[assignment]
+    conflicts: Any = None          # NumberConflictService (Task 74b), attached by create_app
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,

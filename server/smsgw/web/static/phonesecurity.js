@@ -39,7 +39,7 @@
       return SG.flash(okMsg, "ok");
     }
     var e = r.data && r.data.error;
-    SG.flash(e === "mobile_in_use" ? "That number is already used by another account."
+    SG.flash(e === "number_registered_elsewhere" ? "This phone number is already registered on another account. Contact the server administrator."
       : e === "invalid" ? "Enter a valid mobile number." : e === "invalid_credentials" ? "Password or code not accepted."
       : SG.errorText(r), "error");
   }
