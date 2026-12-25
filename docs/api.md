@@ -258,6 +258,14 @@ the bulk deletes skip it and report how many were kept; deleting one starred mes
 message is starred". (c) Read state is server-side per account and conversation. The menus open on right-click, the ContextMenu key or
 Shift+F10 on a focused row, a 500 ms touch long-press, or the visible "more" icon button of each conversation row and message bubble.
 
+*UI note (Task 60, no API change).* On a mouse-like pointer (hover and fine pointer) a conversation row can also be dragged onto a trash
+drop zone that slides in under the list while dragging; dropping opens the same "Delete all" confirm (dry-run counts, starred kept, the
+phone's copy is not deleted) and never deletes by itself. The drag carries only the custom type `application/x-smsgw-conversation` with
+an opaque key (no number, no text or URL). Escape or releasing elsewhere cancels. HTML5 drag and drop does not exist for keyboard or touch
+users: they use the context menu, Shift+F10 / the ContextMenu key, the long-press or the "more" button. Every delete confirm (menu
+choices, the bubble's trash, a drop) is a popover at the pointer or drop point (beside the focused element for the keyboard); at 600 px
+wide or less it is a bottom sheet. Cancel has the focus first so a double click cannot confirm.
+
 ### `GET /api/v1/messages`
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
@@ -423,11 +431,13 @@ as down, reconnects, and polls faster meanwhile. Clients should ignore `ping` ot
 | `device.removed` | `{"device_id"}` | the device was removed |
 | `pairing.expired` | `{"pairing_id"}` | an unused code of this process ran out |
 | `contacts.synced` | `{"device_id","last_complete_ts","count"}` | a contacts snapshot completed (final page) |
-| `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages |
+| `contacts.changed` | `{"reason":"forgotten","device_id"?}` | (Task 61) contacts were forgotten (one device, or all: no `device_id`); pages that show contact names re-read them. No names or numbers |
+| `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages: ONE event per upload batch, listing only the rows that were really stored (duplicates and echoes of gateway sends publish nothing) |
+| `message.updated` | `{"id","device_id"}` | reserved (Task 61) for a stored message that changed later (MMS attachments arriving); ids only. The Conversations page already handles it with the same refresh as `message.new`; nothing publishes it yet |
 | `message.deleted` | `{"id","device_id","job_id"?}` | an entry was deleted from the gateway (`DELETE /api/v1/messages/{entry_id}`); `job_id` is present when it was a send job. Other tabs drop it from the thread and the list |
 | `conversation.updated` | `{"reason":"read"}`, `{"reason":"deleted"}` or `{"reason":"starred","id","starred"}` | read state, a bulk delete or a star changed (no address in the event; the web app re-reads the list, and for `deleted` rebuilds the open thread) |
 | `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
-| `resync` | `{}` | the server cannot replay what this client missed: reload everything shown |
+| `resync` | `{}` | the server cannot replay what this client missed: reload everything shown (the Conversations page re-reads the list and rebuilds the open thread) |
 | `ping` | `{}` | at the start and every `SSE_KEEPALIVE_S` while idle (health beat, no id) |
 
 Events never contain message text, phone numbers, contact data, pairing codes or tokens, device credentials or push keys;
@@ -1125,3 +1135,11 @@ function verify(secret, rawBody /* Buffer */, header) {
   return got.length === expected.length && crypto.timingSafeEqual(got, expected);
 }
 ```
+
+*Conversations page live updates (Task 61).* The page follows `message.new`, `message.updated`, `job.updated`, `message.deleted`,
+`conversation.updated`, `contacts.synced`, `contacts.changed` and `resync` with no reload: events are debounced (300 ms, at least
+every 2 s during a burst) into one re-read of the list and of the open thread's newest page, merged by id (no duplicate bubbles).
+The conversation that is open is marked read at once (no badge flashes up). A refresh never moves a reader who scrolled up: a
+"New messages" icon button offers the jump, and a thread at the bottom stays pinned. While a context menu, a delete confirm or a
+drag is open the redraw waits until it closes, and focus is kept on the same control after a redraw. The 5 s safety poll
+(15 s / 60 s intervals, Task 50) still covers a broken stream.

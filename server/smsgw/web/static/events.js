@@ -62,12 +62,19 @@
     return { frames: frames, rest: rest };
   }
 
-  function debounce(fn, ms, timers) {
+  // Trailing debounce. maxMs (optional): a steady stream of calls still runs fn at least every maxMs (a burst of events must converge).
+  function debounce(fn, ms, timers, maxMs) {
     var t = timers || { setTimeout: function (f, d) { return setTimeout(f, d); }, clearTimeout: function (h) { clearTimeout(h); } };
-    var handle = null;
+    var handle = null, cap = null;
+    function run() {
+      if (handle !== null) { t.clearTimeout(handle); handle = null; }
+      if (cap !== null) { t.clearTimeout(cap); cap = null; }
+      fn();
+    }
     return function () {
       if (handle !== null) { t.clearTimeout(handle); }
-      handle = t.setTimeout(function () { handle = null; fn(); }, ms);
+      handle = t.setTimeout(run, ms);
+      if (maxMs && cap === null) { cap = t.setTimeout(run, maxMs); }
     };
   }
 

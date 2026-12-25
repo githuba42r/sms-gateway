@@ -439,7 +439,6 @@ body[data-page="conversations"] main { max-width: 80rem; }
 .conv-pane .msg:hover .msg-more, .conv-pane .msg:focus-within .msg-more, .conv-pane .msg-more:focus-visible, .conv-pane .msg-more[aria-expanded="true"] { opacity: 1; }
 @media (hover: none), (pointer: coarse) { .conv-pane .msg .meta .msg-del, .conv-pane .msg .meta .msg-more { opacity: 1; min-width: 40px; min-height: 40px; } }
 .msg.del-target { outline: 2px solid var(--danger); outline-offset: 1px; }
-.msgdel-panel { margin: .5rem 1rem; }
 
 /* Task 56: conversation rows (link + "more" button), unread badge, starred bubbles, the context menu and the bulk-delete panel. */
 .conv-row { display: flex; align-items: stretch; }
@@ -452,7 +451,6 @@ body[data-page="conversations"] main { max-width: 80rem; }
 .msg-starred { display: inline-flex; color: var(--warn); }
 .msg-starred .icon { width: .95rem; height: .95rem; fill: currentColor; }
 .msg:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.convdel-panel { margin: .5rem; }
 .convdel-panel:focus { outline: none; }
 .ctx-menu { position: fixed; z-index: 60; margin: 0; padding: .25rem; min-width: 12rem; max-width: calc(100vw - 16px); overflow-y: auto; list-style: none;
   background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
@@ -503,3 +501,27 @@ body[data-page="conversations"] main { max-width: 80rem; }
   .cb-numrow { grid-template-columns: minmax(0, 1fr) auto; }
   .cb-numrow .cb-label { grid-column: 1; }
 }
+
+/* Task 60: the delete confirms are popovers placed where the user acted (static/popmodel.js sets left/top/width via CSSOM); at
+   <= 600px a bottom sheet. The trash drop zone slides in at the bottom of the list while a conversation row is dragged. */
+.confirm-pop { position: fixed; z-index: 70; margin: 0; width: min(22rem, calc(100vw - 16px)); max-width: calc(100vw - 16px); box-sizing: border-box; overflow-y: auto; box-shadow: 0 8px 28px rgba(0, 0, 0, .32); }
+.confirm-pop[hidden] { display: none; }
+.confirm-pop.sheet { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-width: none; max-height: 70vh; border-radius: 14px 14px 0 0; border-width: 2px 0 0; padding-bottom: calc(.75rem + env(safe-area-inset-bottom, 0px)); }
+.conv-row[draggable="true"] { cursor: grab; }
+.conv-row[draggable="true"] .conv-more { cursor: pointer; }
+.conv-row.dragging { opacity: .45; cursor: grabbing; background: var(--bg); outline: 2px dashed var(--border-strong); outline-offset: -2px; }
+.conv-trash { position: fixed; bottom: 1rem; left: 0; right: 0; width: min(24rem, calc(100% - 2rem)); margin: 0 auto; z-index: 40; display: flex; align-items: center; justify-content: center; box-sizing: border-box; height: 5rem; border: 3px dashed var(--danger); box-shadow: 0 6px 20px rgba(0, 0, 0, .3);
+  border-radius: 12px; background: var(--card); color: var(--danger); animation: trash-in .18s ease-out; }
+.conv-trash[hidden] { display: none; }
+.conv-trash .icon { width: 2.4rem; height: 2.4rem; pointer-events: none; transition: transform .12s; }
+.conv-trash.over { border-style: solid; background: var(--danger); color: var(--danger-fg); }
+.conv-trash.over .icon { transform: scale(1.25); }
+.conv-trash.blocked { border-color: var(--border-strong); color: var(--muted); cursor: not-allowed; }
+@keyframes trash-in { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .conv-trash { animation: none; } .conv-trash .icon { transition: none; } }
+
+/* Task 61: the "new messages" jump button sits at the bottom of the thread while the reader is further up; it points down. */
+.new-msgs { position: sticky; bottom: .25rem; margin: 0; text-align: center; pointer-events: none; }
+.new-msgs[hidden] { display: none; }
+.new-msgs .icon-btn { pointer-events: auto; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); border-radius: 999px; }
+.flip-v .icon { transform: rotate(180deg); }
