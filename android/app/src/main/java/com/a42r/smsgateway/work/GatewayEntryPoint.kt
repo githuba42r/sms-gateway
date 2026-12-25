@@ -27,4 +27,5 @@ interface GatewayEntryPoint {
     fun mmsUploader(): com.a42r.smsgateway.mms.MmsUploader
     fun mmsCoordinator(): com.a42r.smsgateway.mms.MmsCoordinator
     fun mmsResultHandler(): com.a42r.smsgateway.mms.MmsResultHandler
+    fun authDeny(): com.a42r.smsgateway.auth.AuthNotificationDeny
 }

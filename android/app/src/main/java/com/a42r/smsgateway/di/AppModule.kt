@@ -87,6 +87,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.a42r.smsgateway.auth.AndroidAuthNotifier
+import com.a42r.smsgateway.auth.AuthDecisionSender
+import com.a42r.smsgateway.auth.AuthInbox
+import com.a42r.smsgateway.auth.AuthNotificationDeny
+import com.a42r.smsgateway.auth.AuthRequestStore
+import com.a42r.smsgateway.auth.PendingAuthSync
+import com.a42r.smsgateway.auth.PhoneAuthCaps
+import com.a42r.smsgateway.auth.PhoneAuthSettings
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -114,8 +122,8 @@ object AppModule {
     // and cancels queued work. It is called inside the store's lock, possibly on the main thread: the Room part runs in the background.
     @Provides @Singleton fun store(@ApplicationContext c: Context, state: GatewayState, ledger: JobLedger, cs: ContactsSyncStore,
                                    outbox: dagger.Lazy<InboundOutbox>, inboundStatus: InboundStatusStore, mms: dagger.Lazy<MmsStore>,
-                                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>): PairingStore {
-        val wiper = PairingDataWiper(ledger, { cs.clear() }, forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), state)
+                                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>, auth: dagger.Lazy<AuthInbox>): PairingStore {
+        val wiper = PairingDataWiper(ledger, { cs.clear() }, forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), state, { auth.get().forget() })
         return EncryptedPairingStore(encryptedKv(c, "gw_pairing") {
             runCatching { state.noteStorageReset("pairing") }; runCatching { state.pairedDeviceId = null }
             appScope.launch { runCatching { wiper.forget() }; runCatching { WorkScheduler.cancelAll(c) } }
@@ -170,7 +178,7 @@ object AppModule {
     @Provides @Singleton fun contactsApplyTrigger(@ApplicationContext c: Context, store: com.a42r.smsgateway.contacts.ContactsApplyStore, ps: PairingStore) =
         com.a42r.smsgateway.contacts.ContactsApplyTrigger(store, { runCatching { ps.load() != null }.getOrDefault(false) }, { WorkScheduler.enqueueContactsApply(c) })
     @Provides @Singleton fun doorbell(@ApplicationContext c: Context, store: PairingStore, state: GatewayState, repo: dagger.Lazy<PairingRepository>, contacts: dagger.Lazy<ContactsCoordinator>,
-                 inbound: dagger.Lazy<InboundCoordinator>, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>) =
+                 inbound: dagger.Lazy<InboundCoordinator>, applyTrigger: dagger.Lazy<com.a42r.smsgateway.contacts.ContactsApplyTrigger>, auth: AuthInbox) =
         DoorbellProcessor(store, state, WorkDoorbellActions(
             send = { WorkScheduler.enqueueSend(c) },
             sync = { inbound.get().onDoorbellSync() },
@@ -179,13 +187,34 @@ object AppModule {
             unpairNow = { id -> kotlinx.coroutines.runBlocking { repo.get().removedByServer(id) } },
             contactsNow = { contacts.get().onDoorbell() },
             contactsApplyNow = { applyTrigger.get().request() },
-        ))
+            // Phone sign-in: an encrypted-prefs write and a notify, nothing heavier on the FCM thread.
+            authNow = { ring -> auth.onRing(ring) },
+            authResolvedNow = { rid -> auth.onResolved(rid) },
+        ), auth = auth)
+
+    // ---- phone sign-in approval (docs/superpowers/specs/2026-12-25-phone-auth-design.md §5) ----
+    @Provides @Singleton fun phoneAuthSettings(@ApplicationContext c: Context) =
+        PhoneAuthSettings(PrefsKv(c, "gw_signin")) { WorkScheduler.enqueueHeartbeatNow(c) }
+    @Provides @Singleton fun authStore(@ApplicationContext c: Context, state: GatewayState) =
+        AuthRequestStore(encryptedKv(c, "gw_auth") { runCatching { state.noteStorageReset("auth") } })
+    @Provides @Singleton fun authNotifier(@ApplicationContext c: Context, store: dagger.Lazy<PairingStore>): AndroidAuthNotifier =
+        AndroidAuthNotifier(c) { runCatching { store.get().load()?.serverUrl }.getOrNull() }
+    @Provides @Singleton fun authInbox(authStore: AuthRequestStore, notifier: AndroidAuthNotifier, settings: PhoneAuthSettings, store: dagger.Lazy<PairingStore>) =
+        AuthInbox(authStore, notifier, { settings.approveEnabled }, { runCatching { store.get().load()?.account?.accountId }.getOrNull() })
+    @Provides @Singleton fun authSender(api: GatewayApi) = AuthDecisionSender(api)
+    @Provides @Singleton fun authDeny(authStore: AuthRequestStore, inbox: AuthInbox, sender: AuthDecisionSender) = AuthNotificationDeny(authStore, inbox, sender)
+    @Provides @Singleton fun pendingAuthSync(api: GatewayApi, authStore: AuthRequestStore, inbox: AuthInbox) =
+        PendingAuthSync(api, authStore, inbox, { inbox.enabled() }, { inbox.pairedAccountId() })
     @Provides @Singleton fun deviceSources(@ApplicationContext c: Context): DeviceSources = AndroidDeviceSources(c)
     @Provides @Singleton fun heartbeatSettings(@ApplicationContext c: Context) =
         HeartbeatSettings(PrefsKv(c, "gw_heartbeat")) { WorkScheduler.schedulePeriodicHeartbeat(c, it) }
     @Provides @Singleton fun heartbeatStore(@ApplicationContext c: Context) = HeartbeatStore(PrefsKv(c, "gw_state"))
-    @Provides @Singleton fun heartbeatCollector(@ApplicationContext c: Context, src: DeviceSources, sims: SimReader, settings: HeartbeatSettings, mms: MmsSettings) =
-        HeartbeatCollector(src, sims, caps = { MmsCaps.compute(granted(c, Manifest.permission.READ_SMS), granted(c, Manifest.permission.SEND_SMS), mms.sendEnabled) }) { settings.intervalS }
+    @Provides @Singleton fun heartbeatCollector(@ApplicationContext c: Context, src: DeviceSources, sims: SimReader, settings: HeartbeatSettings, mms: MmsSettings,
+                                                signin: PhoneAuthSettings) =
+        HeartbeatCollector(src, sims, caps = {
+            MmsCaps.compute(granted(c, Manifest.permission.READ_SMS), granted(c, Manifest.permission.SEND_SMS), mms.sendEnabled) +
+                PhoneAuthCaps.compute(signin.approveEnabled)
+        }) { settings.intervalS }
     private fun granted(c: Context, p: String) = androidx.core.content.ContextCompat.checkSelfPermission(c, p) == android.content.pm.PackageManager.PERMISSION_GRANTED
     @Provides @Singleton fun accountSync(api: GatewayApi, store: PairingStore) = com.a42r.smsgateway.pairing.AccountSync(api, store)
     @Provides @Singleton fun heartbeatRunner(collector: HeartbeatCollector, store: HeartbeatStore, api: GatewayApi, sync: FcmTokenSync, reporter: JobReporter,
@@ -246,14 +275,14 @@ object AppModule {
     @Provides @Singleton
     fun repository(@ApplicationContext c: Context, api: PairingApi, signer: DeviceSigner, boot: FirebaseBootstrap, store: PairingStore, sims: SimReader, ledger: JobLedger, state: GatewayState, cs: ContactsSyncStore,
                    outbox: dagger.Lazy<InboundOutbox>, inboundStatus: InboundStatusStore, mms: dagger.Lazy<MmsStore>,
-                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>) =
+                   mmsSettings: dagger.Lazy<MmsSettings>, mmsFiles: dagger.Lazy<MmsFiles>, auth: dagger.Lazy<AuthInbox>) =
         PairingRepository(api, signer, boot, store, sims,
             deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}", model = Build.MODEL,
             defaultFcm = FcmOptions.fromJson(BuildConfig.DEFAULT_FCM_JSON),
             playServices = { GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(c) == ConnectionResult.SUCCESS },
             ledger = ledger, cancelWork = { WorkScheduler.cancelAll(c) },
             hardwareId = com.a42r.smsgateway.pairing.AndroidHardwareIdSource(c), state = state, forgetContacts = { cs.clear() },
-            forgetInbound = forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), appScope = appScope)
+            forgetInbound = forgetInbound(outbox, inboundStatus, mms, mmsSettings, mmsFiles), forgetAuth = { auth.get().forget() }, appScope = appScope)
 
     @Provides @Singleton fun session(repo: PairingRepository, api: PairingApi) = PairingSession(repo, api)
 }

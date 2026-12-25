@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsNavTest {
-    @Test fun pageListIsTheSixPagesInDrawerOrder() {
-        assertEquals(listOf("setup", "heartbeat", "messages", "limits", "server", "about"), SettingsPages.all.map { it.id })
+    @Test fun pageListIsTheSevenPagesInDrawerOrder() {
+        assertEquals(listOf("setup", "heartbeat", "messages", "limits", "signin", "server", "about"), SettingsPages.all.map { it.id })
     }
 
     @Test fun idsAreUniqueAndEachPageHasATitle() {

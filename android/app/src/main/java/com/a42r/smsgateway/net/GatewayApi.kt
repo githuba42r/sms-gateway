@@ -179,6 +179,15 @@ interface GatewayApi {
 
     /** `GET /api/v1/device/account`: the device's own owner, unmasked. Personal data: never logged. 401 throws [PairingInvalidException]. */
     suspend fun account(): AccountOutcome
+
+    // ---- phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.2). 401 throws like every signed call. ----
+    /** `GET /api/v1/device/auth/pending`: requests that target this phone (app open/resume covers a missed notification). */
+    suspend fun authPending(): com.a42r.smsgateway.auth.AuthPendingOutcome = com.a42r.smsgateway.auth.AuthPendingOutcome.Failed("unsupported")
+    /** `GET /api/v1/device/auth/{rid}`: optional enrichment (requester IP/browser) and "still pending?". */
+    suspend fun authView(rid: String): com.a42r.smsgateway.auth.AuthViewOutcome = com.a42r.smsgateway.auth.AuthViewOutcome.Failed("unsupported")
+    /** `POST /api/v1/device/auth/{rid}/decision` with the exact [body] that is signed. */
+    suspend fun authDecision(rid: String, body: ByteArray): com.a42r.smsgateway.auth.AuthDecisionOutcome =
+        com.a42r.smsgateway.auth.AuthDecisionOutcome.RetryLater(null)
 }
 
 class OkHttpGatewayApi(
@@ -355,6 +364,67 @@ class OkHttpGatewayApi(
             }
         }
     }
+
+    override suspend fun authPending(): com.a42r.smsgateway.auth.AuthPendingOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", AUTH_PENDING_PATH, ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.auth.AuthPendingOutcome.Failed("network") }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> smallJson(it, MAX_AUTH_BODY)?.let { o ->
+                    val list = (o["requests"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { v -> v as? JsonObject }?.take(MAX_AUTH_VIEWS)
+                    list?.let { l -> com.a42r.smsgateway.auth.AuthPendingOutcome.Ok(l) }
+                } ?: com.a42r.smsgateway.auth.AuthPendingOutcome.Failed("bad_body")
+                else -> com.a42r.smsgateway.auth.AuthPendingOutcome.Failed("http_${it.code}")
+            }
+        }
+    }
+
+    override suspend fun authView(rid: String): com.a42r.smsgateway.auth.AuthViewOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        if (!com.a42r.smsgateway.auth.AuthRingParser.ID.matches(rid)) return@withContext com.a42r.smsgateway.auth.AuthViewOutcome.Failed("bad_rid")
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "GET", "$AUTH_PATH/$rid", ByteArray(0)) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.auth.AuthViewOutcome.Failed("network") }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.code == 404 -> com.a42r.smsgateway.auth.AuthViewOutcome.NotFound
+                it.isSuccessful -> smallJson(it, MAX_ERROR_BODY)?.let { o ->
+                    (o["status"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf { s -> s.length <= 20 }?.let { status ->
+                        com.a42r.smsgateway.auth.AuthViewOutcome.Ok(status, com.a42r.smsgateway.auth.AuthViewText.requester(o))
+                    }
+                } ?: com.a42r.smsgateway.auth.AuthViewOutcome.Failed("bad_body")
+                else -> com.a42r.smsgateway.auth.AuthViewOutcome.Failed("http_${it.code}")
+            }
+        }
+    }
+
+    override suspend fun authDecision(rid: String, body: ByteArray): com.a42r.smsgateway.auth.AuthDecisionOutcome = withContext(Dispatchers.IO) {
+        val pairing = store.load() ?: throw NotPairedException()
+        val path = com.a42r.smsgateway.auth.AuthDecisionBody.path(rid)
+        val resp = try { call(pairing.serverUrl, pairing.deviceAuth, "POST", path, body) }
+        catch (e: GatewayIoException) { return@withContext com.a42r.smsgateway.auth.AuthDecisionOutcome.RetryLater(null) }
+        resp.use {
+            when {
+                it.code == 401 -> unauthorized(it, pairing.deviceId)
+                it.isSuccessful -> ((smallJson(it, MAX_ERROR_BODY)?.get("status") as? JsonPrimitive)?.takeIf { p -> p.isString }?.content)
+                    ?.takeIf { s -> s == "approved" || s == "denied" }
+                    ?.let { s -> com.a42r.smsgateway.auth.AuthDecisionOutcome.Ok(s) } ?: com.a42r.smsgateway.auth.AuthDecisionOutcome.RetryLater(it.code)
+                it.code == 409 -> com.a42r.smsgateway.auth.AuthDecisionOutcome.Conflict(errorCode(it))
+                it.code == 410 -> com.a42r.smsgateway.auth.AuthDecisionOutcome.Conflict("expired")
+                it.code == 404 -> com.a42r.smsgateway.auth.AuthDecisionOutcome.NotFound
+                it.code == 422 || it.code == 400 -> com.a42r.smsgateway.auth.AuthDecisionOutcome.Invalid(errorCode(it))
+                it.code == 429 -> com.a42r.smsgateway.auth.AuthDecisionOutcome.RateLimited(it.header("Retry-After")?.trim()?.toLongOrNull())
+                else -> com.a42r.smsgateway.auth.AuthDecisionOutcome.RetryLater(it.code)
+            }
+        }
+    }
+
+    private fun smallJson(resp: okhttp3.Response, max: Long): JsonObject? = try {
+        val text = resp.peekBody(max + 1).string()
+        if (text.length > max) null else Json.parseToJsonElement(text) as? JsonObject
+    } catch (e: Exception) { null }
 
     /** Small capped body; `account_id` required; an email or username that is not a plausible label is dropped (not shown). */
     private fun parseAccount(resp: okhttp3.Response): com.a42r.smsgateway.data.AccountInfo? = try {
@@ -618,6 +688,10 @@ class OkHttpGatewayApi(
         const val MESSAGES_PATH = "/api/v1/device/messages"
         const val SYNC_CURSOR_PATH = "/api/v1/device/sync-cursor"
         const val ACCOUNT_PATH = "/api/v1/device/account"
+        const val AUTH_PATH = "/api/v1/device/auth"
+        const val AUTH_PENDING_PATH = "/api/v1/device/auth/pending"
+        private const val MAX_AUTH_BODY = 32 * 1024L
+        private const val MAX_AUTH_VIEWS = 10
         /** 100 acked ids of up to 128 chars each. */
         private const val MAX_ACK_BODY = 64 * 1024L
         private val MESSAGE_INDEX = Regex("^messages\\[(\\d{1,3})]$")

@@ -1,6 +1,9 @@
 package com.a42r.smsgateway.doorbell
 
 import android.util.Log
+import com.a42r.smsgateway.auth.AuthDoorbellPolicy
+import com.a42r.smsgateway.auth.AuthParse
+import com.a42r.smsgateway.auth.AuthRingParser
 import com.a42r.smsgateway.crypto.DoorbellCrypto
 import com.a42r.smsgateway.crypto.DoorbellException
 import com.a42r.smsgateway.data.GatewayState
@@ -19,6 +22,10 @@ interface DoorbellActions {
     fun requestContactsApply() {}
     /** The owner removed this phone from the server: wipe the local pairing if [deviceId] is still the paired device. */
     fun unpair(deviceId: String)
+    /** A validated `auth` ring (phone sign-in): store it and show the notification. False = not shown (already decided). */
+    fun requestAuth(ring: com.a42r.smsgateway.auth.AuthRing): Boolean = false
+    /** `auth_resolved`: the request [rid] is over (another phone decided, the browser cancelled): cancel its notification. */
+    fun resolveAuth(rid: String) {}
 }
 
 sealed interface DoorbellResult {
@@ -30,7 +37,11 @@ sealed interface DoorbellResult {
  * The testable core of GatewayMessagingService: decrypt with the paired push_key, require the paired server's URL,
  * de-duplicate by push_id, then dispatch. Every failure is a silent drop with a counter and a content-free debug log.
  */
-class DoorbellProcessor(private val store: PairingStore, private val state: GatewayState, private val actions: DoorbellActions) {
+class DoorbellProcessor(
+    private val store: PairingStore, private val state: GatewayState, private val actions: DoorbellActions,
+    private val auth: AuthDoorbellPolicy = AuthDoorbellPolicy.Disabled,
+    private val nowS: () -> Long = { System.currentTimeMillis() / 1000 },
+) {
 
     /** [from] is the FCM message's sender id: a message from any project but the paired one is dropped. */
     fun process(data: Map<String, String>, from: String? = null): DoorbellResult {
@@ -39,7 +50,7 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         val p = data["p"]; val i = data["i"]
         if (p == null || i == null) return drop("missing_fields")
         val key = decodeKey(pairing.pushKeyB64) ?: return drop("bad_key")
-        val bell = try { DoorbellCrypto.open(key, p, i) } catch (e: DoorbellException) { return drop(e.reason) }
+        val (bell, fields) = try { DoorbellCrypto.openWithFields(key, p, i) } catch (e: DoorbellException) { return drop(e.reason) }
         // The phone stores a NORMALISED url (lowercase host, :443 dropped, IDN as punycode); the server sends its raw PUBLIC_URL.
         // Compare both normalised; anything unparsable (or not https) is another server.
         if (sameServer(bell.serverUrl, pairing.serverUrl) != true) return drop("wrong_server")
@@ -54,6 +65,7 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
             Log.d(TAG, "doorbell accepted type=unpair")
             return DoorbellResult.Accepted("unpair")
         }
+        if (bell.type == "auth" || bell.type == "auth_resolved") return authBell(bell.type, bell.pushId, fields)
         // Remember the push id only after the work was really enqueued: the server's doorbell retries reuse the push_id.
         try {
             when (bell.type) {
@@ -69,6 +81,36 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         Log.d(TAG, "doorbell accepted type=${bell.type}")
         return DoorbellResult.Accepted(bell.type)
     }
+
+    /**
+     * Phone sign-in (§5.1): strict field checks, the paired account, the local expiry and the single-use `st` ledger. A dropped ring
+     * counts `doorbell_bad_auth` (plus `auth_<why>`); nothing of its content is logged. The push id is remembered like any other.
+     */
+    private fun authBell(type: String, pushId: String, fields: kotlinx.serialization.json.JsonObject): DoorbellResult {
+        if (type == "auth_resolved") {
+            val rid = AuthRingParser.resolvedRid(fields) ?: return badAuth("rid")
+            try { actions.resolveAuth(rid) } catch (e: Exception) { return drop("enqueue_failed") }
+            return accepted(type, pushId)
+        }
+        if (!auth.enabled()) return drop("auth_disabled")
+        val ring = when (val r = AuthRingParser.fromPush(fields, nowS(), auth.pairedAccountId())) {
+            is AuthParse.Bad -> return badAuth(r.reason)
+            is AuthParse.Ok -> r.ring
+        }
+        if (auth.isSpent(ring.rid, ring.st)) return drop("auth_decided")
+        val shown = try { actions.requestAuth(ring) } catch (e: Exception) { return drop("enqueue_failed") }
+        if (!shown) return drop("auth_decided")
+        return accepted(type, pushId)
+    }
+
+    private fun accepted(type: String, pushId: String): DoorbellResult {
+        state.markSeen(pushId)
+        state.touchDoorbell()
+        Log.d(TAG, "doorbell accepted type=$type")
+        return DoorbellResult.Accepted(type)
+    }
+
+    private fun badAuth(why: String): DoorbellResult.Ignored { state.count("auth_$why"); return drop("bad_auth") }
 
     private fun sameServer(a: String, b: String): Boolean? = try {
         ServerUrl.normalized(ServerUrl.parse(a)) == ServerUrl.normalized(ServerUrl.parse(b))

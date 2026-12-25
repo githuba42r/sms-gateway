@@ -41,6 +41,8 @@ class PairingRepository(
     private val forgetContacts: () -> Unit = {},
     /** The inbound outbox (message content), its ledger and the history progress belong to the old pairing: cleared on every wipe. */
     private val forgetInbound: suspend () -> Unit = {},
+    /** Phone sign-in requests and their notifications belong to the old pairing: forgotten on every wipe. */
+    private val forgetAuth: () -> Unit = {},
     private val appScope: kotlinx.coroutines.CoroutineScope? = null,
     /**
      * Where pairing, unpairing and a server removal run: key generation (StrongBox can take seconds), signing and the encrypted-store
@@ -194,7 +196,7 @@ class PairingRepository(
         runCatching { cancelWork() }
     }
 
-    private val data = PairingDataWiper(ledger, forgetContacts, forgetInbound, state)
+    private val data = PairingDataWiper(ledger, forgetContacts, forgetInbound, state, forgetAuth)
 
     private companion object {
         const val FCM_RELEASE_TIMEOUT_MS = 10_000L

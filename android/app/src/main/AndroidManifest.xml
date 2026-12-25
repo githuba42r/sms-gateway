@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Phone sign-in approval: BiometricPrompt before an approval when "Require fingerprint to approve sign-ins" is on (normal permission). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Inbound SMS (Task 17): received texts are copied ONLY to the user's own paired server. The app is NOT the default SMS app
          and never asks to be: SMS_RECEIVED reaches any app holding RECEIVE_SMS. READ_SMS is optional (history upload only). -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -45,6 +47,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Phone sign-in approval (docs/superpowers/specs/2026-12-25-phone-auth-design.md §5): opened only by our own notification
+             and the main screen card. Not exported; no full-screen intent; not shown over the lock screen (the phone is unlocked first). -->
+        <activity
+            android:name=".auth.ApprovalActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="" />
+
+        <!-- The notification's Deny action; reachable only through our own explicit PendingIntent. -->
+        <receiver android:name=".auth.AuthDenyReceiver" android:exported="false" />
 
         <!-- Receives FCM for whichever FirebaseApp the process has initialised (see FirebaseBootstrap). -->
         <service

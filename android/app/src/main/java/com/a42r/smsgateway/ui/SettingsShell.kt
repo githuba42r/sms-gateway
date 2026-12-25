@@ -137,6 +137,7 @@ fun MainScreen(env: SettingsEnv) {
         st.limitsResetMs, st.limitsUnavailable, st.lastJobState, st.lastJobMs, st.lastInbound, st.inboundDroppedUnseen))
     st.notice?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.testTag("main_notice")) }
     s.attention?.let { AttentionBanner(it, st) }
+    PendingSignInCard()
     val connText = stringResource(when (s.connection) {
         Connection.Connected -> R.string.conn_connected
         Connection.NotConnected -> R.string.conn_not_connected
