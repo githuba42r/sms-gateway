@@ -34,6 +34,8 @@
     var label = SG.clean(B.rowLabel(c)), num = B.primaryNumber(c);
     li.appendChild(SG.el("div", { class: "cb-actions" },
       SG.iconButton({ icon: "send", label: "Send message to " + label, kind: "subtle", href: B.sendPath(num) }),
+      SG.iconButton({ icon: "paperclip", label: "Message " + label + " with attached files", kind: "subtle", cls: "cb-attach",
+                     onclick: function (e) { openComposer(c, li, e.currentTarget, null); } }),
       SG.iconButton({ icon: "message", label: "Open conversation with " + label, kind: "subtle", href: B.conversationPath(num) }),
       SG.iconButton({ icon: "edit", label: "Edit " + label, kind: "subtle", onclick: function (e) { openForm(c, e.currentTarget); } }),
       SG.iconButton({ icon: "trash", label: "Delete " + label, kind: "danger", onclick: function (e) { openDelete(c, e.currentTarget, e); } })));
@@ -156,12 +158,13 @@
   // Task 62: the confirm is a popover where the user clicked (popmodel.js decides where; <= 600 px a bottom sheet), as on Conversations.
   var P = window.SGPop;
   function vpSize() { return { w: document.documentElement.clientWidth || window.innerWidth, h: window.innerHeight }; }
-  function popAt(anchor) {
-    var s = delPanel.style, sheet = P.isSheet(vpSize());
-    delPanel.hidden = false; delPanel.classList.toggle("sheet", sheet);
+  function popAt(anchor, el) {
+    el = el || delPanel;
+    var s = el.style, sheet = P.isSheet(vpSize());
+    el.hidden = false; el.classList.toggle("sheet", sheet);
     s.visibility = "hidden"; s.left = s.top = s.width = s.maxHeight = "";
     if (!sheet) {
-      var r = delPanel.getBoundingClientRect(), pl = P.place(anchor, { w: r.width, h: r.height }, vpSize());
+      var r = el.getBoundingClientRect(), pl = P.place(anchor, { w: r.width, h: r.height }, vpSize());
       s.left = pl.left + "px"; s.top = pl.top + "px"; s.width = pl.width + "px"; s.maxHeight = pl.maxHeight + "px";
     }
     s.visibility = "";
@@ -173,7 +176,7 @@
     list[(at + (ev.shiftKey ? -1 : 1) + list.length) % list.length].focus();
   });
   function openDelete(c, restore, ev) {
-    closeForm(false);
+    closeForm(false); closeComposer(true, false);
     var copy = B.deleteCopy(c), pointed = !!ev && ev.detail > 0;
     delTarget = { id: c.id, restore: restore };
     $("cb-delete-title").textContent = SG.clean(copy.title); $("cb-delete-text").textContent = copy.text;
@@ -200,6 +203,86 @@
       store.reload();
     });
   });
+
+  // ---- Task 64: files dropped on a contact row (or the row's attach button) open the Messages composer beside the row ----
+  var cp = $("cp-panel"), target = null, lastName = "", cpMounted = false, devicesReady = null, hot = null;
+  function ensureComposer() {
+    if (cpMounted) { return devicesReady; }
+    cpMounted = true;
+    var resolve; devicesReady = new Promise(function (r) { resolve = r; });
+    window.SGCompose.mount(window.SGMms.composeOptions({
+      number: function () { return target ? $("cp-number").value || target.number : ""; },
+      onDevices: function () { resolve(); },
+      onJob: function (job) {
+        var name = lastName;
+        window.SGCompose.track(job, function (st, d) {
+          if (st === "failed") { SG.flash("Message to " + name + " failed" + (d && d.error ? ": " + SG.clean(d.error) : "") + "."); }
+          else if (st === "sent" || st === "delivered") { SG.flash("Message to " + name + " " + st + ".", "ok"); }
+        });
+      },
+      onSent: function () { closeComposer(false, true); SG.flash("Message to " + lastName + " queued.", "ok"); }
+    }));
+    window.SGMms.mount({ pane: "cp-panel", number: function () { return target ? target.number : ""; } });
+    return devicesReady;
+  }
+  function placeComposer(opening) {
+    if (!target || (cp.hidden && !opening)) { return; }
+    var row = listEl.querySelector('li.cb-row[data-id="' + target.id + '"]'), r = row ? row.getBoundingClientRect() : null;
+    popAt(P.anchorFrom({ via: "key", rect: r || { left: 8, top: 8, right: 8, bottom: 8 } }), cp);
+  }
+  if (window.ResizeObserver) { new ResizeObserver(function () { if (!cp.hidden && !cp.classList.contains("sheet")) { placeComposer(); } }).observe(cp); }
+  function setNumber(num) {
+    target.number = num;
+    $("cp-open").setAttribute("href", B.conversationPath(num));
+    $("cp-num-fixed").textContent = $("cp-num-field").hidden ? C.formatNumber(num) : "";
+  }
+  function openComposer(c, row, restore, files) {
+    closeForm(false); closeDelete(false);
+    var ready = ensureComposer(), choices = B.numberChoices(c), sel = $("cp-number");
+    if (!choices.length) { return; }
+    target = { id: c.id, restore: restore || row.querySelector(".cb-attach"), name: SG.clean(c.name) || C.formatNumber(B.primaryNumber(c)), number: choices[0].value };
+    $("cp-name").textContent = lastName = target.name;
+    SG.clear(sel);
+    choices.forEach(function (o) { sel.appendChild(SG.el("option", { value: o.value, text: o.text })); });
+    sel.value = target.number; $("cp-num-field").hidden = choices.length < 2;
+    setNumber(target.number);
+    placeComposer(true);
+    $("text").focus();
+    if (files && files.length) { ready.then(function () { window.SGMms.addFiles(files); }); }
+  }
+  function closeComposer(discard, focus) {
+    if (cp.hidden) { return; }
+    cp.hidden = true;
+    var t = target; target = null;
+    if (discard) { window.SGMms.discard(); $("text").value = ""; }
+    if (focus && t && t.restore && t.restore.isConnected) { t.restore.focus(); }
+  }
+  $("cp-number").addEventListener("change", function () { setNumber(this.value); window.SGMms.refresh(); });
+  $("cp-close").addEventListener("click", function () { closeComposer(true, true); });
+  document.addEventListener("keydown", function (e) {      // capture: the Advanced settings popup (popover.js) takes the first Escape
+    if (e.key === "Escape" && !cp.hidden && $("adv-pop").hidden) { closeComposer(true, true); }
+  }, true);
+  function rowOf(ev) { return ev.target && ev.target.closest ? ev.target.closest("li.cb-row") : null; }
+  function clearHot() { if (hot) { hot.classList.remove("drop-target"); hot = null; } }
+  listEl.addEventListener("dragover", function (ev) {
+    if (!B.hasFiles(ev.dataTransfer && ev.dataTransfer.types)) { return; }
+    var li = rowOf(ev);
+    if (!li) { clearHot(); return; }
+    ev.preventDefault(); ev.dataTransfer.dropEffect = "copy";
+    if (li !== hot) { clearHot(); hot = li; li.classList.add("drop-target"); var c = byId()[li.getAttribute("data-id")]; if (c) { SG.announce(B.dropHint(c)); } }
+  });
+  listEl.addEventListener("dragleave", function (ev) { if (hot && !hot.contains(ev.relatedTarget)) { clearHot(); } });
+  listEl.addEventListener("drop", function (ev) {
+    if (!B.hasFiles(ev.dataTransfer && ev.dataTransfer.types)) { return; }
+    var li = rowOf(ev), c = li && byId()[li.getAttribute("data-id")];
+    clearHot();
+    if (!c) { return; }
+    ev.preventDefault();
+    openComposer(c, li, null, Array.prototype.slice.call(ev.dataTransfer.files));
+  });
+  // a file dropped anywhere else must not navigate the page away
+  window.addEventListener("dragover", function (ev) { if (B.hasFiles(ev.dataTransfer && ev.dataTransfer.types)) { ev.preventDefault(); } });
+  window.addEventListener("drop", function (ev) { if (B.hasFiles(ev.dataTransfer && ev.dataTransfer.types)) { ev.preventDefault(); } });
 
   // ---- start ----
   render();

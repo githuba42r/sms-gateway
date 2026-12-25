@@ -4,6 +4,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const STATIC = path.join(__dirname, "../../../smsgw/web/static");
 const B = require(path.join(STATIC, "contactbookmodel.js"));
+const C = require(path.join(STATIC, "contactsmodel.js"));
 
 const N = (number, label = "mobile") => ({ number, label });
 const K = (id, name, nums, extra = {}) => Object.assign({ id, name, numbers: nums.map((n) => (typeof n === "string" ? N(n) : n)), source: "phone", edited: false,
@@ -141,6 +142,21 @@ test("saved text and pending detection", () => {
   assert.strictEqual(B.savedText(K("1", "A", ["+6141"], { sync_state: "web_only" }), false), "Contact saved.");
   assert.strictEqual(B.hasPending(BOOK), false);
   assert.strictEqual(B.hasPending([K("1", "A", ["+6141"], { sync_state: "pending" })]), true);
+});
+
+test("Task 64: drop hint, number choices (primary first) and file-drag detection", () => {
+  const c = K("1", "Ann Lee", ["+61412345678", "+61455555555"]);
+  c.numbers[1].label = "work";
+  assert.strictEqual(B.dropHint(c), "Drop files to message Ann Lee");
+  assert.strictEqual(B.dropHint(K("2", "", ["+61433333333"])), "Drop files to message " + C.formatNumber("+61433333333"));
+  const ch = B.numberChoices(c);
+  assert.strictEqual(ch.length, 2);
+  assert.strictEqual(ch[0].value, "+61412345678");
+  assert.strictEqual(ch[1].text, C.formatNumber("+61455555555") + " (work)");
+  assert.deepStrictEqual(B.numberChoices({ numbers: [] }), []);
+  assert.strictEqual(B.hasFiles(["text/plain", "Files"]), true);
+  assert.strictEqual(B.hasFiles(["text/plain", "text/uri-list"]), false);
+  assert.strictEqual(B.hasFiles(null), false);
 });
 
 test("the model never touches web storage or the network", () => {

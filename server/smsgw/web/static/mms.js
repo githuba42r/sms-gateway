@@ -198,7 +198,8 @@
       return o;
     };
     opts.errorText = function (code, detail) { return chips.length ? A.sendErrorText(code, detail) : null; };
-    opts.onSent = function () { if (chips.length) { clearAll(); say("MMS queued for sending."); } };
+    var prevSent = opts.onSent;          // the page's own hook (Contacts popover) runs after the chips are cleared
+    opts.onSent = function (jobs) { if (chips.length) { clearAll(); say("MMS queued for sending."); } if (prevSent) { prevSent(jobs); } };
     var prev = opts.onDevices;
     opts.onDevices = function (d) { render(); if (prev) { prev(d); } };
     return opts;
@@ -260,7 +261,9 @@
   function mount(c) {
     ctx = c;
     ctx.lookup = c.lookup || null;
-    var pane = $("conv-pane"), input = $("mms-file");
+    // c.pane: the element (or id) that is the drop target; the Conversations page uses its thread pane, Messages its send card,
+    // Contacts the composer popover. c.list (conversation rows) is optional.
+    var pane = c.pane ? (typeof c.pane === "string" ? $(c.pane) : c.pane) : $("conv-pane"), input = $("mms-file");
     $("mms-attach").addEventListener("click", function () { input.click(); });
     input.addEventListener("change", function () { addFiles(input.files); input.value = ""; });
     $("mms-subject-btn").addEventListener("click", function () {
@@ -319,6 +322,9 @@
     render();
   }
 
-  window.SGMms = { mount: mount, composeOptions: composeOptions, decorate: decorate, addFiles: addFiles, refresh: render,
+  // Drops every staged file (and its server copy): the Contacts popover was closed without sending.
+  function discard() { chips.slice().forEach(function (c) { remove(c.key, false); }); if (subjectOpen) { clearAll(); } }
+
+  window.SGMms = { mount: mount, discard: discard, count: function () { return chips.length; }, composeOptions: composeOptions, decorate: decorate, addFiles: addFiles, refresh: render,
                    setLookup: function (fn) { if (ctx) { ctx.lookup = fn; } } };
 })();

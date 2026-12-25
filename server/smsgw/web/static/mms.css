@@ -80,3 +80,15 @@
   .lightbox-stage img { max-height: calc(100vh - 4.5rem); }
   .chip-name { max-width: 8rem; }
 }
+
+/* Contacts: the composer beside a row that files were dropped on (templates/contacts.html, static/contactspage.js) */
+.cb-row.drop-target { outline: 3px dashed var(--accent); outline-offset: -3px; background: var(--bg); }
+.confirm-pop.cp-pop { width: min(26rem, calc(100vw - 16px)); padding: .75rem 1rem; }
+.confirm-pop.cp-pop.sheet { width: auto; }
+.cp-pop .page-head { margin: 0 0 .4rem; } .cp-pop .page-head h2 { margin: 0; font-size: 1.05rem; }
+.cp-pop .cp-to { margin: 0 0 .4rem; overflow-wrap: anywhere; }
+.cp-pop .cp-form { display: flex; flex-direction: column; gap: .5rem; }
+.cp-pop textarea { width: 100%; box-sizing: border-box; resize: none; }
+.cp-pop .field select { width: 100%; }
+.cp-pop .conv-send, .send-card .conv-send { justify-content: flex-end; }
+.cp-pop .adv-pop { top: 2.6rem; }

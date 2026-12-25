@@ -71,6 +71,13 @@
   function rowLabel(c) { var n = primaryNumber(c); return (c.name || C.formatNumber(n)) + (c.name && n ? " (" + C.formatNumber(n) + ")" : ""); }
   function sendPath(number) { return "/?to=" + encodeURIComponent(number); }
   function conversationPath(number) { return "/conversation/" + encodeURIComponent(number); }
+  // Task 64: files dropped on a contact row open a composer for that contact. What the row says while a file is dragged over it, the
+  // choices of the number picker (primary number first), and whether a drag carries files (non-file drags are ignored).
+  function dropHint(c) { return "Drop files to message " + (c.name || C.formatNumber(primaryNumber(c))); }
+  function numberChoices(c) {
+    return (c.numbers || []).map(function (n) { return { value: n.number, text: C.formatNumber(n.number) + (n.label ? " (" + n.label + ")" : "") }; });
+  }
+  function hasFiles(types) { return !!types && Array.prototype.indexOf.call(types, "Files") >= 0; }
   // `?to=` of the Messages page: a typed number or null
   function toParam(search) {
     var m = /[?&]to=([^&]*)/.exec(String(search || ""));
@@ -162,7 +169,7 @@
   function hasPending(contacts) { return contacts.some(function (c) { return c.sync_state === "pending"; }); }
 
   var api = { filter: filter, visibleSlice: visibleSlice, countText: countText, initials: initials, hue: hue, badges: badges,
-              reasonText: reasonText, syncInfo: syncInfo, rowLabel: rowLabel, primaryNumber: primaryNumber, sendPath: sendPath,
+              reasonText: reasonText, syncInfo: syncInfo, rowLabel: rowLabel, primaryNumber: primaryNumber, sendPath: sendPath, dropHint: dropHint, numberChoices: numberChoices, hasFiles: hasFiles,
               conversationPath: conversationPath, toParam: toParam, deviceOptions: deviceOptions, emptyForm: emptyForm, formFrom: formFrom,
               saveNote: saveNote, validate: validate, errorText: errorText, warningText: warningText, onPhone: onPhone,
               deleteCopy: deleteCopy, savedText: savedText, hasPending: hasPending, PAGE_SIZE: PAGE_SIZE,
