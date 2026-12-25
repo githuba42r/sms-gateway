@@ -1,0 +1,121 @@
+{
+  "_comment": [
+    "Shared test vectors for the browser-extension OAuth 2.0 + PKCE registration and the browser-bound (key-bound) token,",
+    "docs/superpowers/specs/2026-12-26-extension-oauth-design.md. Generated with Python `cryptography`; consumed by",
+    "server/tests/oauth/test_vectors.py and the extension tests.",
+    "TEST ONLY: the private key below is published on purpose and must never be used for anything real.",
+    "Encoding: base64url WITHOUT padding everywhere (RFC 4648 section 5). Public key = the 65-byte uncompressed P-256 point",
+    "04||X||Y (WebCrypto exportKey('raw')). key_thumbprint = b64url(SHA-256(those 65 bytes)). Signatures = ECDSA P-256 SHA-256,",
+    "raw r||s (64 bytes, WebCrypto's format). ECDSA signatures are randomised: a re-signed string gives a DIFFERENT valid",
+    "signature, so tests VERIFY these signatures (and rebuild the signing strings), they never compare a fresh signature.",
+    "Signing string = METHOD|<path>[?<query>] exactly as sent|sha256hex(raw body bytes; empty body = sha256 of nothing)|<unix seconds>."
+  ],
+  "key": {
+    "_comment": "TEST ONLY P-256 key. jwk is importable with crypto.subtle.importKey('jwk', ...).",
+    "private_d_b64url": "5luA7hDgKzt0idfR4nLqowRAKLwG_7Wbua_rygxz8WQ",
+    "public_raw_b64url": "BM5Gud7J1krXfbzird3U_BDQbXeH7Mw3tgAKTxjk3M_7elpZH644k_NUFLAn79sGujyk_OJn-ljxHHOlwQWkDnc",
+    "key_thumbprint": "LX2MmLp8SgGBHv19XqkKAYbAMHA-_6InerS013hCUyk",
+    "jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "zka53snWStd9vOKt3dT8ENBtd4fszDe2AApPGOTcz_s",
+      "y": "elpZH644k_NUFLAn79sGujyk_OJn-ljxHHOlwQWkDnc",
+      "d": "5luA7hDgKzt0idfR4nLqowRAKLwG_7Wbua_rygxz8WQ"
+    }
+  },
+  "pkce": {
+    "_comment": "code_challenge = b64url(SHA-256(ASCII code_verifier)), method S256 only. The first pair is RFC 7636 Appendix B.",
+    "pairs": [
+      {
+        "source": "RFC 7636 Appendix B",
+        "code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+      },
+      {
+        "source": "64 bytes b64url (what newVerifier() makes)",
+        "code_verifier": "FJO3t0PE8HluwP2_-7vIsnVmjUEqcMhWDRpwAQOBz63dxs7F6mJl8SPKoOcbNwxn52mDy5hbOLZHKqvqkaTzsw",
+        "code_challenge": "CG_pA75_J-aVAG993xzdu1pD5rsszQNUHgt4iPW7crU"
+      }
+    ]
+  },
+  "proofs": {
+    "_comment": "Request -> signing string -> a valid signature by the key above. body is the exact UTF-8 body text.",
+    "cases": [
+      {
+        "method": "POST",
+        "path_with_query": "/oauth/token",
+        "body": "{\"grant_type\":\"authorization_code\",\"code\":\"Q29kZUZvclRlc3RWZWN0b3JzT25seTMyQnl0ZXNfXw\",\"code_verifier\":\"FJO3t0PE8HluwP2_-7vIsnVmjUEqcMhWDRpwAQOBz63dxs7F6mJl8SPKoOcbNwxn52mDy5hbOLZHKqvqkaTzsw\",\"redirect_uri\":\"https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/\",\"client_id\":\"smsgw-extension\",\"public_key\":\"BM5Gud7J1krXfbzird3U_BDQbXeH7Mw3tgAKTxjk3M_7elpZH644k_NUFLAn79sGujyk_OJn-ljxHHOlwQWkDnc\"}",
+        "body_sha256_hex": "242a0d97780b21b23287f8365f20a464dfc83dc95ee31f3fefcb11fd7e781ca8",
+        "timestamp": 1767225600,
+        "signing_string": "POST|/oauth/token|242a0d97780b21b23287f8365f20a464dfc83dc95ee31f3fefcb11fd7e781ca8|1767225600",
+        "signature_b64url": "rU-BcYJoA3xyt0b52cPJEXobDCyl6JS6fwmMUwQlxVryVHsY_TwOg1WPdxv77EW8NZ-c4vlFpIl7TkH7keayIw",
+        "headers": {
+          "X-Key-Timestamp": "1767225600",
+          "X-Key-Signature": "<signature_b64url>"
+        }
+      },
+      {
+        "method": "GET",
+        "path_with_query": "/api/v1/messages?conversation=%2B61412345678&limit=50",
+        "body": "",
+        "body_sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "timestamp": 1767225601,
+        "signing_string": "GET|/api/v1/messages?conversation=%2B61412345678&limit=50|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|1767225601",
+        "signature_b64url": "HolmZOC-0upkizr33lLct5YHXgTYZ3neBFAIAhR_1WbOipEF-CwpROXvQSE5bFg_eChybiHDPgaSILPBFuvPWA",
+        "headers": {
+          "X-Key-Timestamp": "1767225601",
+          "X-Key-Signature": "<signature_b64url>"
+        }
+      },
+      {
+        "method": "POST",
+        "path_with_query": "/api/v1/messages",
+        "body": "{\"to\":\"+61412345678\",\"text\":\"Hello\"}",
+        "body_sha256_hex": "e71d9ac833f75a56e44882901e07bad6edf64fe438c594a841d90b5fc3999946",
+        "timestamp": 1767225602,
+        "signing_string": "POST|/api/v1/messages|e71d9ac833f75a56e44882901e07bad6edf64fe438c594a841d90b5fc3999946|1767225602",
+        "signature_b64url": "7XnmT8VFhLgiOyDCJWNtLFsDHMmpbhqOcIU_xCUW8HMY6NXV_9uAi5W7va6Z6sc_SHsFIbAxMn6NG0V7jtfNnw",
+        "headers": {
+          "X-Key-Timestamp": "1767225602",
+          "X-Key-Signature": "<signature_b64url>"
+        }
+      },
+      {
+        "method": "DELETE",
+        "path_with_query": "/api/v1/tokens/current",
+        "body": "",
+        "body_sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "timestamp": 1767225603,
+        "signing_string": "DELETE|/api/v1/tokens/current|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|1767225603",
+        "signature_b64url": "zKhnzuTUQE1zi5La-HnQK96_ZQNkUedNitOzcm1ayRa4ms7PncdOcc5swgEyIWZGQnagqrqqM0MpKPdnrGrfrA",
+        "headers": {
+          "X-Key-Timestamp": "1767225603",
+          "X-Key-Signature": "<signature_b64url>"
+        }
+      }
+    ]
+  },
+  "redirect_uris": {
+    "_comment": "Allowed redirect_uri shapes (spec section 2).",
+    "valid": [
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/",
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/cb/oauth_2-x",
+      "https://0123456789abcdef.extensions.allizom.org/",
+      "https://2f1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d.extensions.allizom.org/oauth"
+    ],
+    "invalid": [
+      "http://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/",
+      "https://abcdefghijklmnopabcdefghijklmnoq.chromiumapp.org/",
+      "https://abcdefghijklmnopabcdefghijklmno.chromiumapp.org/",
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/cb?x=1",
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/cb#f",
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org:443/",
+      "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org.evil.example/",
+      "https://evil.example/abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/",
+      "https://0123456789abcde.extensions.allizom.org/",
+      "https://0123456789ABCDEF.extensions.allizom.org/",
+      "https://user@abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/",
+      "chrome-extension://abcdefghijklmnopabcdefghijklmnop/cb"
+    ]
+  }
+}

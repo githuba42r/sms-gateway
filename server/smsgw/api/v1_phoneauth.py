@@ -1,6 +1,6 @@
 """Phone-approved sign-in endpoints (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3).
 
-Public (browser / extension): methods, start, status, resend, cancel, complete. They carry their own proof (the poll secret in
+Public (the web login page): methods, start, status, resend, cancel, complete. They carry their own proof (the poll secret in
 the ``X-Login-Secret`` header, never in the URL, plus the SameSite=Strict binding cookie for web ``complete``/``cancel``), so
 they take no cookie-session authority and need no CSRF token. Device: pending, view, decision (standard signed device
 requests). Account: the optional mobile number (session, user only). ``DELETE /api/v1/tokens/current``: the bearer revokes
@@ -12,7 +12,7 @@ from flask import Blueprint, g, jsonify, make_response, request, session
 from ..db.repos import Conflict, NumberConflict
 from ..deviceauth import failure_limiter, require_device
 from ..identity import verify_password
-from ..phoneauth import (APPROVED_WINDOW_S, CODE_WINDOW_S, LABEL_RE, REQUEST_TTL_S, TERMINAL, PhoneAuthError,
+from ..phoneauth import (APPROVED_WINDOW_S, CODE_WINDOW_S, REQUEST_TTL_S, TERMINAL, PhoneAuthError,
                          PhoneAuthService)
 from ..pairing import NUMBER_ELSEWHERE_MESSAGE
 from ..ratelimit import client_key, rate_limit
@@ -72,9 +72,9 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
         b = request.get_json(silent=True)
         b = b if isinstance(b, dict) else {}
         client, label = b.get("client"), b.get("label")
-        if client not in ("web", "extension"):
+        if client != "web":      # the extension signs in by OAuth only (spec 2026-12-26 §6.2 as amended)
             return jsonify(error="bad_client"), 422
-        if label is not None and (client == "web" or not isinstance(label, str) or not LABEL_RE.match(label)):
+        if label is not None:        # a label was the extension's text for the phone screen; web shows none
             return jsonify(error="bad_label"), 422
         try:
             ident = svc.parse_identifier(b.get("identifier"))
@@ -142,8 +142,6 @@ def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_r
             if request.cookies.get(cookie):          # web only (complete just checked the binding): live through the code step
                 _set_cookie(resp, request.cookies[cookie], CODE_COOKIE_TTL_S)
             return resp
-        if res.kind == "token":
-            return jsonify(res.body)
         csrf = start_session(res.account)
         session["amr"] = "phone"
         resp = make_response(jsonify(account=_public(res.account), csrf_token=csrf, **(res.body or {})))

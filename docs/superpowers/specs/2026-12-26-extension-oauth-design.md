@@ -73,19 +73,19 @@ Errors: `400 invalid_request` (malformed JSON/fields), `400 invalid_grant`, `400
 ### 3.4 Using a bound token (all `/api/v1/*` token routes)
 
 A token with `bound_key` is accepted **only** with `Authorization: Bearer <token>` **and** `X-Key-Timestamp` and `X-Key-Signature` over
-`METHOD|<path>[?<query>]|sha256hex(body)|<ts>` (`<path>[?<query>]` exactly as received, `request.full_path` without a trailing bare `?`; body = raw bytes,
+`METHOD|<path>[?<query>]|sha256hex(body)|<ts>` (`<path>[?<query>]` = the request target exactly as sent on the wire, still percent-encoded (what `fetch` sends),
+without a trailing bare `?`; the server reads it from `REQUEST_URI`/`RAW_URI` and falls back to the decoded path re-encoded like `encodeURIComponent`; body = raw bytes,
 empty body = sha256 of nothing). Failures: `401 {"error":"key_proof_required"}` (no proof headers), `401 {"error":"key_proof_invalid"}`
 (bad signature, replay of an identical signature inside the window, malformed), `401 {"error":"key_proof_skew"}` (timestamp outside ±300 s). The proof is
 checked **after** the bearer hash matched, so these codes reveal nothing to someone without a valid token. Replay memory reuses `SeenSignatures`
 (key = token id + signature). The existing session/CSRF and scope rules are unchanged; a bound token never works as a session cookie and has
 no way to be unbound or re-bound. `DELETE /api/v1/tokens/current` needs the proof too.
 
-### 3.5 Phone-approved sign-in also yields a bound token
+### 3.5 ~~Phone-approved sign-in also yields a bound token~~ (superseded, see §7)
 
-`POST /api/v1/auth/phone/start` with `client=extension` accepts an optional `public_key` (65-byte point, base64url). When present, `complete`
-requires the same `X-Key-Timestamp`/`X-Key-Signature` over `POST|/api/v1/auth/phone/complete|sha256hex(body)|ts` signed by that key, and the issued
-extension token is bound to it (the response says `token_type:"key-bound"`). Without `public_key` the legacy unbound token is still issued (older
-extensions). Web sign-in is unaffected.
+Phone-approved sign-in no longer issues extension tokens at all: `client=extension` is refused like any unknown client (`422 bad_client`).
+A user can still approve on the phone *inside* the OAuth flow, because the authorize page sends a signed-out browser to the normal `/login`
+page, whose Phone tab is phone-approved web sign-in.
 
 ### 3.6 Storage, API views, UI
 
@@ -123,9 +123,9 @@ server tests and the extension tests (same pattern as the other `docs/test-vecto
 
 *"separate the extension token from api tokens, 2 tabs on the api tokens page, extension tokens always restricted to use from an extension as best as possible; the extension API should only allow sending and receiving messages and syncing contacts for the purposes of sending a message or reporting the name associated with a number for the messages list."*
 
-**6.1 Kind.** `api_tokens.kind` (`'api'` default | `'extension'`, NOT NULL) in migration 0020. Every token minted by the OAuth flow (§3.3) or by phone-approved sign-in with `client=extension` is `extension`; `POST /api/v1/tokens` (the form on the web page) and every other path mint `api` only (a request body cannot ask for `extension`). The migration marks existing tokens whose label starts `Browser extension (` as `extension`. `GET /api/v1/tokens` returns `kind` on each row and accepts `?kind=api|extension`.
+**6.1 Kind.** `api_tokens.kind` (`'api'` default | `'extension'`, NOT NULL) in migration 0020. Every token minted by the OAuth flow (§3.3) is `extension` (the only source, §7); `POST /api/v1/tokens` (the form on the web page) and every other path mint `api` only (a request body cannot ask for `extension`). The migration marks existing tokens whose label starts `Browser extension (` as `extension`. `GET /api/v1/tokens` returns `kind` on each row and accepts `?kind=api|extension`.
 
-**6.2 Phone path requires the key.** `POST /api/v1/auth/phone/start` with `client=extension` now **requires** `public_key` (`422 public_key_required` otherwise) and `complete` requires the proof (§3.5). No new unbound extension token can be created. Existing unbound extension tokens (legacy) keep working, under the route allow-list below, and are shown as "Not tied to a browser: sign in again from the extension".
+**6.2 ~~Phone path requires the key~~** (superseded by §7: the phone path issues no extension tokens; there are no legacy unbound extension tokens).
 
 **6.3 Route allow-list (deny by default), enforced in ONE place** (the token-auth resolution used by every `/api/v1` route; not per-route decorators), after the token is verified and before the route runs. An `extension` token may call exactly:
 
@@ -149,25 +149,39 @@ never work as, or alongside, a session cookie, and are never accepted on the web
 
 **6.5 Web UI: the API tokens page gets two tabs** (ARIA tablist, keyboard arrows, the project's button rules): **API tokens** (the create form + the list of `kind=api`) and
 **Extension tokens** (list of `kind=extension`, revoke only, no create form; text: "Created when you sign in from the browser extension. Each one is tied to one browser and can only send
-messages, read messages and contact names. Revoke it to sign that browser out."; columns: label, tied-to-browser badge or the legacy warning, created, revoke). Revoked tokens are not listed in either tab
+messages, read messages and contact names. Revoke it to sign that browser out."; columns: label, tied-to-browser badge, created, revoke). Revoked tokens are not listed in either tab
 (already done on this branch: `tokens.js` filters `revoked`). The tab choice is remembered per viewer only (try/catch around localStorage).
 
 **6.6 Extension side.** Nothing new is requested of the server beyond §6.3. The extension must work entirely inside the allow-list (it uses messages, conversations, contacts, devices, tokens/current only). The options page's
 manual "API token" entry stays (it is an ordinary unrestricted API token the user pasted; label it "API token (not restricted to the extension)"). The popup shows `extension_token_route_not_allowed`/`extension_token_origin` as "This token cannot do that."
 
-## 7. Amendment (user, 2026-12-26): contacts are cached, refreshed and pushed
+## 7. Rulings (user, 2026-12-26, after §6): OAuth is the only source of extension tokens; no legacy
+
+1. **OAuth only.** The `client=extension` branch of phone-approved sign-in is removed (`POST /api/v1/auth/phone/start` with `client=extension`
+   is `422 bad_client`, like any unknown client; `label` and `replaces_token` are gone; web phone sign-in is unchanged). §3.5 and §6.2 are
+   superseded. Phone approval stays available inside the OAuth flow through `/login` (Phone tab). The extension has no phone sign-in and no
+   manual token entry.
+2. **No legacy tokens** (nothing is in production). A `kind=extension` token without `bound_key` never authenticates (`401`). Migration 0020 sets
+   `kind='api'` on every existing row and revokes the tokens labelled `Browser extension` / `Browser extension (...)` that the earlier phone path
+   issued. No "legacy / not tied to a browser" text anywhere.
+3. **Contacts** stay read-only for the extension exactly as the §6.3 allow-list says (`GET /api/v1/contacts`, used automatically for names and
+   typeahead).
+4. **Signing string path** (interop with the extension): `<path>[?<query>]` is the raw request target as sent, still percent-encoded (§3.4).
+
+
+## 8. Amendment (user, 2026-12-26): contacts are cached, refreshed and pushed
 
 *"contacts should be loaded and cached, not loaded each time the extension is opened, stored securely as best as possible; the server should also cache and periodically update the contacts list; a refresh button in the extension; the Android app should publish contact updates to the service in near real time, and ping the extension if possible (SSE)."* Three parts; the Android part is Task 76-android (WorkManager content-URI trigger, separate branch).
 
-**7.1 Server: periodic refresh.** The server already keeps the synced book (encrypted) and serves it with `ETag`/`304`. Add a scheduler job: for every active device that uploads contacts (contacts sync enabled and capable, i.e. it has completed a sync before) whose `last_complete_ts` is older than `CONTACTS_REFRESH_S` (default 21600 = 6 h; `0` disables), ring the existing `contacts` doorbell at most once per interval per device (jittered, bounded batch per tick, skipped for devices that are blocked/unreachable, no ring while one is outstanding). Setting documented in `docs/self-hosting.md` and `.env.example`. An administrator-visible metric is only a count in the audit/log line (never names or numbers).
+**8.1 Server: periodic refresh.** The server already keeps the synced book (encrypted) and serves it with `ETag`/`304`. Add a scheduler job: for every active device that uploads contacts (contacts sync enabled and capable, i.e. it has completed a sync before) whose `last_complete_ts` is older than `CONTACTS_REFRESH_S` (default 21600 = 6 h; `0` disables), ring the existing `contacts` doorbell at most once per interval per device (jittered, bounded batch per tick, skipped for devices that are blocked/unreachable, no ring while one is outstanding). Setting documented in `docs/self-hosting.md` and `.env.example`. An administrator-visible metric is only a count in the audit/log line (never names or numbers).
 
-**7.2 Server: SSE for extension tokens.** Add `GET /api/v1/events` to the extension allow-list (§6.3) **with a server-side event filter**: an extension token receives only `contacts.synced` and `contacts.changed` events (no message, job or device events). The connection needs the key proof like any request (proof over the request line at connect time; the stream then runs as long as the server's normal stream limits allow; the existing per-account/per-IP caps apply). Because `EventSource` cannot send headers the extension reads the stream with `fetch` + `ReadableStream`. The matrix test of §6.3 is updated.
+**8.2 Server: SSE for extension tokens.** Add `GET /api/v1/events` to the extension allow-list (§6.3) **with a server-side event filter**: an extension token receives only `contacts.synced` and `contacts.changed` events (no message, job or device events). The connection needs the key proof like any request (proof over the request line at connect time; the stream then runs as long as the server's normal stream limits allow; the existing per-account/per-IP caps apply). Because `EventSource` cannot send headers the extension reads the stream with `fetch` + `ReadableStream`. The matrix test of §6.3 is updated.
 
-**7.3 Extension: encrypted persistent cache.**
+**8.3 Extension: encrypted persistent cache.**
 - Contacts are stored in `storage.local` **only as ciphertext**: AES-256-GCM with a non-extractable key generated in the extension's IndexedDB (same keystore module as the signing key; a fresh 96-bit IV per write; AAD = server origin + token id). The key cannot be exported, so the stored blob is useless outside this browser profile and this registration. Stored fields: the ETag, the fetch time, and the minimal list `{name, numbers[]}` (no notes, ids, device ids, labels beyond what display needs).
 - Loading: on popup open use the cache immediately (no network wait), then if the cache is older than 10 minutes revalidate with `If-None-Match` (a `304` just bumps the fetch time). A **Refresh contacts** icon button (aria-label and title "Refresh contacts", busy state, shows "Last updated <time> - N contacts" as its tooltip text/status line) forces a conditional fetch; it does not ring the phone (it only re-reads the server's copy). If the server's copy has no sync yet, say so in one short line.
 - Live: while the popup is open it holds the SSE stream of 7.2; a `contacts.synced`/`contacts.changed` event triggers an immediate conditional refresh (names in the open list/thread and the typeahead update in place). The stream is closed when the popup closes; nothing runs in the background (MV3 service workers do not hold streams), so a closed extension catches up on next open via the 10-minute revalidation. (Background alarms are not used.)
 - Wiped on sign out, on a `401`/key mismatch drop, on `contacts.changed` with reason `forgotten`, and when the server URL changes. No contact data goes to `storage.sync`, `localStorage`, logs or the console.
 - Honest limit (document it): data in use is plaintext in the popup's memory; the at-rest protection is against profile-file copying and backups, not against code running inside the same browser profile.
 
-**7.4 Tests.** Server: scheduler job (due/not due, disabled, outstanding ring, jitter bound, no names in logs), SSE filter for extension tokens (only the two event types reach it, others never), matrix updated. Extension: cache encrypt/decrypt round trip with a fake `crypto.subtle`, ciphertext contains no plaintext name/number, AAD mismatch fails, staleness rule, 304 handling, refresh button states, SSE parser (chunk boundaries, keepalive comments, reconnect with backoff, abort on close), wipe-on-signout.
+**8.4 Tests.** Server: scheduler job (due/not due, disabled, outstanding ring, jitter bound, no names in logs), SSE filter for extension tokens (only the two event types reach it, others never), matrix updated. Extension: cache encrypt/decrypt round trip with a fake `crypto.subtle`, ciphertext contains no plaintext name/number, AAD mismatch fails, staleness rule, 304 handling, refresh button states, SSE parser (chunk boundaries, keepalive comments, reconnect with backoff, abort on close), wipe-on-signout.

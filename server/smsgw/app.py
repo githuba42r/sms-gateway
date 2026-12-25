@@ -22,6 +22,7 @@ from .api.v1_device import make_device_blueprint
 from .api.v1_events import make_events_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_mms import make_mms_blueprint
+from .api.oauth import make_oauth_blueprint
 from .api.v1_phoneauth import make_phoneauth_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
@@ -42,6 +43,7 @@ from .live import LiveHub, LiveJobRepo, LiveSink
 from .messages import MessageService
 from .mms import MmsService
 from .notify import SecurityNotifier
+from .oauth import OAuthService
 from .phoneauth import PhoneAuthService
 from .scheduler import Scheduler
 from .webhooks import WebhookService
@@ -173,6 +175,8 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit)
     app.register_blueprint(make_admin_console_blueprint(services, ops, phoneauth))
     app.register_blueprint(make_events_blueprint(services, live))
+    oauth = OAuthService(repos, services.tokens, services.audit, services.key_proof, master_key, clock)
+    app.register_blueprint(make_oauth_blueprint(services, oauth))
     app.register_blueprint(make_web_blueprint(services, fcm, phoneauth))
     version = read_version()
 
@@ -192,7 +196,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
         webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms,
-        phoneauth=phoneauth, conflicts=conflicts)
+        phoneauth=phoneauth, conflicts=conflicts, oauth=oauth)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

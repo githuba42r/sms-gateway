@@ -160,3 +160,16 @@ test("cancelClaim survives a throwing api call (synchronous throw)", async () =>
   await h.flow.cancelClaim();
   assert.deepStrictEqual(h.ev.filter((e) => e[0] === "busy").map((e) => e[1]), [true, false]);
 });
+
+test("safeNext / landing: only same-origin paths survive (open-redirect attempts fall back to home)", () => {
+  const { safeNext, landing } = require(path.join(__dirname, "../../../smsgw/web/static/loginflow.js"));
+  assert.strictEqual(safeNext("/oauth/authorize?client_id=smsgw-extension&state=a%20b"), "/oauth/authorize?client_id=smsgw-extension&state=a%20b");
+  assert.strictEqual(safeNext("/"), "/");
+  for (const bad of ["//evil.example/", "/\\evil.example", "https://evil.example/", "javascript:alert(1)", "evil", "", " /x",
+                     "/a b", "/a\nb", null, undefined, 5, "/" + "a".repeat(2048)]) {
+    assert.strictEqual(safeNext(bad), null, String(bad));
+  }
+  assert.strictEqual(landing("//evil.example", "user"), "/");
+  assert.strictEqual(landing(undefined, "admin"), "/admin/users");
+  assert.strictEqual(landing("/tokens", "admin"), "/tokens");
+});

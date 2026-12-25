@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} - SMS Gateway{% endblock %}
+{% block page %}oauth-error{% endblock %}
+{% block content %}
+<section class="card narrow">
+<h1>{{ title }}</h1>
+<p>{{ message }}</p>
+{% if code %}<p class="muted">Error: <code>{{ code }}</code></p>{% endif %}
+</section>
+{% endblock %}

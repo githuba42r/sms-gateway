@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon_button %}
+{% block title %}Allow the browser extension - SMS Gateway{% endblock %}
+{% block page %}oauth-consent{% endblock %}
+{% block content %}
+{# Extension OAuth consent (docs/superpowers/specs/2026-12-26-extension-oauth-design.md §3.1). No script: a plain form. The hidden
+   "request" is a server-signed, 5-minute copy of the validated request; the browser's copy of the parameters is never trusted again. #}
+<section class="card narrow">
+<h1>Allow the browser extension?</h1>
+<p>Allow <strong>{{ "Browser extension (" ~ req.label ~ ")" if req.label else "Browser extension" }}</strong> to
+{%- if "send" in scopes and "read" in scopes %} send and read your messages{% elif "send" in scopes %} send messages{% else %} read your messages{% endif %}
+as <strong>{{ username }}</strong>?</p>
+<p>It is tied to this browser. You can revoke it under Account &gt; API tokens.</p>
+<form method="post" action="/oauth/authorize" class="actions">
+  <input type="hidden" name="request" value="{{ sealed }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ icon_button("oauth-allow", "check", "Allow the browser extension", kind="primary", type="submit", text="Allow", extra_attrs={"name": "decision", "value": "allow"}) }}
+  {{ icon_button("oauth-deny", "x", "Deny the browser extension", type="submit", text="Deny", extra_attrs={"name": "decision", "value": "deny"}) }}
+</form>
+</section>
+{% endblock %}
