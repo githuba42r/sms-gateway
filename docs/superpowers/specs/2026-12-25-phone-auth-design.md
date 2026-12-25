@@ -1,20 +1,52 @@
 # Phone-approved sign-in (web app and browser extensions) — Design
 
-Status: draft for review. Date: 2026-12-25. Branch: `feature/phase1`. Documentation only; no product code is changed by this spec.
+Status: revised after the user's rulings (second draft). Date: 2026-12-25. Branch: `feature/phase1`. Documentation only; no
+product code is changed by this spec.
 Adds to `2026-12-24-sms-gateway-design.md` §7 (accounts, extensions) and §8 (security), on the user's request:
 *"can you add auth via the app.... allow webapp signing to enter email or mobile number. check against local users and push an auth
 message to the app on the phone to verify access. add option in settings on the webapp (admin) to enable the app auth and refactor
 login to show tab (default) for phone auth when enabled. task a sub agent to auth browser extensions in the same way."*
 
-The model is **push approval with number matching**, as in Microsoft Authenticator and Google prompts. The browser shows a 2-digit
-number. The paired gateway phone shows a notification. The person opens it, unlocks with fingerprint, face or screen lock, picks the
-same number from three choices and approves. The browser is then signed in, or for an extension, it gets an API token.
+The model is **push approval with number matching**, as in Microsoft Authenticator. The browser (or extension) shows "Sign-in
+pending" and a 2-digit number. The account's registered phone gets an encrypted FCM push, shows a notification, and its approval
+screen offers three 2-digit numbers. The user taps the matching number and the request passes. Otherwise it times out after
+2 minutes and must be restarted.
+
+## 0. Changes from the first draft (user rulings, 2026-12-25)
+
+1. **Identifiers.** The account email, **or a mobile number already registered against the account**: the optional account `mobile`
+   field **and** the SIM numbers that the account's registered devices report (best-effort, since many carriers expose no number).
+   An identifier that matches zero accounts, or more than one, is a no-match. Username is not an identifier.
+2. **Who rings.** Only existing active user accounts with at least one active registered device that has phone sign-in on. Everyone
+   else gets the same generic answer through the phantom request, which is kept.
+3. **The push carries the challenge.** The encrypted `auth` doorbell carries the request time, account id, correct number, a
+   single-use random `state`, request id, expiry and the expected mobile. The push alone is enough to render the approval screen.
+   The phone picks two distinct decoys itself and shuffles the three numbers. The server no longer sends choices.
+4. **Decision signed with the existing device key.** The decision is a normal signed device request (`METHOD|path|sha256(body)|ts`)
+   with `{account_id, mobile, state, chosen_number, decided_ts, uv, decision}`. The second "approval key", its endpoint and its
+   column are **removed**.
+5. **Fingerprint is an app setting.** "Require fingerprint to approve sign-ins" is **on by default** and can be turned off. The app
+   enforces it with `BiometricPrompt`, not with a Keystore-bound key. The decision reports `uv: true|false`. The rule "no approval
+   without a screen lock" and the Android 11+ requirement are **removed**: the minimum is the app's `minSdk 26`.
+6. **TOTP.** An approval counts as the second factor **only with `uv=true`**. With `uv=false` on a TOTP account, the browser asks
+   for the authenticator code after the approval (§2.4).
+7. **Notification.** High priority. Tapping it opens the approval screen, and a **Deny** action is available. There is no one-tap
+   approve. The notification is cancelled when the request is resolved or expires.
+8. **Login page.** Tab 1 **Phone** (default when enabled). Tab 2 **Password** holds **both** the username/password form **and** the
+   Google button. The Google button moves into tab 2.
+9. **Doorbell nonce.** Each ring has a fresh `push_id`, and the payload is deterministic for each `push_id`. This aligns with the
+   Task 66 fix of nonce reuse for the existing doorbell types.
+10. **Signed GET.** It is now optional (enrichment and freshness), not a gate before showing the screen. The decision POST is the
+    authoritative check (§5.2).
+11. **Open questions.** All earlier ones are answered by the rulings. §13 lists two new, non-blocking ones with defaults.
 
 Fixed context (from the existing design and code; not reopened here):
-- Roles are disjoint (`docs/api.md`): administrators own no phones and cannot use user features. Admin sign-in stays password + TOTP.
-- The doorbell is a constant-size AES-256-GCM FCM data message that carries no content (`crypto/doorbell.py`, 512-byte plaintext).
-  Phones fetch everything over TLS with signed device requests (`deviceauth.py`).
-- Local username/password sign-in can never be turned off (`authconfig.py`). Phone sign-in is an addition, never a replacement.
+- Roles are disjoint (`docs/api.md`). Administrators own no phones and cannot use user features, and admin sign-in stays
+  password + TOTP.
+- The doorbell is a constant-size AES-256-GCM FCM data message: a 512-byte padded plaintext, `IV = HMAC(push_key, push_id)[:12]`
+  (`crypto/doorbell.py`). FCM and Google see only ciphertext.
+- Device requests are signed with the device's registered ECDSA P-256 key (`deviceauth.py`, 300 s skew).
+- Local username/password sign-in can never be turned off (`authconfig.py`). Phone sign-in is an addition.
 - Rate limits and live state are in-process behind interfaces, and the server is tested on a single replica (§14a).
 - The Content-Security-Policy is not touched. The new login code is same-origin static JS like `login.js`, with no inline script
   and no new origins.
@@ -25,225 +57,238 @@ Fixed context (from the existing design and code; not reopened here):
 
 | # | Question | Decision |
 |---|---|---|
-| D1 | Identifier | **Email or mobile number** (one text field). The server decides which: contains `@` means email, otherwise the value is parsed as a phone number with `DEFAULT_REGION`. Username is **not** accepted in the MVP (Q6). |
-| D2 | Which accounts | **Local user accounts only**: `role=user`, `status=active`, a password set (`password_hash` not null). Admins, pending, invited, disabled, rejected and Google-linked accounts take the "phantom" path (D6) and never ring anything. |
-| D3 | Google/Firebase mode | **Out of scope for the MVP.** On a server with Google sign-in, phone sign-in still works for local accounts. Google-linked accounts (`external_id` set, no password) are never matched, because their identity belongs to Google and Account security is `404 not_applicable` for them today. |
-| D4 | Source of the mobile number | New optional **`accounts.mobile`**: E.164, normalised with `DEFAULT_REGION`, **envelope-encrypted** (`mobile_enc`) and found through an HMAC **blind index** (`mobile_bidx`, unique). The user sets it on Account security after re-authenticating. Paired phones' SIM numbers **do not count**: the OS often cannot report them, they change with eSIM swaps, and a phone may carry someone else's SIM. |
-| D5 | Email | The existing `accounts.email_norm` (unique). It is matched whether or not it is verified, because a user who sets an address that is not theirs gains nothing: approval still needs *their own* phone (§7). Emails stay stored as today. Encrypting `email` is out of scope here. |
-| D6 | Enumeration | `start` always answers `200` with the **same shape and the same work**. When nothing matches, a *phantom* request is stored (`account_id` NULL) and it can only ever end as `expired`. The FCM ring runs on a background executor, never inside the request, so the response time does not show whether a phone exists. The browser never learns why nothing arrived. |
-| D7 | Number matching | The server picks the number (10-99) and two decoys at random. The browser shows the number. The phone shows three large choices in random order. A wrong pick **denies** the request (it counts as a denial for D9). |
-| D8 | Lifetime | A request is pending for **120 s**, single use. There is **one active request per account**: a new `start` for the same account supersedes the older one, which becomes `superseded`. The browser can cancel and the phone can deny. After approval, `complete` must follow within **60 s**. |
-| D9 | MFA-fatigue caps | Per account: at most **10 rings per rolling hour** (starts plus resends). After that, starts become phantoms until the hour passes. **3 denials** (deny, wrong number, "It wasn't me") within an hour suspend phone sign-in for that account for **1 h**, write an audit entry and send an email when SMTP is configured. Password sign-in is never affected. |
-| D10 | Rate limits | `start`: 10/min and 60/h per client IP, plus 5 per 15 min per identifier (the key is the HMAC of the normalised identifier, so raw emails are never held in memory). Status poll: 60/min per request and 240/min per IP. Resend: a 30 s cooldown and at most 3 rings per request. Server-wide: at most 500 pending requests, then `429` for everyone (this says nothing about any account). |
-| D11 | Binding to this browser | `start` returns a 256-bit `poll_secret`, kept only in page/extension memory and sent in the `X-Login-Secret` header, **never in a URL**. For `client=web`, `start` also sets a `__Host-smsgw_plogin` cookie (HttpOnly, `SameSite=Strict`, 180 s). `complete` needs **both**. The server stores only SHA-256 hashes of both values. |
-| D12 | Push | New doorbell types **`auth`** and **`auth_resolved`**. The payload adds only `rid` (the request id) to the usual fields. `push_id` is a **fresh random id per ring** (the M3 finding). The phone shows nothing until a signed `GET /api/v1/device/auth/{rid}` confirms that a pending request targets this device. |
-| D13 | User presence on the phone | Approval is signed with a second, **user-authentication-bound Keystore key** (the *approval key*). Each use needs `BiometricPrompt` with `BIOMETRIC_STRONG or DEVICE_CREDENTIAL`. A phone **without a screen lock cannot approve** (it can still deny). Requires Android 11+ (API 30) for per-use device-credential keys. Older phones do not advertise the capability. |
-| D14 | 2FA | An approval **satisfies TOTP**, with no setting. The approval key gives possession (Keystore, non-exportable), and the per-use unlock gives knowledge or inherence. That is two factors, the same strength as password + TOTP. Re-authenticating actions on Account security still ask for password + code (unchanged). |
-| D15 | Live updates to the waiting browser | **Polling only**, every 2 s (`GET .../status`). There is no SSE. The login page is anonymous, and an anonymous stream would let anyone hold waitress threads and the 16-stream server cap (`SSE_MAX_STREAMS`). The pairing panel's poll path (Task 50) already shows that polling alone is reliable. An SSE upgrade is listed as later. |
-| D16 | Extension result | `complete` with `client=extension` issues an **API token** (scopes `send`+`read`, label `Browser extension (<label>)`), returned once. It can be revoked under API tokens, and the extension can revoke it itself with the new `DELETE /api/v1/tokens/current`. Manual token entry stays in the options page as the fallback. |
-| D17 | Extension waiting UI | The popup opens a **sign-in tab** (`src/signin.html`) that does the whole flow. MV3 popups close on blur, and Firefox closes the popup when the host-permission prompt opens. A tab survives both. Background alarms are not used: Chrome's minimum period is 30 s and they cannot keep a popup alive. |
-| D18 | Admin setting | `phone_signin_enabled` in the existing `auth_settings` JSON (env default `PHONE_SIGNIN_ENABLED=false`). It is edited under Settings, Authentication, new wizard step 6. Enabling it needs FCM to be configured (`422 push_not_configured`). The page shows counts only. |
-| D19 | Login page | When enabled: a `tablist` with **Phone** (selected by default) and **Password**. Password is always available. When disabled, the page is exactly as today. |
-| D20 | Phone-side opt-in | The app setting **"Approve sign-ins on this phone"** is off by default. Turning it on creates and registers the approval key, then the app advertises the heartbeat cap `phone_auth`. The server rings only active devices with that cap and a registered approval key (at most 5 per account). |
-| D21 | Several phones | All capable phones ring. **The first decision wins** (a compare-and-swap on `status='pending'`). The others get an `auth_resolved` ring and cancel the notification. Opening a stale request shows "Already answered". |
-| D22 | Out of scope | "Remember this browser", GeoIP location, passkeys/WebAuthn, phone sign-in for Google-linked accounts, password reset by phone, and admin phone sign-in. |
-| D23 | Migration | **`0016_phone_signin`** (0015 is MMS). The controller re-chains `down_revision` on merge, as in MMS D19. |
+| D1 | Identifier | One text field, "Email or mobile number". If it contains `@` it is an email (`normalise_email`, match `accounts.email_norm`). Otherwise it is parsed with `phonenumbers` + `DEFAULT_REGION` into E.164 and matched against (a) `accounts.mobile` and (b) the `sims.number` of the account's **non-removed devices** (any status except revoked, so a phone that is briefly offline still identifies its account). |
+| D2 | Match rule | The identifier must resolve to **exactly one account**. Zero matches, or more than one account (the same SIM on two accounts, or A's mobile field equal to B's SIM), is a **no-match**. A no-match takes the phantom path (D6). |
+| D3 | Who can be rung | The account is `role=user` and `status=active`, phone sign-in is not suspended for it, and it is under the hourly ring cap. It has ≥ 1 *ringable* device: `status=active`, not blocked, FCM token + push key present, and heartbeat cap `phone_auth` (the app's "Approve sign-ins on this phone" is on). At most 5 devices are rung. Anything else is a phantom. |
+| D4 | Google/Firebase mode | Phone sign-in works on any server for accounts that have a local password. Google-linked accounts (`external_id` set, no password) are not matched in this release, because their identity belongs to Google. |
+| D5 | Storage of numbers | `accounts.mobile` is new, optional, E.164, envelope-encrypted (`mobile_enc`) and set on Account security. SIM numbers are already encrypted (`sims.number_enc`). Both get a **server-wide HMAC lookup index** (`login_bidx`, key `HKDF(master_key, "smsgw|login-bidx")`). It is server-wide because sign-in must find the account before it knows it. `accounts.mobile` is unique per server. SIM indexes are not unique (two accounts can report one SIM; D2 handles it). |
+| D6 | Enumeration | `start` always answers `200` with the same shape and the same database work. A no-match or a non-ringable account stores a **phantom** request (`account_id` NULL), which can only end as `expired`. The FCM ring runs on a background executor, never inside the request. Invalid syntax (`422`) depends only on the string. |
+| D7 | Number matching | The server picks the correct number (10-99) and sends it in the push. The browser shows it as "Sign-in pending: **47**". The phone adds two **distinct random decoys** (10-99, ≠ the correct number), shuffles the three and shows them. A wrong pick is a **refusal**. |
+| D8 | Lifetime | **120 s**, single use, **one active request per account** (a new start supersedes the old one, `superseded`). The browser can cancel and the phone can deny. After approval, `complete` follows within 60 s (5 min while waiting for a TOTP code, §2.4). After expiry the user restarts. |
+| D9 | Fatigue caps | At most **10 rings per rolling hour per account** (starts + resends); after that, starts become phantoms. **3 refusals** within an hour (deny, wrong number, "It wasn't me") suspend phone sign-in for that account for **1 h**, write an audit entry and send an email when SMTP is configured. Password sign-in is unaffected. |
+| D10 | Rate limits | `start`: 10/min and 60/h per client IP, plus 5 per 15 min per identifier (keyed by `login_bidx` or the email HMAC, never the raw value). Status poll: 60/min per request and 240/min per IP. Resend: a 30 s cooldown and at most 3 rings per request. Server-wide: at most 500 pending requests, then `429` for everyone. |
+| D11 | Browser binding | `start` returns a 256-bit `poll_secret`, held only in memory and sent in the `X-Login-Secret` header, never in a URL. For `client=web` it also sets the `__Host-smsgw_plogin` cookie (HttpOnly, `SameSite=Strict`, 180 s). `complete` needs both. Only SHA-256 hashes are stored. |
+| D12 | Push content | The `auth` doorbell plaintext (encrypted per device) carries `rid` (request id), `ts` (request time), `aid` (account id), `n` (the correct number), `st` (state: 128-bit random, base64url, **single use**, unique per request *and* device), `exp` (expiry), `m` (the expected mobile, §2.3), plus the usual `v`, `type`, `server_url`, `push_id`. It also carries `challenge_key`, but **derived** (D13). It fits the 512-byte pad (~330 bytes). `auth_resolved` carries `rid` only. |
+| D13 | Doorbell nonce | `push_id` = fresh `secrets.token_urlsafe(16)` **per ring** (each resend is a new push_id, with the same `st`). The payload for a push_id is fully determined at ring time and never re-sealed with different bytes. `challenge_key` = `HMAC(push_key, "ck|" + push_id)[:16]` instead of fresh randomness, so a retry of the same push_id is byte-identical. This follows the **Task 66** fix (no AES-GCM nonce reuse in the existing types). Whatever Task 66 lands as the shared helper is used here, not a second copy. |
+| D14 | Decision | `POST /api/v1/device/auth/{rid}/decision`, signed with the **existing device key** (the standard device signature). Body `{account_id, mobile, state, chosen_number, decided_ts, uv, decision, reason?}`. The server checks the signature, that the device belongs to `account_id` and is a target, that the state matches, is unused and unexpired, that `mobile` matches, and that `chosen_number == n`. Then it CASes `pending → approved`. There is no second key. |
+| D15 | User verification | App setting **"Require fingerprint to approve sign-ins"**, default **on**. When on, `BiometricPrompt` (fingerprint/face, or the screen lock) must succeed before the decision is sent, and `uv=true`. When off, or for Deny, nothing is asked and `uv=false`. The app enforces it, not Keystore: the server trusts the honest app's `uv` bit, as it trusts the app for everything else on a paired phone. |
+| D16 | 2FA | Account with TOTP + `uv=true`: the approval is the second factor and the user is signed in. Account with TOTP + `uv=false`: after approval, the browser must also enter the TOTP or recovery code (§2.4). Account without TOTP: approval signs in, with either `uv` value. |
+| D17 | Live updates | **Polling only** (2 s). An anonymous SSE stream would let anyone hold waitress threads and the 16-stream cap. |
+| D18 | Extension | A **sign-in tab** (`src/signin.html`) runs the flow, because MV3 popups close on blur and on the Firefox permission prompt. `complete` with `client=extension` returns an API token (`send`+`read`, label `Browser extension (<label>)`), shown once and revocable. The new `DELETE /api/v1/tokens/current` signs out. Manual token entry stays in options. |
+| D19 | Admin setting | `phone_signin_enabled` in `auth_settings` (env default `PHONE_SIGNIN_ENABLED=false`). It is on Settings, Authentication, step 6. It needs FCM configured (`422 push_not_configured`). The page shows counts only. |
+| D20 | Login page | Tabs: **Phone** (default when enabled) and **Password** (username/password **and** Google). When disabled, the page is as today, with no tabs and Google below the form. |
+| D21 | Phone opt-in | App setting **"Approve sign-ins on this phone"**. It is **on by default** after the user's rule "existing accounts with already registered devices" (Q1). The app advertises `phone_auth` in the heartbeat `caps` while it is on. Turning it off removes the cap at the next heartbeat (sent at once). |
+| D22 | Several phones | All targets ring with their own `st`. **The first decision wins** (CAS). The others get `auth_resolved` and cancel. A late one gets `409 already_decided`. |
+| D23 | Out of scope | "Remember this browser", GeoIP, passkeys, phone sign-in for Google-linked or admin accounts, and password reset by phone. |
+| D24 | Migration | **`0016_phone_signin`** (re-chained on merge, as MMS D19). |
 
 ---
 
 ## 2. Flow
 
 ```
-browser (login page / extension tab)            server                                 phone(s) with cap phone_auth
- 1 POST /auth/phone/start {identifier,client} ─► normalise, look up, insert row
-   ◄─ {request_id, number_to_match, expires_in, poll_secret} (+cookie for web)
-                                                 2 executor: ring `auth` {rid} ───────► FCM data msg (encrypted, 512 B)
- 3 shows "47", countdown, polls status            ◄─ GET /device/auth/{rid} (signed) ──── 4 confirm pending + target, then notify
-                                                                                         5 user taps, unlocks (BiometricPrompt),
-                                                 ◄─ POST /device/auth/{rid}/decision ──── picks 47, approval-key signature
-                                                 6 CAS pending->approved, ring `auth_resolved` to the other phones
- 7 GET .../status -> approved
- 8 POST .../complete (secret + cookie) ─────────► CAS approved->completed
-   ◄─ session cookie + csrf (web) | API token (extension)
+browser / extension tab                          server                                   phone(s) with cap phone_auth
+ 1 POST /auth/phone/start {identifier,client} ─► normalise, resolve exactly 1 account,
+                                                 insert row (+ per-device state hashes)
+   ◄─ {request_id, number_to_match, expires_in, poll_secret} (+ binding cookie for web)
+ 2 "Sign-in pending  47", countdown, polls       executor: ring `auth` {rid,ts,aid,n,st,exp,m} ─► FCM (ciphertext only)
+                                                                                           3 decrypt, local checks, notify
+                                                 ◄─ (optional) GET /device/auth/{rid} ────── 4 enrich: IP, browser, still pending?
+                                                                                           5 tap -> screen: 23 · 47 · 81
+                                                                                             [fingerprint if setting on]
+                                                 ◄─ POST /device/auth/{rid}/decision ─────── {account_id,mobile,state,47,ts,uv,approve}
+                                                 6 verify, CAS pending->approved, ring `auth_resolved` to others
+ 7 status -> approved
+ 8 POST .../complete ──────────────────────────► CAS approved->completed (or -> awaiting_code, §2.4)
+   ◄─ session + csrf (web) | API token (extension) | {totp_required}
 ```
 
-### 2.1 Identifier handling (`phoneauth.py`, new)
+### 2.1 Identifier resolution (`phoneauth.py`, new)
 
-1. Trim the value and limit it to 254 characters. If it contains `@`, apply `normalise_email` (from `mail.py`) and look up `email_norm`.
-   Otherwise parse it with `phonenumbers` and `DEFAULT_REGION`. It must be a valid E.164 number (else `identifier=invalid`),
-   and the lookup uses `mobile_bidx = HMAC-SHA256(K_mobile, e164)`, where `K_mobile = HKDF(master_key, "smsgw|mobile-bidx")`. That
-   key is server-wide, not per account, because sign-in must find the account before knowing it.
-2. **Syntactically invalid input** is the only case that gives a different answer (`422 invalid_identifier`). It depends only on the
-   string itself and says nothing about accounts.
-3. **Eligibility** (D2): the account is a user, active and local, phone sign-in is not suspended, the account is under the hourly ring
-   cap, and it has at least one *ringable* device (active, owner active, not blocked, FCM token and push key present, cap `phone_auth`,
-   `approval_pubkey` set). If any check fails, the request becomes a phantom. The browser cannot tell a phantom from a real request.
-4. The rate-limit buckets are checked **before** the lookup, so a bucket refusal is the same for every identifier.
+1. Trim the value and limit it to 254 characters. If it contains `@`: `normalise_email`, then look up `email_norm`. Otherwise: parse
+   with `DEFAULT_REGION`. An invalid number is `422 invalid_identifier`. Compute `login_bidx(e164)` and collect the account ids from
+   `accounts.mobile_bidx` **and** `sims.login_bidx` (joined to non-revoked devices).
+2. Distinct account ids: exactly 1 means a candidate; 0 or ≥ 2 means a no-match. Both paths always compute the HMAC and run both
+   indexed lookups, so the cost is the same.
+3. Candidate checks (D3). Any failure → phantom.
+4. Rate-limit buckets are checked before the lookup.
 
-### 2.2 What the person sees on the web when nothing arrives
+SIM numbers come from register/heartbeat `sims[].number`. They are normalised to E.164 on write (already done for sending), and
+`login_bidx` is written next to `number_enc`. A SIM without a number (the common carrier case) simply cannot identify the account;
+email or the account mobile field still can. The Account security page says so.
 
-The waiting panel always shows a hint, from the first second:
-"No notification? Open the SMS Gateway app on your phone. Phone sign-in must be turned on in the app (Settings, Approve sign-ins), and
-your email or mobile number must be saved under Account security. Or use your password."
-When the request expires: "The request expired without an answer." The page then offers **Try again** and **Use password**. It never
-says "no such account" or "no phone". This covers accounts with no paired phone: the clear message is the hint itself, written for
-every case (Q5).
+### 2.2 What the person sees when nothing arrives
 
-### 2.3 States
+The waiting panel always shows, from the first second: "No notification? Open the SMS Gateway app on your phone. Sign-in approval
+must be on in the app. Or use the Password tab." On expiry: "The request expired. Start again." The page never says "no account"
+or "no phone".
 
-`pending → approved → completed`. Also `pending → denied` (reason `declined | wrong_number | not_me`), `pending → expired`,
-`pending → cancelled` (by the browser) and `pending → superseded` (a newer start for the same account). `approved → expired` happens
-when `complete` does not arrive within 60 s. Every transition is a conditional `UPDATE ... WHERE status=<from>`, so racing phones, a
-browser cancel and a late approval have exactly one winner. Terminal rows are purged 24 h after creation by the scheduler sweep, the
-same pattern as pairing-code expiry.
+### 2.3 The `mobile` value in the push and the decision
+
+- Identifier was a mobile number: `m` = that number (E.164), the same for every target device.
+- Identifier was an email: `m` = the target device's registered default-SIM number if one is registered, else `null`.
+- The phone echoes `m` unchanged as `mobile`. The server compares it with the value stored for that (request, device) target. It is
+  a binding value, not a secret. It lets the phone show "Sign-in with +61 4•• ••• 678" when the sign-in used a number.
+
+### 2.4 TOTP after a `uv=false` approval
+
+1. The phone approves with `uv=false` and the request becomes `approved` with `uv=0`.
+2. The browser calls `complete`. The account has TOTP and `uv=0`, so the server moves `approved → awaiting_code` (a 5-min window) and
+   answers `200 {"totp_required": true, "email_recovery": <SMTP configured>}`. No session is created yet.
+3. The web shows the existing TOTP step (the same form and recovery-code checkbox as the password flow, from `login.html`). The
+   extension tab shows the same two fields.
+4. The browser calls `complete` again with `{"code"}` or `{"recovery_code"}`. The check goes through `TwoFactorService.check` with the
+   **shared lockout** (`twofactor.reserve`). On success `awaiting_code → completed` and the result is a session or token, as usual.
+   A wrong code answers `401 {"error":"invalid credentials"}` and stays in `awaiting_code` until the window or the lockout ends.
+5. "Lost your authenticator?" is offered as in the password flow. It uses a TOTP challenge issued for this account at step 2
+   (`twofactor.issue_challenge`), so `login/totp/email-recovery` works unchanged.
+
+### 2.5 States
+
+`pending → approved → completed`, `approved → awaiting_code → completed`, `pending → denied` (`declined | wrong_number | not_me`),
+`pending → expired`, `pending → cancelled`, `pending → superseded`, `approved|awaiting_code → expired` (window passed). Every
+transition is a conditional `UPDATE ... WHERE status=<from>`. Rows are purged 24 h after creation by the scheduler sweep.
 
 ---
 
-## 3. API (to be added to `docs/api.md`, new section "Phone sign-in", with `### \`METHOD /path\`` headings for `test_api_docs.py`)
+## 3. API (new `docs/api.md` section "Phone sign-in", headings as `### \`METHOD /path\`` for `test_api_docs.py`)
 
-All bodies are JSON. Errors follow the house `{"error": ...}` form. Every endpoint below is `Cache-Control: no-store`.
+All bodies are JSON. Errors are `{"error": ...}`. Every endpoint is `Cache-Control: no-store`.
 
 ### 3.1 Public (browser and extension)
 
-**`GET /api/v1/auth/methods`** — **public.** `200 {"password": true, "google": <bool>, "phone": <bool>}`. It describes the server's
-settings, nothing per account. The extension's sign-in tab uses it, and the login page gets the same flags from the template.
+**`GET /api/v1/auth/methods`** — **public.** `200 {"password": true, "google": <bool>, "phone": <bool>}` (server settings only).
 
-**`POST /api/v1/auth/phone/start`** — **public**, no CSRF (there is no session yet; see the threat model for login CSRF). Body
-`{"identifier": "<email or number>", "client": "web"|"extension", "label"?: "<extension only, 1-40 chars [A-Za-z0-9 ._()-]>"}`.
-- `200 {"request_id": "<22-char base64url, 128-bit>", "number_to_match": 47, "expires_in": 120, "poll_secret": "<43-char base64url>",
-  "poll_interval_ms": 2000}`, the same for phantoms. For `client=web` it also sets `__Host-smsgw_plogin` (over a plain-http
-  `PUBLIC_URL`: `smsgw_plogin`, the same naming rule as the invite claim cookie).
-- `404 {"error":"phone_signin_disabled"}` when the admin setting is off (a server-wide fact). `409 setup_required` when there is no
-  admin. `422 invalid_identifier | bad_client | bad_label`. `429 rate_limited` + `Retry-After`.
-- A `label` sent with `client=web` is `422 bad_label`. Labels are shown on the phone, so free text from a web page is refused
-  (phishing text such as "Approve to get your parcel").
+**`POST /api/v1/auth/phone/start`** — **public**, no CSRF. Body `{"identifier", "client": "web"|"extension", "label"?}`. `label` is
+for the extension only: 1-40 characters from `[A-Za-z0-9 ._()-]`. With `client=web` it is `422 bad_label`, so web pages cannot put
+text on the phone.
+- `200 {"request_id": "<22 base64url>", "number_to_match": 47, "expires_in": 120, "poll_secret": "<43 base64url>",
+  "poll_interval_ms": 2000}`, the same for phantoms (which also get a random number). For web, the binding cookie is set
+  (`smsgw_plogin` over plain-http `PUBLIC_URL`).
+- `404 phone_signin_disabled`, `409 setup_required`, `422 invalid_identifier | bad_client | bad_label`, `429 rate_limited`.
 
-**`GET /api/v1/auth/phone/{request_id}/status`** — **public**, header `X-Login-Secret: <poll_secret>`. `200 {"status":
-"pending"|"approved"|"denied"|"expired"|"cancelled"|"superseded"|"completed", "expires_in": <s>, "resend_in": <s, 0 = allowed>}`.
-`denied` carries no reason, because the browser of an attacker must not learn "wrong number" versus "not me". A wrong secret or an
-unknown id gives the same `404 {"error":"not_found"}`.
+**`GET /api/v1/auth/phone/{request_id}/status`** — header `X-Login-Secret`. `200 {"status": "pending"|"approved"|"awaiting_code"|
+"denied"|"expired"|"cancelled"|"superseded"|"completed", "expires_in", "resend_in"}`. `denied` gives no reason. A wrong secret or an
+unknown id → `404 not_found`.
 
-**`POST /api/v1/auth/phone/{request_id}/resend`** — header as above. Rings the targeted phones again, each ring with a new `push_id`.
-`200 {"resend_in": 30}`. `429` while the cooldown runs or after 3 rings. `409 not_pending`. Phantoms answer the same `200`.
+**`POST /api/v1/auth/phone/{request_id}/resend`** — header as above. A new ring (a new `push_id`, the same `st`) to the targets.
+`200 {"resend_in": 30}`, `429` during the cooldown or after 3 rings, `409 not_pending`. Phantoms answer the same.
 
-**`POST /api/v1/auth/phone/{request_id}/cancel`** — header as above (plus the cookie for web). `200 {"ok": true}`. The phones get
-`auth_resolved`. It is idempotent on terminal states.
+**`POST /api/v1/auth/phone/{request_id}/cancel`** — header (+ cookie for web). `200 {"ok": true}`. Rings `auth_resolved`. Idempotent.
 
 **`POST /api/v1/auth/phone/{request_id}/complete`** — header `X-Login-Secret`, `Content-Type: application/json` required (`415`
-otherwise, which forces a CORS preflight for any cross-site caller), and for `client=web` the binding cookie (`403 binding_mismatch`
-without it). Atomically sets `approved → completed`.
-- web: `200 {"account": {...}, "csrf_token": "..."}` plus the session cookie, exactly as a successful password login
-  (`start_session`). The session records `session["amr"] = "phone"` for later display. Nothing gates on it.
-- extension: `200 {"token": "smsgw_...", "token_id": "...", "scopes": ["read","send"], "label": "Browser extension (Chrome on Linux)"}`.
-  The token is shown only here. Body option `{"replaces_token": "smsgw_..."}`: when it verifies and belongs to the same account, that
-  old token is revoked in the same transaction, so re-signing in does not pile up tokens. At most 10 live extension tokens per
-  account: the oldest is revoked first and audited.
-- `409 not_approved` (pending, denied, expired, ...), `410 expired` (approved more than 60 s ago), `404` for a wrong secret or an
-  unknown id. Rate limit: 10/min per IP.
+otherwise), and the binding cookie for web (`403 binding_mismatch` without it). Optional body `{"code"}` | `{"recovery_code"}`
+(§2.4), and for the extension `{"replaces_token"}`.
+- web: `200 {"account", "csrf_token"}` + the session cookie (`start_session`; `session["amr"]="phone"`).
+- extension: `200 {"token": "smsgw_...", "token_id", "scopes": ["read","send"], "label"}`, shown once. A valid `replaces_token`
+  of the same account is revoked in the same transaction. At most 10 live extension tokens per account (the oldest is revoked,
+  audited).
+- `200 {"totp_required": true, "email_recovery"}` (§2.4). `401 invalid credentials` (a wrong code). `409 not_approved`. `410 expired`.
+  `404`. 10/min per IP.
 
-**`DELETE /api/v1/tokens/current`** — **token** auth. Revokes the bearer token itself (extension "Sign out"). `200 {"ok": true}`.
+**`DELETE /api/v1/tokens/current`** — **token** auth. Revokes the bearer itself. `200 {"ok": true}`.
 
-### 3.2 Device (signed, see "Signing device requests")
+### 3.2 Device (standard signed device requests)
 
-**`PUT /api/v1/device/approval-key`** — body `{"approval_pubkey": "<SPKI PEM, EC P-256>", "proof": "<b64 ECDSA by the new key over
-smsgw-approval-key-v1|<device_id>|<sha256_hex(SPKI DER)>>"}`. `200 {"ok": true}`. `DELETE` with the same path removes the key, and the
-device stops being ringable. 10/hour per device. Audited `device.approval_key.set|clear` (device id only).
+**`GET /api/v1/device/auth/pending`** — pending requests that target this device: `200 {"requests": [<view>]}`. It is called when
+the app opens or resumes, which covers a missed notification. The view carries the same fields as the push, so the screen renders
+the same way.
 
-**`GET /api/v1/device/auth/pending`** — the pending requests that target this device (normally 0 or 1): `200 {"requests": [<view>]}`.
-The app calls it when it opens or resumes. This covers a missed or blocked notification.
+**`GET /api/v1/device/auth/{request_id}`** — `200 <view>`, or `404` unless the request belongs to this device's account and targets
+this device (phantoms are never visible). The view is `{"request_id", "status", "client", "label", "requester": {"ip", "ua"}, "ts",
+"exp", "account_id", "n", "st", "m", "server"}`. `st` is returned only to that target device and only while pending. `ua` is the
+family + OS summary from `live.py`. There is no location.
 
-**`GET /api/v1/device/auth/{request_id}`** — `200` view. It is `404` unless the request belongs to this device's account **and**
-this device is in its target list. Phantoms are never visible. The view:
-`{"request_id", "status", "client": "web"|"extension", "label"|null, "requester": {"ip": "203.0.113.7", "ua": "Chrome on Linux"},
-"created_ts", "expires_ts", "choices": [23, 47, 81], "server": "sms.example.com", "account": {"display": "ph…@aspedia.net"}}`.
-`ua` is the browser family + OS summary that `live.py` already logs, never the raw header. There is no location: the server has no
-GeoIP and shows only what it knows.
-
-**`POST /api/v1/device/auth/{request_id}/decision`** — body `{"decision": "approve", "chosen_number": 47, "approval_sig": "<b64>"}` or
-`{"decision": "deny", "reason": "declined"|"not_me"}`. The request signature (device key) authenticates the device. For approve,
-`approval_sig` is ECDSA-SHA256 by the **approval key** over
-`smsgw-phone-auth-v1|<server host>|<request_id>|<device_id>|approve|<chosen_number>`.
-- `200 {"status": "approved"}` | `{"status": "denied"}` (a wrong number answers `denied`, and the phone shows "That was not the number
-  shown in your browser. The sign-in was refused.").
-- `409 {"error":"already_decided"|"expired"}`, `404` (not targeted), `422 bad_decision | bad_signature | no_approval_key`.
-- 30/min per device.
+**`POST /api/v1/device/auth/{request_id}/decision`** — body:
+`{"decision": "approve"|"deny", "account_id", "mobile": "+61412345678"|null, "state", "chosen_number": 47|null, "decided_ts",
+"uv": true|false, "reason"?: "declined"|"not_me"}`. The signature is the normal `METHOD|PATH|SHA256_HEX(body)|TIMESTAMP` with the
+device key, which signs the body. Server checks, in order (any failure → no state change):
+1. The device signature (standard `require_device`).
+2. `account_id == device.account_id`, and the device is a target of `request_id` → else `404`.
+3. `SHA-256(state)` equals the target's `state_hash`, the target's state is unused, and the request is `pending` and unexpired →
+   else `409 already_decided | expired`, or `422 bad_state`.
+4. `mobile` equals the target's stored `m` → else `422 bad_mobile`.
+5. `decided_ts` is within 300 s of the server time → else `422 bad_ts`.
+6. For approve: `chosen_number == n` → CAS `pending → approved`, store `uv` and `decided_device_id`. Wrong number → CAS
+   `pending → denied (wrong_number)`. Deny → `denied (declined|not_me)`. Every outcome marks this target's state used.
+Answers: `200 {"status": "approved"|"denied"}`, `409`, `404`, `422 bad_decision | bad_state | bad_mobile | bad_ts`. 30/min per device.
 
 ### 3.3 Account (session)
 
-**`GET /api/v1/account/mobile`** — `200 {"mobile": "+61412345678"|null, "phone_signin": {"enabled": <server setting>,
+**`GET /api/v1/account/mobile`** — `200 {"mobile"|null, "phone_signin": {"enabled", "sim_numbers_known": <count>,
 "approving_devices": [{"id","name"}]}}`.
-
-**`PUT /api/v1/account/mobile`** — body `{"mobile", "password", "code"?|"recovery_code"?}` (the same re-authentication and shared
-lockout as the email change). `200 {"mobile"}`. `409 mobile_in_use` (5/hour per account limits number probing). `422 invalid`.
-`DELETE` (same re-auth body) clears it. Audited `account.mobile.set|clear` with no number.
+**`PUT /api/v1/account/mobile`** — `{"mobile", "password", "code"?|"recovery_code"?}` (re-auth and lockout as for the email change).
+`200`, `409 mobile_in_use` (5/hour per account), `422 invalid`. **`DELETE`** clears it. Audited `account.mobile.set|clear` with no
+number.
 
 ### 3.4 Admin (session, admin)
 
-`GET/PUT /api/v1/admin/auth` gain `phone_signin_enabled` (bool). The GET also gains `phone_signin_ready` (`fcm` configured) and
-`phone_signin_counts: {"users_with_mobile", "users_with_email", "users_with_approving_phone"}` (counts only, never who). PUT
-`{"phone_signin_enabled": true}` without FCM is `422 push_not_configured`. Field names are audited as today. `GET
-/api/v1/admin/setup-status` gets an optional item `phone_signin`.
+`GET/PUT /api/v1/admin/auth` gain `phone_signin_enabled`. The GET adds `phone_signin_ready` (FCM configured) and
+`phone_signin_counts: {"users_with_email", "users_with_mobile_field", "users_with_sim_number", "users_with_approving_phone"}`
+(counts only). PUT without FCM → `422 push_not_configured`. Field names are audited. `setup-status` gets an optional item
+`phone_signin`.
 
 ### 3.5 Doorbell
 
-The doorbell type list becomes `send|sync|ping|contacts|contacts_apply|unpair|auth|auth_resolved` (`DOORBELL_TYPES`, the `RingType`
-Literal and `docs/api.md`). The JSON adds one key, `"rid": "<request id>"`, for these two types only. With a 22-character `rid` the
-payload still fits the 512-byte padding easily. `push_id` is `secrets.token_urlsafe(16)` **per ring**, so a resend is a new push_id
-and old apps never dedupe it away. Old apps ignore unknown types (already the rule). Vectors: `docs/test-vectors-phone-auth.json`.
+The types become `send|sync|ping|contacts|contacts_apply|unpair|auth|auth_resolved` (`DOORBELL_TYPES`, `RingType`, `docs/api.md`).
+`auth` plaintext JSON (sorted keys, compact): `{"aid","challenge_key","exp","m","n","push_id","rid","server_url","st","ts","type":
+"auth","v":1}`. `auth_resolved`: `{"challenge_key","push_id","rid","server_url","type":"auth_resolved","v":1}`. `push_id` is fresh
+per ring and the payload is deterministic per `push_id` (D13). Old apps ignore unknown types. Vectors:
+`docs/test-vectors-phone-auth.json`.
 
 ---
 
 ## 4. Web design
 
-### 4.1 Login page (`login.html`, `login.js`, new DOM-free `phoneflow.js` + `phonesteps` UI glue)
+### 4.1 Login page (`login.html`, `login.js`, new DOM-free `phoneflow.js`)
 
-- **Disabled** (setting off): the page is exactly as today.
-- **Enabled**: the server renders `data-phone="1"`. Markup order:
-  `<div role="tablist" aria-label="Sign-in method" hidden>` with two `role="tab"` buttons built with the existing `SG.tabButton`
-  (`proxytabs.js`): **Phone** (`aria-selected="true"`, `aria-controls="panel-phone"`) and **Password**. Then two `role="tabpanel"`
-  sections. Arrow Left/Right/Home/End move between the tabs (roving `tabindex`), Enter/Space activates one, and focus moves into the
-  panel's first field. A tab is named by its visible word, so the icon lint's `NON_ICON_ROLES` already covers it.
-- **No JS**: the page needs JS today (the forms submit through `fetch`), so nothing gets worse. The tablist starts `hidden` and the
-  phone panel starts `hidden`. JS unhides the tablist and selects Phone, so a no-JS or broken-JS user sees the password form, as
-  today.
-- **Phone panel**: label "Email or mobile number" (`autocomplete="username"`, `inputmode="email"`, so a password manager may fill
-  it). The primary button "Send to my phone" (icon `smartphone` + word). Below it, a muted line: "Administrators sign in with a password."
-- **Waiting state** (it replaces the form inside the same panel, and focus moves to its heading):
-  - "Open the notification on your phone and choose this number:" followed by the number in a very large type
+- **Disabled**: exactly as today (the form, then "or sign in with Google").
+- **Enabled** (`data-phone="1"`): `<div role="tablist" aria-label="Sign-in method" hidden>` with two `role="tab"` buttons from
+  `SG.tabButton` (`proxytabs.js`): **Phone** (default, `aria-selected="true"`) and **Password**. Each controls a `role="tabpanel"`.
+  - **Phone panel**: "Email or mobile number" (`autocomplete="username"`), primary **Send to my phone**, and the muted line
+    "Administrators sign in on the Password tab."
+  - **Password panel**: the existing username/password form, the TOTP second step, lost-authenticator and recovery notice, **and
+    the Google button** below them ("or sign in with Google"). The Google SDK still initialises on page load, so the popup opens
+    inside the click.
+  - Keyboard: arrow Left/Right/Home/End with a roving `tabindex`, Enter/Space activates, and focus goes to the panel's first field.
+    The icon lint's `NON_ICON_ROLES` already exempts role=tab.
+  - **No JS / broken JS**: the tablist and the phone panel start `hidden`, so the password panel (with Google) shows as today. JS
+    unhides the tablist and selects Phone.
+- **Waiting state** (replaces the phone form, focus on its heading "Sign-in pending"):
+  - "On your phone, open the notification and tap this number:", then the number shown very large
     (`<p class="match-number" aria-label="Number to match: 47">47</p>`).
-  - A countdown "Expires in 1:47". The text updates every second but is **not** in a live region. A separate
-    `role="status"` announces only "30 seconds left" and the final outcome.
-  - **Resend to my phone** (disabled during the cooldown, showing "Resend in 23 s"). **Cancel** (icon `x`). The §2.2 hint.
-    **Use password instead** (cancels the request and moves to the Password tab; the identifier is not copied, because the
-    password form takes a username).
-- **Outcomes**: `approved` → `complete` → `done()` (the same redirect as `login.js`). `denied` → "The sign-in was refused on your
-  phone." plus Try again. `expired` → §2.2. `superseded` → "A newer sign-in request replaced this one." `429` → "Too many attempts.
-  Try again in N minutes, or use your password." Network errors keep polling with backoff (2 s, 4 s, 8 s, capped at 10 s) until expiry.
-- **Google button**: stays **below both panels**, outside the tablist ("or sign in with Google"), and works the same in both tabs.
-- **Mobile layout**: the tabs are a full-width two-column segmented control at ≥ 44 px height. The number is `clamp(3rem, 18vw, 5rem)`.
-  Buttons wrap under 360 px.
-- **Icon-lint allow-list entries** (`test_icon_lint.py`, group 2 "single-action / second-step"): `phone-submit` ("primary submit of the
-  phone sign-in form"), `phone-resend` ("the one action of the phone-waiting panel"), `phone-retry` ("restart after an expired or
-  refused request"), `mobile-save` (group 3, "changes a sign-in identifier"), `phone-signin-save` (group 5, "Authentication wizard
-  step 6"). `phone-cancel` and `phone-use-password` stay icon-only.
-- `phoneflow.js` is DOM-free like `loginflow.js` (it takes `env.api`, `env.ui`, `env.timers`), so all states run under node.
+  - A countdown "Expires in 1:47", not in a live region. A `role="status"` announces only "30 seconds left" and the outcome.
+  - **Resend to my phone** (cooldown "Resend in 23 s"), **Cancel** (icon `x`), the §2.2 hint, and **Use password instead** (cancels
+    and switches tabs).
+- **Outcomes**:
+  - `approved` → `complete`, then the same redirect as `login.js`.
+  - `totp_required` → the TOTP step is shown inside the phone panel (the same markup and logic as `loginflow.js`, posting to
+    `complete`).
+  - `denied` → "The sign-in was refused on your phone."
+  - `expired` → "The request expired. Start again." with **Start again**.
+  - `superseded` → "A newer sign-in request replaced this one."
+  - `429` → "Too many attempts. Try again in N minutes, or use the Password tab."
+  - Network errors: polling backs off (2, 4, 8, 10 s) until expiry.
+- **Mobile layout**: the tabs are a full-width segmented control ≥ 44 px high. The number is `clamp(3rem, 18vw, 5rem)`. No horizontal
+  scroll at 360 px.
+- **Icon-lint allow-list entries** (`test_icon_lint.py`):
+  - Group 2: `phone-submit` (primary submit of the phone form), `phone-resend` (the one action of the waiting panel), `phone-retry`
+    (restart after expiry/refusal), `phone-totp-verify` (the TOTP step after a phone approval).
+  - Group 3: `mobile-save` (changes a sign-in identifier).
+  - Group 5: `phone-signin-save` (Authentication wizard step 6).
+  - `phone-cancel` and `phone-use-password` stay icon-only.
 
-### 4.2 Account security page (`security.html`)
+### 4.2 Account security (`security.html`)
 
-New card **"Phone sign-in"**. It is shown when the server setting is on, or when the account already has a mobile number:
-- The mobile number field, plus Save and Remove. Both need password + code, the same panel as the email change.
-- "Phones that can approve sign-ins": the device names, or "None yet. In the app, open Settings and turn on *Approve sign-ins on this
-  phone*."
-- One line on what the browser shows and that the person must pick the same number.
+New card **"Phone sign-in"**: the mobile number field (Save/Remove with password + code), "Numbers your phones report: 1" (count
+only, plus the note that many carriers do not report a number), and "Phones that approve sign-ins" (device names, or "Turn on
+*Approve sign-ins on this phone* in the app"). It explains that the browser shows a number and the phone offers three.
 
 ### 4.3 Admin: Settings, Authentication, step 6 "Phone sign-in" (optional)
 
-- The toggle "Allow users to sign in by approving on their phone" with Save (`phone-signin-save`).
-- Preconditions, each with a green/red mark: **Push messaging configured** (link to the FCM page; the toggle is disabled until it is
-  ready); **Email (SMTP)** is not required, but without it lockout warnings cannot be emailed (shown as optional).
-- Counts: "N users have a mobile number, M have an email address, K have a phone that can approve." Never names.
-- Text: phone sign-in applies to user accounts only, administrators keep password + two-factor, and password sign-in stays on.
-- The Overview card list gets an optional **Phone sign-in** item (`setup_indicators.js`), blue when off and green when on and ready.
+A toggle with Save. Preconditions: Push messaging configured (required; the toggle is disabled until it is), SMTP (optional, for
+lockout emails). The four counts from §3.4. Text: users only, administrators keep password + two-factor, password and Google stay
+on the Password tab. The Overview gets an optional **Phone sign-in** card.
 
 ---
 
@@ -253,71 +298,76 @@ New card **"Phone sign-in"**. It is shown when the server setting is on, or when
 
 | Piece | Where | Notes |
 |---|---|---|
-| Doorbell types | `DoorbellProcessor` gains `requestAuth(rid)` and `resolveAuth(rid)` in `DoorbellActions` | `rid` must match `^[A-Za-z0-9_-]{16,43}$` or the ring is dropped (`doorbell_bad_rid`). Dedupe stays on `push_id` (unique per ring), and notifications dedupe on `rid` (one notification per request, tag = `rid`). |
-| Ring validation (M3) | `AuthFetchWorker` (expedited WorkManager, network required) | Signed `GET /device/auth/{rid}`. It notifies **only** when the answer is `pending`, `expires_ts` is in the future, `request_id == rid` and `server` matches the paired host. Any 404/409 means silent drop + counter. A forged or replayed ring therefore never shows UI. |
-| Notification | New channel `signin_requests`, "Sign-in requests", `IMPORTANCE_HIGH` (heads-up), category `CATEGORY_STATUS`, no sound beyond the channel default | Title "Sign-in request". Text "Tap to review a sign-in to sms.example.com". No IP, number or account on the lock screen (`VISIBILITY_PRIVATE` with a public version "Sign-in request"). `setTimeoutAfter(expires)`. Content intent → `ApprovalActivity`. One action, **Deny** (no unlock needed to refuse). There is no Approve action: approving needs the number choice and an unlock. |
-| No full-screen intent | — | `USE_FULL_SCREEN_INTENT` is limited to calling/alarm apps on Android 14+, and starting activities from the background is blocked. A heads-up notification + app-open fallback is the reliable route. |
-| `ApprovalActivity` | Compose, `ApprovalViewModel` (pure, JVM-tested) | It shows: server host, the masked account, "Web browser" or "Browser extension (Chrome on Linux)", IP, browser summary and the time ("2 minutes ago"). The question "Which number does your browser show?" with **three large number buttons** (text, ≥ 72 dp). Under them **Deny** and **It wasn't me**. A live countdown, and on expiry "This request expired". |
-| User presence | `BiometricPrompt`, `BIOMETRIC_STRONG or DEVICE_CREDENTIAL`, `CryptoObject(Signature)` from the approval key | Tapping a number opens the prompt. The `Signature` is initialised for the approval key and only works after the unlock (Keystore enforced). On success the app signs the canonical string (§3.2) and posts the decision. On cancel nothing is sent, and the request stays pending. |
-| Approval key | `ApprovalKeyStore`, alias `gw-approval`, EC P-256, `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG or AUTH_DEVICE_CREDENTIAL)`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when available | It is created when the user turns the setting on, after one prompt, and registered with `PUT /device/approval-key`. On `KeyPermanentlyInvalidatedException` (a new fingerprint, or the lock removed) the app clears the key, stops advertising `phone_auth`, calls `DELETE /device/approval-key` and shows "Turn sign-in approval on again". It is wiped with the pairing (`PairingDataWiper`). |
-| Setting | Settings page row "Approve sign-ins on this phone" (default **off**) | Turning it on needs Android 11+ and `KeyguardManager.isDeviceSecure`. Without a screen lock the row explains "Set a screen lock first" and links to the security settings. The heartbeat `caps` gets `phone_auth` only while the setting is on and the key is registered. |
-| Setup checklist | `Checklist.kt` | Notifications (Android 13+) is **already a row**. Its rationale text adds "and to show sign-in requests". There is a new optional row "Screen lock" (only while the setting is on): Ok / Needs action. Without notification permission, requests still appear when the app is opened (`GET /device/auth/pending` on resume), and the web hint covers it. |
-| `auth_resolved` | `NotificationManager.cancel(tag=rid)` and finish the activity if it shows that `rid` | The activity also re-checks the status on resume and after each failed post. |
-| Offline phone | — | Nothing arrives, the browser expires at 120 s, and a later app open finds nothing pending. A decision post that fails on the network is retried while the activity is open, never after expiry. |
-| Multiple phones | — | Each phone decides independently. A `409 already_decided` shows "Already answered on another phone". |
-| Device removed | unchanged | An unpair wipes the approval key with everything else. `device_unknown/revoked` handling is unchanged. |
-| Logs | `GwAuth` tag | Only `rid` first 6 chars, outcome and error class. Never the number, IP, account or server host. `LogHygieneTest` gets the new tag. |
+| Doorbell types | `DoorbellProcessor` + `DoorbellActions.requestAuth(AuthRing)` / `resolveAuth(rid)` | Parses `rid`, `ts`, `aid`, `n`, `st`, `exp`, `m`. Each must have a strict format (`rid`/`st` base64url 22-43, `n` 10-99, `exp` > now and ≤ now + 300 s, `aid` = the paired account id from `GET /device/account`, cached), else drop `doorbell_bad_auth`. Dedupe on `push_id` (as today) and on `st` (a `st` already decided locally is dropped). |
+| Local store | `AuthRequestStore` (encrypted KV, as `GatewayState`) | Holds pending rings by `rid` until `exp` + 60 s: the data needed to render and to build the decision. It is wiped with the pairing (`PairingDataWiper`) and purged when the time passes. |
+| Notification | Channel `signin_requests` "Sign-in requests", `IMPORTANCE_HIGH` (heads-up), `CATEGORY_STATUS` | Title "Sign-in request". Text "Tap to review a sign-in to sms.example.com". Lock-screen public version "Sign-in request" (`VISIBILITY_PRIVATE`), with no number, IP or account. The tag is `rid`. `setTimeoutAfter(exp - now)`. The content intent opens `ApprovalActivity`. One action, **Deny** (a broadcast receiver posts deny with `uv=false`). There is **no Approve action**. It is cancelled on `auth_resolved`, after a decision, on expiry, and when a GET says the request is no longer pending. |
+| No full-screen intent | — | `USE_FULL_SCREEN_INTENT` is limited to calling/alarm apps on Android 14+, and background activity starts are blocked. Heads-up + app-open fallback. |
+| `ApprovalActivity` | Compose + pure `ApprovalViewModel` | It renders **from the push alone**: server host, the masked account, the masked `m` when present, the time, a countdown, and "Which number does your browser show?" with **three large number buttons**: `n` plus two distinct random decoys (10-99, ≠ n, from `SecureRandom`, shuffled once per `rid` and kept across rotation). Under them: **Deny** and **It wasn't me** (icon + text). The optional enrichment from the GET adds "Web browser · Chrome on Linux · 203.0.113.7". |
+| Fingerprint | Setting "Require fingerprint to approve sign-ins", default **on** | When on, a tap on a number opens `androidx.biometric.BiometricPrompt` with `BIOMETRIC_STRONG or DEVICE_CREDENTIAL` on API 30+, and `BIOMETRIC_WEAK or DEVICE_CREDENTIAL` on API 26-29 (the combinations androidx supports there). Success → `uv=true`. Cancel → nothing is sent. If no biometric and no screen lock exist (`BIOMETRIC_ERROR_NONE_ENROLLED` / not secure), the screen says "This phone has no screen lock. Set one, or turn off *Require fingerprint* in Settings" and does not approve. When the setting is off, the tap sends at once with `uv=false`. Deny never asks. |
+| Settings rows | Settings page | "Approve sign-ins on this phone" (default on; it drives the heartbeat cap `phone_auth`) and "Require fingerprint to approve sign-ins" (default on; turning it **off** asks for the fingerprint/screen lock once, if one exists, so a passer-by cannot silently lower it). |
+| Setup checklist | `Checklist.kt` | Notifications (13+) is already a row; its rationale adds "and to show sign-in requests". There is no new required row. Without the permission, requests appear when the app is opened (`GET /device/auth/pending`), and the web hint covers that. |
+| Decision | `AuthDecisionSender` (existing signed client, `DeviceAuthHeaders`) | Builds the §3.2 body from the stored ring, `decided_ts` = now, signs with the existing device key, and posts. A network failure is retried while the activity is open and before `exp`, never later. `409` shows "Already answered" or "This request expired". `404` shows "This request is no longer valid". |
+| Multiple phones | — | Each phone has its own `st`. The first decision wins, and the others are cancelled by `auth_resolved` or the `409`. |
+| Device removed | unchanged | An unpair wipes `AuthRequestStore` with everything else. |
+| Logs | `GwAuth` | Only `rid` first 6 chars, the outcome and the error class. Never `n`, `st`, `m`, IP, account or host. `LogHygieneTest` gets the tag. |
 
-Android buttons: there is no icon-only lint in the app (the rule is the web one). The approval screen uses **icon + text** for Deny
-and It wasn't me, and the number buttons are the numbers themselves. A security decision on a small screen needs words.
+The true minimum is the app's existing **`minSdk 26`**. No Keystore user-auth key and no Android 11+ requirement remain.
 
-### 5.2 JVM tests (no device)
+### 5.2 Signed GET: optional, and why
 
-`DoorbellProcessorTest` (auth/auth_resolved accepted, bad rid dropped, wrong server dropped, unique push_id not deduped);
-`AuthFetchWorker` logic with a fake API (pending → notify; 404/expired/mismatched rid/server → no notify); `ApprovalViewModel`
-states (loading, choose, prompting, sending, approved, denied, wrong number, already decided, expired, offline retry);
-canonical-string builder against the vectors; `ApprovalKeyStore` with a fake Keystore (invalidation → cap removed + DELETE call);
-notification builder (public version has no PII, tag = rid, timeout); checklist row rules; heartbeat caps include `phone_auth` only
-when it is on and registered; `PairingDataWiper` clears the approval key.
+The push alone renders the screen (the user's rule), so a phone that has the push and network can approve without the GET. The app
+still **does the GET once, in the background, when the screen opens** (and on `GET /pending` at app open), for two reasons. It adds
+the requester IP and browser, which the push does not carry (to keep it small and free of requester data). It also spots an
+already-resolved or expired request early, so the notification is cancelled. A GET failure never blocks the screen. The **decision
+POST is the authoritative check** (signature, state, expiry, number, mobile), so skipping the GET cannot weaken anything. This covers
+the M3 concern: a replayed or stale ring fails the local `exp`/`push_id`/`st` checks or the server's state check, and a forged ring
+needs the per-device push key.
 
-### 5.3 Needs the S25 (Android 15, Samsung)
+### 5.3 JVM tests
 
-The data-only high-priority `auth` FCM in Doze, app swiped away, and "Deep sleeping apps"; heads-up display; BiometricPrompt with
-fingerprint and with PIN fallback; key invalidation after enrolling a new fingerprint; behaviour with POST_NOTIFICATIONS denied;
-the lock-screen redaction; the end-to-end time from start to notification (target < 5 s on Wi-Fi and on mobile data).
+- `DoorbellProcessorTest`: `auth`/`auth_resolved` accepted; each malformed field is dropped; a foreign `aid` is dropped; an expired
+  `exp` is dropped; a replayed `push_id` or decided `st` is dropped; old-type behaviour is unchanged.
+- The vectors: open the sealed `auth` doorbell from `docs/test-vectors-phone-auth.json`; build the decision body and the signed
+  string byte-for-byte equal to the vector.
+- `ApprovalViewModel`: decoys are distinct, never equal `n`, are in 10-99 and stay stable across recreation (seeded fake random). It
+  also covers every state: choose, prompting, sending, approved, wrong number, denied, already decided, expired, offline retry, no
+  screen lock with the setting on, setting off → `uv=false` with no prompt.
+- Notification builder: the public version has no PII, the tag is `rid`, the timeout is set, Deny only.
+- Settings: the cap is advertised only when "Approve sign-ins" is on; turning fingerprint off needs a prompt when the phone is secure.
+- `PairingDataWiper` clears `AuthRequestStore`.
+
+### 5.4 Needs the S25
+
+The `auth` FCM in Doze, with the app swiped away, and under Samsung "Deep sleeping apps". The heads-up and the redacted lock screen.
+BiometricPrompt with fingerprint and with the PIN fallback. Behaviour with notifications denied. Start-to-notification time
+(< 5 s target, Wi-Fi and mobile data).
 
 ---
 
 ## 6. Browser extension design (implementer E)
 
-- **Popup**: when no token is stored, the popup shows one primary action, **Sign in with your phone**, which opens
-  `src/signin.html` in a new tab (`tabs.create`), and a small link "Use an API token instead" (the options page). Once signed in, the
-  popup is as today.
-- **Sign-in tab** (`signin.html` + `signin.js`, logic in DOM-free `signinflow.js`):
-  1. Server host field (prefilled from storage, normalised by `client.normaliseServer`) and an email or mobile field.
-  2. On submit (a user gesture): `permissions.request({origins: [server + "/*"]})`. If refused: "Access to the server was not
-     granted." Then `GET /api/v1/auth/methods`. If `phone` is false: "This server does not offer phone sign-in. Use an API token."
-  3. `POST /auth/phone/start` with `client:"extension"`, `label` = `"<Browser> on <OS>"` built from `navigator.userAgentData`/UA,
-     reduced to the allowed charset.
-  4. The waiting state is the same as the web (number, countdown, resend, cancel, poll every 2 s). `request_id` and `poll_secret` live
-     only in the tab's memory **and** in `storage.session` (in memory only, never on disk, cleared at browser exit), so a reloaded tab
-     can resume.
-  5. On `approved`, `complete` (with `replaces_token` when an old token exists), then save `{server, token, token_id}` in
-     `storage.local` (as manual entry does today) and clear the session entry. It shows "Signed in. You can close this tab." and focuses
-     the popup state on the next open.
-- **401 handling**: `client.call` already marks `kind:"auth"`. The popup then clears the token, keeps the server, and shows "Your
-  sign-in ended (the token was revoked). Sign in with your phone again." with the same button.
-- **Sign out** (options page): `DELETE /api/v1/tokens/current`, then clear the token locally even if the call fails.
-- **Manual token** stays in options, unchanged (the fallback for servers without phone sign-in, and for scripts).
-- **Chrome vs Firefox**: both open the tab and do the work there, so the popup lifetime does not matter. `storage.session` exists in
-  Chrome 102+ and Firefox 115+ (the manifest already needs 128). Firefox uses `optional_permissions` for origins (already in the
-  manifest) and Chrome uses `optional_host_permissions`. The flow calls `permissions.request` from the tab's click handler in both.
-  No new permissions are needed (`tabs.create` needs none).
-- **Tests** (there are none today): `extension/test/*.test.js` run with `node --test` (no dependencies). `client.js` already exports
-  `module.exports`. `signinflow.js` follows the same pattern with fakes for `fetch`, storage and timers. Cases: normaliseServer
-  table; start → pending → approved → complete stores the token and clears the session state; denied, expired, superseded, 429 with
-  Retry-After, network backoff; resume from `storage.session`; `replaces_token` sent when present; 401 in `call` clears the token;
-  label sanitiser. `build.sh` copies only `src/`, so the tests are never shipped. Add `extension/test/run.sh` and a CI step.
+- **Popup**: with no token, one primary action **Sign in with your phone** opens `src/signin.html` in a tab, with a link "Use an API
+  token instead" (options). Once signed in, the popup is unchanged.
+- **Sign-in tab** (`signin.html`, `signin.js`, DOM-free `signinflow.js`):
+  1. Server host (normalised by `client.normaliseServer`) and "Email or mobile number".
+  2. On submit (a user gesture): `permissions.request({origins: [server + "/*"]})`, then `GET /api/v1/auth/methods`. If `phone` is
+     false: "This server does not offer phone sign-in. Use an API token."
+  3. `start` with `client:"extension"` and `label` = "<Browser> on <OS>", sanitised to the allowed charset.
+  4. The waiting state as on the web: "Sign-in pending", the number, countdown, resend, cancel, poll every 2 s. `request_id` +
+     `poll_secret` are in tab memory and `storage.session` (memory-only; a reloaded tab resumes).
+  5. `approved` → `complete` (with `replaces_token` if one exists). `totp_required` → the code fields in the tab, then `complete`
+     with the code (§2.4). It stores `{server, token, token_id}` in `storage.local` and clears the session entry, then shows "Signed
+     in. You can close this tab."
+- **401**: `client.call` already returns `kind:"auth"`. The popup clears the token, keeps the server, and offers phone sign-in again.
+- **Sign out** (options): `DELETE /api/v1/tokens/current`, then clear the token locally whatever the answer.
+- **Manual token** stays in options.
+- **Chrome vs Firefox**: both run the flow in the tab, so popup lifetime is irrelevant. `storage.session` is in Chrome 102+ and
+  Firefox 115+ (the manifest needs 128). Origins use `optional_host_permissions` in Chrome and `optional_permissions` in Firefox,
+  both already declared. No new permissions.
+- **Tests** (none today): `extension/test/*.test.js` with `node --test` and no dependencies. `client.js` already exports
+  `module.exports`, and `signinflow.js` does too. Cases: the normaliseServer table; start → approved → complete stores the token; the
+  TOTP branch; denied, expired, superseded, 429 + Retry-After, network backoff; resume from `storage.session`; `replaces_token`; 401
+  clears the token; the label sanitiser. `build.sh` ships only `src/`. Add `extension/test/run.sh` and a CI step.
 
 ---
 
@@ -325,24 +375,24 @@ the lock-screen redaction; the end-to-end time from start to notification (targe
 
 | Threat | How | Mitigation (MVP) | Later |
 |---|---|---|---|
-| Real-time phishing relay | A fake login page relays the identifier to the real server and shows the victim the real number. The victim approves and the attacker's browser completes. | The phone shows the requester IP, browser summary, client type and the **server host**. Wording: "Only approve if you are signing in right now, on that browser". The 120 s life and single use. Number matching stops blind approvals, not a relay; this is stated in the docs. | Passkeys/WebAuthn (origin-bound). Warn when the requester IP differs from the phone's current public IP. |
-| MFA fatigue / prompt bombing | Repeated starts for a known email. | Number matching (no one-tap approve). 10 rings/hour per account, then phantoms. 3 denials → 1 h suspension + audit + email. "It wasn't me" counts. One active request per account. | User-visible history of recent sign-in requests. |
-| Request flooding | Many starts with random identifiers. | Per-IP and per-identifier limits, a 500-pending server cap, a 24 h purge. Phantoms cost one row and no FCM. | Persistent limiter for multi-replica. |
-| Enumeration | Compare answers or timing for existing and absent accounts or phones. | An identical `200` shape. The phantom row is written in both cases. Rings run on the executor. Status answers stay `pending` → `expired` for phantoms. `denied` carries no reason. Invalid syntax is the only `422`. | Statistical timing test in CI (§9). |
-| Timing | The lookup cost differs (blind index vs email). | Both paths do one indexed lookup, one HMAC and one insert. The blind-index HMAC is always computed, even for emails. | — |
-| poll_secret theft | Logs, Referer, history, extensions on the page. | Header only, never a URL. Stored hashed. Bound to the web cookie for `complete` (HttpOnly, SameSite=Strict). Short life. The phone must still approve. | — |
-| Push forging / replay (M3) | Replay a captured FCM message, or forge one for a fake request. | AES-GCM under the per-device push key (forging needs the key). A `push_id` unique per ring with the IV check. The phone notifies only after a signed GET confirms a pending request for this device (an old replay finds it expired → silent). | — |
-| Decision replay | Re-post a captured approval. | TLS. The device request signature has a timestamp (300 s skew window). The approval signature binds request id + device id + number. Each request decides once (CAS). | — |
-| IDOR | A device of account B reads or decides account A's request. A browser polls another id. | The device GET/POST checks account **and** the target list → 404. The status needs the secret (wrong → 404). | — |
-| Login CSRF | An attacker's approved request is completed in the victim's browser, signing the victim into the attacker's account. | `complete` needs JSON content-type + a custom header (a preflight, no CORS allowed) **and** the binding cookie set on the browser that started (SameSite=Strict). | — |
-| Malicious label | A phishing sentence shown on the phone. | Label only for the extension, restricted charset, 40 chars, shown as "Browser extension (…)". | — |
-| Shared or unattended gateway phone | Anyone holding the phone approves. | The approval key needs an unlock per use, and approval is impossible without a screen lock. The setting is opt-in per phone. | Approval key attestation (prove UV-bound to the server). |
-| Stolen unlocked phone | The thief approves sign-ins. | The same as a stolen phone today (it can already read SMS). The owner removes the device (the key is gone with it). | — |
-| Mobile squatting | A user saves another person's number. | Unique per server. Matching gives the squatter nothing (approval goes to the squatter's own phone). `409 mobile_in_use` is rate-limited. | Verify the number by a code sent by SMS through the user's own phone (Q1). |
-| Extension token leakage | Extension storage on disk. | Scopes `send`+`read` only, a label, revocable, self-revoke on sign out, at most 10 per account. | Device-bound or short-lived tokens. |
-| SSRF | — | None: no outbound URL comes from input. FCM goes to Google only. | — |
-| Logging | PII in logs. | Log the request id (8 chars), account (8 chars) and outcome. Never the identifier, number, IP, UA or token. The audit records metadata only. | — |
-| Admin takeover via phone | — | Admins never match (D2), and admin login is unchanged. | — |
+| MFA fatigue / prompt bombing | Repeated starts for a known email or number | **Number matching** (no one-tap approve, and the attacker's number is unknown to the victim). One active request per account. 10 rings/h, then phantoms. 3 refusals → 1 h suspension + audit + email. | Recent-requests list on Account security. |
+| Unlocked phone in an attacker's hand | Someone holding the unlocked phone, or a locked phone when the fingerprint setting is off, approves their own browser's request | Fingerprint on by default. Turning it off needs one unlock. With `uv=false`, TOTP accounts still need the code. **This is the residual risk when the user turns fingerprint off**, and it is documented. | Admin policy "require uv". |
+| Real-time phishing relay | A fake site relays the identifier and shows the victim the real number | The phone shows the server host, client type and (after the GET) the requester IP/browser. "Only approve if you are signing in right now." 120 s, single use. Number matching does not stop a relay; this is stated. | Passkeys (origin-bound). |
+| Enumeration | Compare answers or timing | An identical `200`. A phantom row in every non-ringable case, including ambiguous matches. Rings on the executor. Both lookups always run. `denied` has no reason. | A CI timing guard (§9). |
+| Request flooding | Random identifiers | Per-IP and per-identifier limits, the 500-pending cap, a 24 h purge. Phantoms cost one row and no FCM. | Persistent limiter. |
+| poll_secret theft | Logs, Referer, history | Header only, stored hashed, plus the SameSite=Strict HttpOnly cookie for web `complete`. Short life. The phone must approve. | — |
+| Push forging / replay (M3) | Forge or replay an FCM message | AES-GCM with the per-device push key. A fresh `push_id` per ring, a deterministic payload per `push_id` (Task 66). Local checks on `aid`/`exp`/`push_id`/`st`. Single-use `st` checked by the server. | — |
+| Doorbell nonce reuse | Re-sealing different plaintext under one push_id | D13: one push_id = one payload, with a derived `challenge_key`. | — |
+| Decision replay / forgery | Re-post or alter a decision | TLS. The device signature covers the body and timestamp (300 s). `st` is single use, and the CAS makes the decision once. `decided_ts` bound. The device must belong to `account_id` and be a target. | — |
+| IDOR | Another account's device or browser | The device routes check account + target → 404. Status needs the secret. | — |
+| Login CSRF | The attacker's approved request completed in the victim's browser | `complete` needs JSON + a custom header (a preflight) **and** the binding cookie from the starting browser. | — |
+| Malicious label | Phishing text on the phone | Extension only, a restricted charset, 40 chars. | — |
+| SIM number ambiguity / squatting | One number on two accounts, or a user typing another person's number into `mobile` | ≥ 2 accounts → no-match. `accounts.mobile` is unique (`409`, rate-limited). Matching gives a squatter nothing (approval goes to their own phone). | Verify `mobile` by SMS. |
+| Sensitive data in the push | `aid`, `m`, `n`, `st` | Encrypted end to end to the device (FCM sees 512-byte ciphertext). `st` and `n` are worthless without the device key and the browser's poll_secret. | — |
+| Extension token leakage | Disk storage | Scopes `send`+`read`, labelled, revocable, self-revoke, ≤ 10 per account. | Short-lived tokens. |
+| SSRF | — | None (no outbound URL from input). | — |
+| Logging | PII | Ids truncated to 8 characters plus the outcome. Never the identifier, `n`, `st`, `m`, IP, UA or token. The audit holds metadata only. | — |
+| Admin takeover | — | Admins never match. Admin login is unchanged. | — |
 
 ---
 
@@ -350,155 +400,150 @@ the lock-screen redaction; the end-to-end time from start to notification (targe
 
 ```
 login_requests
-  id               String(32)  PK        -- public request id (not a credential), 128-bit random
-  account_id       String(32)  NULL FK accounts.id ON DELETE CASCADE   -- NULL = phantom
-  client           String(10)  NOT NULL  -- web | extension
-  label            String(40)  NULL
-  poll_secret_hash String(64)  NOT NULL  -- SHA-256 hex
-  binding_hash     String(64)  NULL      -- SHA-256 hex of the web cookie value
-  number           SmallInt    NOT NULL  -- 10..99
-  decoys           String(8)   NOT NULL  -- "23,81"
-  device_ids       Text        NOT NULL  -- JSON list (<= 5) of targeted devices, [] for phantoms
-  status           String(12)  NOT NULL  -- pending|approved|completed|denied|expired|cancelled|superseded
-  reason           String(16)  NULL      -- declined|wrong_number|not_me
-  requester_ip     String(45)  NOT NULL
-  requester_ua     String(80)  NULL      -- family + OS summary only
-  rings            SmallInt    NOT NULL default 0
-  last_ring_ts     Integer     NULL
-  created_ts, expires_ts, decided_ts, completed_ts  Integer
+  id               String(32) PK          -- public request id (not a credential)
+  account_id       String(32) NULL FK accounts.id ON DELETE CASCADE   -- NULL = phantom
+  client           String(10) NOT NULL    -- web | extension
+  label            String(40) NULL
+  poll_secret_hash String(64) NOT NULL    -- SHA-256 hex
+  binding_hash     String(64) NULL        -- web cookie, SHA-256 hex
+  number           SmallInt   NOT NULL    -- 10..99
+  via              String(6)  NOT NULL    -- email | mobile
+  status           String(14) NOT NULL    -- pending|approved|awaiting_code|completed|denied|expired|cancelled|superseded
+  reason           String(16) NULL        -- declined|wrong_number|not_me
+  uv               Boolean    NULL
+  requester_ip     String(45) NOT NULL
+  requester_ua     String(80) NULL        -- family + OS summary
+  rings            SmallInt   NOT NULL default 0
+  last_ring_ts, created_ts, expires_ts, decided_ts, completed_ts, code_deadline_ts  Integer
   decided_device_id String(32) NULL
   INDEX (account_id, status), INDEX (status, expires_ts)
-accounts
-  + mobile_enc   LargeBinary NULL        -- envelope-encrypted E.164, AAD = account id
-  + mobile_bidx  String(64)  NULL UNIQUE -- HMAC-SHA256(K_mobile, e164) hex
-  + phone_auth_suspended_until Integer NULL
-devices
-  + approval_pubkey Text NULL, approval_key_ts Integer NULL
-settings
-  auth_settings JSON gains "phone_signin_enabled" (no new table)
+login_request_targets
+  request_id  String(32) FK login_requests.id ON DELETE CASCADE
+  device_id   String(32) FK devices.id ON DELETE CASCADE
+  state_hash  String(64) NOT NULL         -- SHA-256 hex of st
+  state_enc   LargeBinary NOT NULL        -- st, envelope-encrypted (re-sent on resend and in the device GET; purged with the row)
+  mobile_enc  LargeBinary NULL            -- the expected m
+  used        Boolean NOT NULL default false
+  PK (request_id, device_id)
+accounts  + mobile_enc LargeBinary NULL, mobile_bidx String(64) NULL UNIQUE, phone_auth_suspended_until Integer NULL
+sims      + login_bidx String(64) NULL, INDEX (login_bidx)     -- backfilled from number_enc by the migration
+settings  auth_settings JSON gains "phone_signin_enabled"
 ```
 
-The ring and denial counters for D9 are counted from `login_requests` rows in the last hour (`rings`, `status='denied'`), so they
-survive restarts and need no in-memory state. The new repo is `LoginRequestRepo` (named operations: `create`, `get`,
-`transition(id, from, to, **fields)`, `pending_for_device`, `count_recent`, `purge_before`), behind the repository interface as §10
-requires. `mobile_bidx` uses a server-wide key, so a database-only leak does not reveal numbers. A leak of both the database and
-the key does, as for the other blind indexes, because the E.164 space is small. This is documented.
+The ring and refusal counters (D9) are counted from rows in the last hour, so they survive restarts. The repo is
+`LoginRequestRepo` (`create`, `get`, `transition`, `target`, `mark_target_used`, `pending_for_device`, `count_recent`,
+`purge_before`). `login_bidx` uses a server-wide key, so a database-only leak does not reveal numbers. A leak of the database plus
+the master key does (the E.164 space is small), as for every blind index. This is documented.
 
 ---
 
 ## 9. Test plan
 
-**pytest (server)**, on SQLite plus the PG/MySQL CI matrix:
-- *Start matrix*: identifier kind {email, mobile in local format, mobile E.164, invalid} × account {active user with a capable phone,
-  user with no phone, phone without cap, phone without approval key, blocked device, admin, pending, invited, disabled, Google-linked,
-  suspended, over the ring cap, nonexistent}. Assert the identical status code, key set and value types. Assert the ring
-  happens only in the first case, and only on the executor (a fake FCM records the calling thread; none during the request).
-- *Lifecycle*: approve → complete (session or token); wrong number → denied; deny/not_me; expiry (fake clock); approved but not
-  completed within 60 s → `410`; double complete → `409`; cancel; supersede; resend cooldown and the 3-ring cap; two devices racing
-  (one winner, `auth_resolved` rung to the other).
-- *Binding*: complete without the cookie (web) → `403`; wrong secret → `404` everywhere; a `text/plain` body → `415`; the secret in a
-  query string is ignored.
-- *IDOR*: a device of another account, an untargeted device of the same account, a phantom id → `404`. A user session cannot read
-  another request.
-- *Limits*: per IP, per identifier, server-wide pending cap, per-account hourly ring cap → phantoms, 3 denials → suspension + audit
-  (+ email when SMTP is configured).
-- *TOTP account*: phone sign-in yields a full session with no challenge (D14).
-- *Admin*: toggle off → `404 phone_signin_disabled`; enabling without FCM → `422`; counts are integers only; audit holds field
-  names only.
-- *Account mobile*: normalisation, re-auth required, `409 mobile_in_use`, encrypted at rest (the raw column has no digits),
-  blind-index lookup, clear.
-- *Tokens*: label/scopes, `replaces_token`, the 10-token cap, `DELETE /tokens/current`.
-- *Doorbell*: `auth`/`auth_resolved` seal/open, a unique push_id per ring, the size fits.
-- *Docs*: `test_api_docs.py` passes with the new headings. `test_icon_lint.py` passes with the §4.1 entries.
-- *Timing smoke*: 200 starts each for existing and absent identifiers with a fake FCM; the median difference < 5 ms (a guard, not a
-  proof).
-- *Logs*: caplog shows no identifier, number, IP or token.
+**pytest**, on SQLite plus the PG/MySQL CI matrix:
+- *Resolution matrix*:
+  - Identifiers: email; account mobile; SIM number (local format and E.164); a SIM number on two accounts; mobile on A equal to a SIM
+    on B; a SIM of a revoked device; invalid.
+  - Account cases: active user with a ringable phone; no phone; phone without `phone_auth`; blocked device; admin; pending; invited;
+    disabled; Google-linked; suspended; over the ring cap; nonexistent.
+  - Assert the identical status, keys and types. A ring happens only for "exactly one account and ringable", and only on the
+    executor (a fake FCM records the thread).
+- *Push*: the `auth` payload fields and size; a fresh `push_id` per ring and resend; the same `st` on resend; a byte-identical seal
+  for a repeated push_id; `auth_resolved` to the losers.
+- *Decision*: the §3.2 check order, one test per failure (wrong `account_id`, untargeted device, bad/used/expired `st`, wrong `mobile`,
+  skewed `decided_ts`, wrong number → denied + counted); a valid body with a bad device signature → 401; two devices racing → one
+  winner; replay of the same signed POST → 409.
+- *TOTP*: `uv=true` → no code; `uv=false` → `totp_required`, then a code completes; a wrong code shares the lockout; a recovery code;
+  the 5-min window expires; email recovery from the issued challenge. A non-TOTP account with `uv=false` → signed in.
+- *Binding and limits*: no cookie → 403; wrong secret → 404; text/plain → 415; per IP, per identifier, server cap, ring cap,
+  3 refusals → suspension + audit (+ email).
+- *Admin / account / tokens*: toggle, `422 push_not_configured`, counts only; mobile set/clear with re-auth, `409`, encrypted at
+  rest; the SIM `login_bidx` is written on register/heartbeat and backfilled; token label/scopes, `replaces_token`, cap,
+  `DELETE /tokens/current`.
+- *Docs*: `test_api_docs.py` and `test_icon_lint.py` pass. *Timing guard*: 200 starts for existing vs absent identifiers, a median
+  difference < 5 ms. *Logs*: no PII in caplog.
 
-**node**: `phoneflow.test.js` (every state, timers faked, backoff, the countdown announcement only at 30 s); a tablist keyboard model
-test; extension tests per §6.
+**node**: `phoneflow.test.js` (all states, the TOTP branch, fake timers, backoff, the 30 s announcement), the tablist keyboard model,
+and the extension tests (§6).
 
-**Chromium (headless, existing web e2e helper)**: the login page with phone enabled shows the Phone tab selected. Keyboard tab
-switching. A stub phone (the test calls the device endpoints with a test key) approves, and the page lands on `/`. With phone
-disabled, the page is identical to today (snapshot of the form markup). A 360 px viewport has no horizontal scroll.
+**Chromium (headless)**: when enabled, Phone is selected by default and the Password tab contains the form **and** the Google
+button. When disabled, the markup is as today. A stub phone (a test device key) approves via the API and the page lands on `/`.
+`uv=false` on a TOTP account shows the code step. No horizontal scroll at 360 px.
 
-**Android JVM**: §5.2. **Contract vectors** `docs/test-vectors-phone-auth.json`: sealed `auth` and `auth_resolved` doorbells (push key,
-push_id, rid, expected `p`/`i`); the canonical approval string with a fixed P-256 public key and a signature that verifies; the
-approval-key proof string; identifier normalisation cases (`0412 345 678` with `DEFAULT_REGION=AU` → `+61412345678`); sample
-start, status, device-view and decision bodies. Server, Android and extension tests all read this file.
+**Android JVM**: §5.3.
+
+**Contract vectors** `docs/test-vectors-phone-auth.json`:
+- The push key, push_id, and the sealed `auth` and `auth_resolved` doorbells (expected `p`/`i`, the plaintext JSON, the derived
+  `challenge_key`).
+- A decision body plus timestamp, the exact signed string `POST|/api/v1/device/auth/<rid>/decision|<sha256>|<ts>`, a fixed P-256
+  public key and a signature that verifies.
+- Identifier normalisation (`0412 345 678`, `DEFAULT_REGION=AU` → `+61412345678`).
+- `login_bidx` with a test key.
+- Sample start, status, view and complete bodies.
 
 ---
 
 ## 10. Task breakdown (S ≤ ½ day, M ≈ 1 day, L ≈ 2-3 days)
 
-Three worktree implementers. **S0 lands first** (the contract). After that A and E work against it with fakes, and they integrate
-against a running S branch at the end.
+S0 lands first (the contract). A and E build against it with fakes, then integrate with the S branch.
 
 | # | Who | Task | Size | Depends |
 |---|---|---|---|---|
-| S0 | S | Contract: `docs/api.md` "Phone sign-in" section + doorbell types, `docs/test-vectors-phone-auth.json` and its generator script | M | — |
-| S1 | S | Migration `0016_phone_signin`, `LoginRequestRepo` (3 backends), accounts/devices columns | M | S0 |
-| S2 | S | `phoneauth.py` service: identifier normalisation, eligibility, phantom path, the state machine, caps, suspension, purge sweep, ring executor | L | S1 |
-| S3 | S | Public endpoints (`methods`, `start`, `status`, `resend`, `cancel`, `complete`), cookie binding, limits, token issue + `DELETE /tokens/current` | M | S2 |
-| S4 | S | Device endpoints (`approval-key`, `auth/pending`, `auth/{id}`, `decision`), `auth`/`auth_resolved` doorbells, the `phone_auth` cap in `KNOWN_CAPS` | M | S2 |
+| S0 | S | `docs/api.md` "Phone sign-in" + doorbell types; `docs/test-vectors-phone-auth.json` and its generator (uses the Task 66 doorbell helper) | M | Task 66 |
+| S1 | S | Migration `0016_phone_signin` (tables, `accounts`/`sims` columns, `login_bidx` backfill), `LoginRequestRepo` on 3 backends; SIM `login_bidx` written on register/heartbeat | M | S0 |
+| S2 | S | `phoneauth.py`: resolution (exactly one account), eligibility, phantoms, per-target state, state machine incl. `awaiting_code`, caps, suspension, purge, ring executor | L | S1 |
+| S3 | S | Public endpoints (`methods`, `start`, `status`, `resend`, `cancel`, `complete` with TOTP), cookie binding, limits, token issue, `DELETE /tokens/current` | M | S2 |
+| S4 | S | Device endpoints (`auth/pending`, `auth/{id}`, `decision` with the §3.2 checks), `auth`/`auth_resolved` doorbells, `phone_auth` in `KNOWN_CAPS` | M | S2 |
 | S5 | S | Account mobile API + Account security card | M | S1 |
-| S6 | S | Admin setting (`authconfig.py`, wizard step 6, counts, setup-status item, audit) | S | S2 |
-| S7 | S | Login page tabs, `phoneflow.js`, waiting UI, icon-lint entries, node + Chromium tests | L | S3, S6 |
-| S8 | S | Docs: `self-hosting.md` (enable it, what users must do), `android.md` cross-links, `acceptance-phase1.md` rows | S | S7 |
-| A1 | A | `auth`/`auth_resolved` in `DoorbellProcessor`, `AuthFetchWorker` + API client methods (signed GETs/POST), vectors test | M | S0 |
-| A2 | A | `ApprovalKeyStore`, registration, invalidation handling, the setting row, the heartbeat cap, wipe on unpair | M | S0 |
-| A3 | A | Notification channel, builder (redacted public version, Deny action, timeout), cancel on resolved | S | A1 |
-| A4 | A | `ApprovalActivity` + `ApprovalViewModel`, number choice, BiometricPrompt + CryptoObject signing, all outcome states, app-open pending check | L | A1, A2 |
-| A5 | A | Checklist rationale + optional Screen lock row, `docs/android.md` section, log hygiene | S | A4 |
-| E1 | E | Node test harness (`extension/test`, `node --test`, CI step) + tests for the existing `client.js` | S | — |
-| E2 | E | `signinflow.js` + `signin.html/js` (permission request, methods, start, wait, complete, `storage.session` resume) | M | S0, E1 |
-| E3 | E | Popup entry + 401 re-prompt, options Sign out (`DELETE /tokens/current`), manual token kept, README | S | E2 |
-| X1 | controller | Integration on one branch: re-chain the migration, run all suites, then the S25 acceptance below | M | all |
+| S6 | S | Admin setting, wizard step 6, counts, setup-status item, audit | S | S2 |
+| S7 | S | Login tabs (Google moved into Password), `phoneflow.js`, waiting + TOTP step, icon-lint entries, node + Chromium tests | L | S3, S6 |
+| S8 | S | Docs: `self-hosting.md`, `android.md` links, `acceptance-phase1.md` rows | S | S7 |
+| A1 | A | `auth`/`auth_resolved` in `DoorbellProcessor` with the strict field checks, `AuthRequestStore`, vectors test | M | S0 |
+| A2 | A | Notification channel + builder (redacted, Deny action, timeout, cancel on resolve/expiry/decision) | S | A1 |
+| A3 | A | `ApprovalActivity` + `ApprovalViewModel` (render from the push, decoys, the optional GET, `AuthDecisionSender`, all outcomes, app-open `pending`) | L | A1 |
+| A4 | A | Settings rows (approve on/off → cap; fingerprint default on, turning off needs one unlock), BiometricPrompt per API level, checklist rationale, `docs/android.md`, log hygiene | M | A3 |
+| E1 | E | Node test harness + tests for the existing `client.js` | S | — |
+| E2 | E | `signinflow.js` + `signin.html/js` (permission, methods, start, wait, TOTP step, complete, session resume) | M | S0, E1 |
+| E3 | E | Popup entry, 401 re-prompt, Sign out, manual token kept, README | S | E2 |
+| X1 | controller | Integrate, re-chain the migration, run all suites, then S25 acceptance | M | all |
 
 ---
 
-## 11. Hardware acceptance (Samsung S25, Android 15, plus Chrome and Firefox on desktop)
+## 11. Hardware acceptance (Samsung S25, Android 15; Chrome and Firefox on desktop)
 
-1. Admin enables phone sign-in. The login page shows the Phone tab by default, and Password still works.
-2. A user saves a mobile number on Account security, and turns on "Approve sign-ins" in the app (fingerprint prompt once).
-3. Web sign-in with the mobile number in local format: the notification arrives in < 5 s (Wi-Fi, and mobile data with Wi-Fi off).
-4. Pick the right number + fingerprint → the browser is signed in. A TOTP account is signed in with no code.
-5. Pick a wrong number → the browser says refused. Three refusals → suspended for an hour, password still works, audit row present.
-6. Phone in Doze (screen off 30+ min) and the app swiped from recents: the ring still arrives, or the app-open fallback shows it.
-7. POST_NOTIFICATIONS denied: no notification; opening the app shows the pending request; the browser hint is correct.
-8. Fingerprint cancelled → PIN fallback works. Enrol a new fingerprint → approval is turned off with a clear message, and turning it
-   on again works.
-9. Two phones on one account: approve on one, and the other's notification disappears.
-10. The lock screen shows only "Sign-in request", with no host, IP or number.
-11. An unknown email and a known email without a phone look identical in the browser (same waiting screen, same expiry text).
-12. Extension (Chrome and Firefox): sign in with the phone from the sign-in tab, the token appears under API tokens with the label,
-    send a text, revoke it in the web → the popup asks to sign in again. Sign out revokes it.
-13. Logcat during all of the above shows no number, IP, email or token (`adb logcat -s GwAuth GwDoorbell`).
+1. Admin enables phone sign-in. The login page opens on the Phone tab. The Password tab has username/password **and** Google, and
+   both work.
+2. A paired S25 (the app updated, "Approve sign-ins" on by default): sign in with the account email → "Sign-in pending 47". A heads-up
+   notification in < 5 s (Wi-Fi, and mobile data with Wi-Fi off).
+3. Tap the notification: three distinct numbers. Tap 47 + fingerprint → the browser is signed in. A TOTP account needs no code.
+4. Sign in with the S25's SIM number (if the carrier reports it) and with the account mobile field: the same result. A number
+   registered on two accounts behaves like an unknown one.
+5. A wrong number → refused. Three refusals → suspended for 1 h, password still works, an audit row exists.
+6. "Require fingerprint" off (needs one unlock to turn off): approve without a prompt. A TOTP account is then asked for the code in
+   the browser, and the code completes the sign-in.
+7. Deny from the notification action: the browser says refused and the notification disappears.
+8. Let it expire: the notification disappears at 2 min, the browser says "Start again", and a restart works.
+9. Doze (screen off 30+ min) and the app swiped away: the ring arrives, or opening the app shows the request.
+10. Notifications denied: no notification, opening the app shows the request, and the browser hint is right.
+11. Two phones on one account: approve on one, and the other's notification disappears.
+12. The lock screen shows only "Sign-in request".
+13. An unknown email and a known account with no capable phone look identical in the browser.
+14. Extension (Chrome and Firefox): sign-in tab → the token is listed under API tokens with its label, a send works, revoking it in
+    the web makes the popup ask again, and Sign out revokes it.
+15. `adb logcat -s GwAuth GwDoorbell` shows no number, state, IP, email or token.
 
 ---
 
 ## 12. Later
 
-SSE for the waiting page (needs a stream class with its own small cap and a cookie-bound id). GeoIP city on the phone. Passkeys.
-Key attestation of the approval key. A "recent sign-in requests" list on Account security. Mobile number verification by SMS
-through the user's own phone. Phone sign-in for Google-linked accounts. Persistent limiter for multi-replica.
+SSE for the waiting page. GeoIP on the phone. Passkeys. An admin policy "require user verification". A recent-requests list.
+Verifying `accounts.mobile` by SMS. Google-linked accounts. Persistent limiter for multi-replica.
 
-## 13. Open questions (most important first, each with the recommended default)
+## 13. Open questions
 
-1. **Mobile number verification.** Accept a typed number unverified (unique, first come), or verify it by a code sent by SMS from the
-   user's own paired phone? *Recommended: unverified in the MVP.* A squatter gains nothing (approval still goes to their own phone),
-   and verification can be added without schema change.
-2. **Phone-side opt-in.** Must each phone turn on "Approve sign-ins" (default off), or should it switch on automatically when the
-   server enables the feature? *Recommended: opt-in per phone.* Gateway phones often sit unattended on a desk.
-3. **Screen lock required to approve.** Refuse approval on a phone without a screen lock? *Recommended: yes* (D13). Without it the
-   approval is possession only and could not satisfy TOTP.
-4. **Approval satisfies TOTP, with no setting.** *Recommended: yes* (D14). An admin switch "also ask for the TOTP code" can come later
-   if wanted.
-5. **Enumeration-safe wording versus an explicit "this account has no phone that can approve".** *Recommended: generic wording
-   always* (D6, §2.2). On a small private server the explicit message would be friendlier. Say if you prefer that, as an admin
-   setting.
-6. **Accept the username as an identifier too?** You asked for email or mobile. Many self-hosted accounts have neither set.
-   *Recommended: no for the MVP.* The phone tab says "email or mobile number", and the Password tab covers usernames. Adding it is a
-   one-line lookup if you want it.
-7. **Extension waits in a tab, not in the popup.** *Recommended: tab* (D17). It survives blur and the Firefox permission prompt.
-8. **Lockout email.** Email the user when phone sign-in is suspended after denials (when SMTP is configured)? *Recommended: yes.*
-9. **Google-linked accounts.** Keep them out of phone sign-in in the MVP? *Recommended: yes* (D3).
+All questions of the first draft are answered by the user's rulings (§0). Two new ones, neither blocking (the defaults are what this
+spec builds):
+
+1. **"Approve sign-ins on this phone" default.** On for every registered phone after the app update (your rule: "existing accounts
+   with already registered devices"), or off until the user turns it on? *Default: on.*
+2. **Pending window for the TOTP code after a `uv=false` approval.** *Default: 5 minutes* (the same as the password flow's TOTP
+   challenge).
