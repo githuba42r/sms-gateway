@@ -1,7 +1,7 @@
 """web_contacts + contact_changes (two-way contacts: web adds/edits/deletes queued for the phone; Task 58)
 
 Revision ID: 0014
-Revises: 0011
+Revises: 0012
 
 NOTE: chained behind 0012 (no 0013 was used).
 """
