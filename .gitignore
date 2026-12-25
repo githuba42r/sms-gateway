@@ -14,6 +14,8 @@ build/
 __pycache__/
 *.egg-info/
 .env.development
+# the server's real environment (copied from server/.env.example; holds secrets such as SMTP and Postgres passwords)
+.env
 server/data-dev/
 # public, fake-valued test fixture (must stay tracked)
 !server/tests/web/js/fixtures/google-services.sample.json
