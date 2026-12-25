@@ -214,13 +214,58 @@ its key). `POST /api/v1/device/messages` skips tombstoned uploads (they are ackn
 `stored` nor `duplicates`). A stored duplicate of a deleted job's text is deleted with the job. Tombstones go with their device
 (removing it) and with the account.
 
+### `PUT, DELETE /api/v1/messages/{entry_id}/star`
+
+Task 56. Star ("save") or un-star one entry of the merged stream; `entry_id` is a stored message's `id` or a send job's `id`.
+Both are idempotent. **session** only (a token gets `403 session_required`), CSRF header required, rate limit 120 per minute per
+account. `200 {"ok":true,"starred":true|false}`; another account's id or an unknown id: `404 not_found`. Audit `message.star` /
+`message.unstar` (ids only). Event `conversation.updated` with `{"reason":"starred","id","starred"}`. A star holds no content (table
+`message_stars`: account, entry id, device id, time). Starred entries are **protected from bulk deletes**
+(`POST /api/v1/conversations/delete`); deleting the single entry (`DELETE /api/v1/messages/{entry_id}`) removes its star with it.
+
+### `POST /api/v1/conversations/read`
+
+Task 56. Marks a conversation read. Read state is **server-side per account and conversation** (table `conversation_reads`: the
+blind index of the normalised address and `read_up_to_ts`), so every browser and device of the account agrees. Body
+`{"address":"+61412345678"}` (any form of the number, or a sender id); `400 bad_address` otherwise. The marker moves to now (or to the
+newest inbound time if later) and never moves back. **session** only, CSRF required, 120 per minute per account.
+`200 {"ok":true,"unread":0}`. Idempotent. The event `conversation.updated` `{"reason":"read"}` is sent only when something was unread.
+The web app calls this when a conversation is opened (debounced) and for "Mark all read".
+
+### `POST /api/v1/conversations/delete`
+
+Task 56. Bulk delete from a conversation, from the **gateway and web app only**: the copy in the phone's SMS app is never touched.
+Body `{"address", "scope":"all"|"older_than_days", "days": 7|30|90|180|365, "dry_run": bool, "confirm":"delete"}`.
+`days` is required for `older_than_days` and must be one of the presets (7, 30, 90 = 3 months, 180 = 6 months, 365 = 1 year), else
+`422 bad_days`; an unknown `scope` is `422 bad_scope`. "Older" is by the entry's time (`ts_ms`) against now minus `days`.
+**session** only, CSRF required, 30 per minute per account. `confirm:"delete"` is required unless `dry_run` is true
+(`422 confirmation_required`).
+
+* Starred entries are **kept** (counted in `kept_starred`), and so are queued/leased jobs (`skipped_active`).
+* `dry_run:true` changes nothing (no tombstones, audit or event) and answers with the counts a real call would produce at that moment.
+* A real call deletes in one transaction and leaves the same tombstones as `DELETE /api/v1/messages/{entry_id}`, so the phone's
+  re-uploads do not bring the messages back; a stored SENT-box duplicate of a deleted job goes with it.
+* `200 {"ok":true,"dry_run":bool,"deleted":N,"kept_starred":M,"skipped_active":K}`. Audit `conversation.delete` (target type
+  `conversation`, a truncated blind key, scope, days and the counts; never text or numbers). Event `conversation.updated`
+  `{"reason":"deleted"}`.
+* Server-side hook for a later phone-side delete command: `MessageService.delete_conversation` and `MessageService.delete` both
+  end in one function that learns the removed `(device_id, device_msg_id)` keys (`on_device_messages_deleted`). Nothing is sent to the
+  phone today.
+
+*Rulings (Task 56, web app context menus on the Conversations page).* (a) "Cannot delete in the app" means deleting never touches the
+phone's own SMS copy: every delete confirm says "The copy on your phone is not deleted". (b) A starred ("saved") message is protected:
+the bulk deletes skip it and report how many were kept; deleting one starred message needs the same confirm, which also says "This
+message is starred". (c) Read state is server-side per account and conversation. The menus open on right-click, the ContextMenu key or
+Shift+F10 on a focused row, a 500 ms touch long-press, or the visible "more" icon button of each conversation row and message bubble.
+
 ### `GET /api/v1/messages`
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
 
 Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50), `order` (`asc`, the
 default, or `desc`; Task 54).
-`200 {"messages": [{"id","device_id","direction":"in"|"out","address","body","sim_subscription_id","ts_ms"}], "next_cursor": "..."|null}`.
+`200 {"messages": [{"id","device_id","direction":"in"|"out","address","body","sim_subscription_id","ts_ms","starred"}], "next_cursor": "..."|null}`.
+`starred` (Task 56) is `true` for an entry the user starred (see `PUT /api/v1/messages/{entry_id}/star`); search results carry it too.
 Pass `next_cursor` as `after` for the next page.
 `order=desc` returns the same stream newest first, and `after` then means "older than this cursor": `?conversation=X&order=desc&limit=50`
 is the latest 50 entries of a thread, and passing each `next_cursor` back as `after` walks back in time (a client reverses each
@@ -247,10 +292,13 @@ Search (`/api/v1/search`) covers stored messages and the gateway's own jobs (see
 
 ### `GET /api/v1/conversations`
 
-**session or token** (scope `read`). `200 {"conversations": [{"address","last_ts_ms","count"}], "truncated": bool}`
+**session or token** (scope `read`). `200 {"conversations": [{"address","last_ts_ms","count","unread"}], "truncated": bool}`
 (newest first, at most 100). One entry per normalised address across received/uploaded messages **and send jobs** (a number you
 have only sent to is listed): `last_ts_ms` is the maximum over both, `count` is the visible messages plus jobs (duplicate uploads
 of gateway-sent texts, see `GET /api/v1/messages`, are not counted). Device-bound tokens count only their device.
+`unread` (Task 56) is the number of **inbound** messages newer than the conversation's read marker (see
+`POST /api/v1/conversations/read`) and newer than 30 days: older history, for example from a first sync, never counts as unread.
+Outbound entries are never unread.
 
 ### `GET /api/v1/search`
 
@@ -377,6 +425,7 @@ as down, reconnects, and polls faster meanwhile. Clients should ignore `ping` ot
 | `contacts.synced` | `{"device_id","last_complete_ts","count"}` | a contacts snapshot completed (final page) |
 | `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages |
 | `message.deleted` | `{"id","device_id","job_id"?}` | an entry was deleted from the gateway (`DELETE /api/v1/messages/{entry_id}`); `job_id` is present when it was a send job. Other tabs drop it from the thread and the list |
+| `conversation.updated` | `{"reason":"read"}`, `{"reason":"deleted"}` or `{"reason":"starred","id","starred"}` | read state, a bulk delete or a star changed (no address in the event; the web app re-reads the list, and for `deleted` rebuilds the open thread) |
 | `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
 | `resync` | `{}` | the server cannot replay what this client missed: reload everything shown |
 | `ping` | `{}` | at the start and every `SSE_KEEPALIVE_S` while idle (health beat, no id) |

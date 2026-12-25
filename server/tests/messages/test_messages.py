@@ -196,7 +196,7 @@ def test_list_messages_decrypted_and_cursor_stable_with_equal_ts(client, msgs, d
     ids = [(m["ts_ms"], m["id"]) for m in j["messages"]]
     assert ids == sorted(ids) and len(ids) == 6 and j["next_cursor"] is None
     m = j["messages"][0]
-    assert set(m) == {"id", "device_id", "direction", "address", "body", "sim_subscription_id", "ts_ms"}
+    assert set(m) == {"id", "device_id", "direction", "address", "body", "sim_subscription_id", "ts_ms", "starred"}
     assert m["address"] == "+61412345678"
 
 
@@ -242,6 +242,7 @@ def test_conversations_distinct_most_recent_first(client, msgs, device, token):
     msgs.ingest(device, [item("a", address="0412345678", ts=100), item("b", address="0499999999", ts=300),
                          item("c", address="0412345678", ts=200), item("d", address="TELSTRA", ts=50)])
     j = client.get("/api/v1/conversations", headers=auth(token)).get_json()
+    assert [c.pop("unread") for c in j["conversations"]] == [1, 2, 1]       # Task 56: every inbound message is unread
     assert j["conversations"] == [
         {"address": "+61499999999", "last_ts_ms": 300, "count": 1},
         {"address": "+61412345678", "last_ts_ms": 200, "count": 2},

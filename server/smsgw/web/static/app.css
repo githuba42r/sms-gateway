@@ -46,6 +46,9 @@ h1 { font-size: 1.5rem; margin: .5rem 0 1rem; } h2 { font-size: 1.1rem; margin: 
 .narrow { max-width: 28rem; margin-left: auto; margin-right: auto; } .center { text-align: center; }
 .cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
 .cards .card { margin: 0; }
+#devices.cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr)); }
+#devices .card dl { grid-template-columns: max-content minmax(0, 1fr); } #devices .card dd { overflow-wrap: anywhere; }
+#devices .card .row { flex-wrap: nowrap; align-items: center; } #devices .card .row select { flex: 1 1 auto; min-width: 12rem; width: auto; text-overflow: ellipsis; }
 form label { display: block; margin: .5rem 0; font-size: .9rem; color: var(--muted); }
 input, select, textarea { width: 100%; margin-top: .2rem; padding: .5rem .6rem; font: inherit; color: var(--fg);
   background: var(--bg); border: 1px solid var(--border-strong); border-radius: 6px; }
@@ -362,6 +365,7 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
 .pop-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .pop-head h3 { margin: 0; font-size: 1rem; }
 .adv-pop { position: absolute; z-index: 20; top: 3.4rem; right: .75rem; width: min(26rem, calc(100% - 1.5rem)); box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+.adv-pop .row { flex-wrap: nowrap; } .adv-pop .row > label { flex: 1 1 0; min-width: 0; } .adv-pop .row select { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .adv-contacts { margin-top: .5rem; border-top: 1px solid var(--line); padding-top: .5rem; }
 .help-pop { margin: .4rem 0; font-size: .9rem; }
 .help-pop p { margin: .3rem 0; } .help-pop ul { margin: .3rem 0; padding-left: 1.2rem; }
@@ -429,8 +433,35 @@ body[data-page="conversations"] main { max-width: 80rem; }
 /* Task 55: delete-one-message. The trash sits in the meta line of a bubble: shown on hover / keyboard focus of the bubble, always on
    touch (no hover) and while it is the target of the open confirm panel. */
 .conv-pane .msg .meta { display: flex; align-items: center; gap: .25rem; flex-wrap: wrap; }
-.conv-pane .msg .meta .msg-del { min-width: 32px; min-height: 32px; padding: .2rem; margin-left: auto; opacity: 0; }
-.conv-pane .msg:hover .msg-del, .conv-pane .msg:focus-within .msg-del, .conv-pane .msg.del-target .msg-del, .conv-pane .msg-del:focus-visible { opacity: 1; }
-@media (hover: none), (pointer: coarse) { .conv-pane .msg .meta .msg-del { opacity: 1; min-width: 40px; min-height: 40px; } }
+.conv-pane .msg .meta .msg-del, .conv-pane .msg .meta .msg-more { min-width: 32px; min-height: 32px; padding: .2rem; opacity: 0; }
+.conv-pane .msg .meta .msg-more { margin-left: auto; }
+.conv-pane .msg:hover .msg-del, .conv-pane .msg:focus-within .msg-del, .conv-pane .msg.del-target .msg-del, .conv-pane .msg-del:focus-visible,
+.conv-pane .msg:hover .msg-more, .conv-pane .msg:focus-within .msg-more, .conv-pane .msg-more:focus-visible, .conv-pane .msg-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .conv-pane .msg .meta .msg-del, .conv-pane .msg .meta .msg-more { opacity: 1; min-width: 40px; min-height: 40px; } }
 .msg.del-target { outline: 2px solid var(--danger); outline-offset: 1px; }
 .msgdel-panel { margin: .5rem 1rem; }
+
+/* Task 56: conversation rows (link + "more" button), unread badge, starred bubbles, the context menu and the bulk-delete panel. */
+.conv-row { display: flex; align-items: stretch; }
+.conv-row .conv-item { flex: 1; min-width: 0; -webkit-touch-callout: none; }
+.conv-row .conv-more { align-self: center; margin-right: .35rem; min-width: 36px; min-height: 36px; padding: .2rem; border-color: transparent; background: transparent; }
+@media (hover: none), (pointer: coarse) { .conv-row .conv-more { min-width: 40px; min-height: 40px; } }
+.conv-item.unread .conv-name, .conv-item.unread .conv-time { font-weight: 800; color: var(--fg); }
+.conv-tail { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
+.conv-unread { min-width: 1.35rem; padding: 0 .4rem; border-radius: 999px; background: var(--accent); color: var(--accent-fg, #fff); font-size: .75rem; font-weight: 700; line-height: 1.35rem; text-align: center; }
+.msg-starred { display: inline-flex; color: var(--warn); }
+.msg-starred .icon { width: .95rem; height: .95rem; fill: currentColor; }
+.msg:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.convdel-panel { margin: .5rem; }
+.convdel-panel:focus { outline: none; }
+.ctx-menu { position: fixed; z-index: 60; margin: 0; padding: .25rem; min-width: 12rem; max-width: calc(100vw - 16px); overflow-y: auto; list-style: none;
+  background: var(--card); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .28); }
+.ctx-menu:focus { outline: none; }
+.ctx-item { display: flex; align-items: center; gap: .6rem; min-height: 40px; padding: .45rem .7rem; border-radius: 6px; cursor: pointer; user-select: none; }
+.ctx-item .ctx-label { flex: 1; }
+.ctx-item:hover, .ctx-item:focus { background: var(--bg); outline: none; }
+.ctx-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ctx-item.danger { color: var(--danger); }
+.ctx-item[aria-disabled="true"] { opacity: .5; cursor: default; }
+.ctx-sep { height: 1px; margin: .25rem .35rem; background: var(--line); }
+@media (hover: none), (pointer: coarse) { .ctx-item { min-height: 44px; } }

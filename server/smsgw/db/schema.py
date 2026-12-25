@@ -155,6 +155,28 @@ message_tombstones = Table(
     Index("ix_tombstones_account", "account_id"),
 )
 
+# Task 56: read state is server-side per account + conversation. ``conv_blind`` is the same per-account blind index of the
+# normalised address that messages.address_blind / jobs.to_blind hold. Inbound messages with ts_ms <= read_up_to_ts are read.
+# Cascades with the account.
+conversation_reads = Table(
+    "conversation_reads", metadata,
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), primary_key=True),
+    Column("conv_blind", String(64), primary_key=True),
+    Column("read_up_to_ts", BigInteger, nullable=False),
+    Column("updated_ts", BigInteger, nullable=False),
+)
+
+# Task 56: starred ("saved") entries of the merged stream. ``entry_id`` is a stored message's id or a send job's id. No content.
+# Cascades with the device the entry belongs to and with the account; deleting the entry removes its star.
+message_stars = Table(
+    "message_stars", metadata,
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), primary_key=True),
+    Column("entry_id", _ID, primary_key=True),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), nullable=False),
+    Column("starred_ts", BigInteger, nullable=False),
+    Index("ix_stars_device", "device_id"),
+)
+
 # Synced phone contacts (Task 41). PRIVATE user data: name/numbers are EnvelopeCrypto blobs (aad = row id); the blind
 # index list is a JSON array of per-account HMACs of the numbers. ``sync_id`` marks the snapshot a row last belonged to.
 contacts = Table(

@@ -6,6 +6,7 @@ or a full phone number.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import logging
 import re
 import unicodedata
@@ -37,6 +38,11 @@ _DAY_MS = 86_400_000
 # and the message time is within this window of the job's created_ts.
 OUT_MATCH_WINDOW_MS = 10 * 60 * 1000
 OUT_CANDIDATE_LIMIT = 5000
+# Task 56: the age presets of "delete older than ...", in days (anything else is 422 bad_days); inbound messages older than
+# UNREAD_WINDOW_DAYS never count as unread (a first sync of old history must not flood the list with badges).
+DELETE_DAYS = (7, 30, 90, 180, 365)
+UNREAD_WINDOW_DAYS = 30
+TERMINAL_STATES = ("sent", "delivered", "failed", "expired", "unknown")
 
 
 class MessageError(Exception):
@@ -81,6 +87,7 @@ class PlainMessage:
     segments_failed: int = 0
     failure_reason: Optional[str] = None
     updated_ts: Optional[int] = None
+    starred: bool = False          # Task 56
 
 
 def pair_one_to_one(pairs):
@@ -116,6 +123,7 @@ class MessageService:
     def __init__(self, repos: Repos, crypto, settings, events, doorbell, now: Callable[[], float], *, live=None):
         self._r, self._crypto, self._settings = repos, crypto, settings
         self._events, self._bell, self._now = events, doorbell, now
+        self.on_device_messages_deleted: Optional[Callable[[str, list], None]] = None   # Task 56 hook, see _deleted_keys
         self._live = live          # LiveHub (Task 48): message.new carries ids only, never bodies or numbers
 
     # ---- addresses ----
@@ -306,7 +314,14 @@ class MessageService:
         more = len(merged) > limit
         page = merged[:limit]
         nxt = encode_cursor(page[-1][0], page[-1][1]) if more else None
-        return [self.plain_job(x) if isinstance(x, Job) else self.plain(x) for _, _, x in page], nxt
+        out = [self.plain_job(x) if isinstance(x, Job) else self.plain(x) for _, _, x in page]
+        return self._with_stars(account_id, out), nxt
+
+    def _with_stars(self, account_id: str, items: list[PlainMessage]) -> list[PlainMessage]:
+        if not items:
+            return items
+        starred = self._r.messages.starred_among(account_id, [m.id for m in items])
+        return [dataclasses.replace(m, starred=True) if m.id in starred else m for m in items]
 
     def delete(self, account_id: str, entry_id: str) -> dict:
         """Task 55: deletes one entry of the merged stream (a stored phone message or a gateway job) from the gateway only;
@@ -317,7 +332,8 @@ class MessageService:
             m = self._r.messages.delete_message(account_id, entry_id, int(self._now()))
             if m is None:
                 raise MessageError(404, "not_found")
-            return self._deleted({"id": m.id, "device_id": m.device_id, "kind": "message"}, account_id)
+            return self._deleted({"id": m.id, "device_id": m.device_id, "kind": "message",
+                                  "device_keys": [(m.device_id, m.device_msg_id)]}, account_id)
         j = self._r.jobs.get(entry_id)
         if j is None or j.account_id != account_id:
             raise MessageError(404, "not_found")
@@ -326,15 +342,18 @@ class MessageService:
         except Exception as e:  # noqa: BLE001
             log.error("delete: unreadable job id=%s: %s", j.id, e.__class__.__name__)
             raise MessageError(500, "unreadable") from None
-        hidden = [mid for mid, (jid, _) in self._hidden_pairs(
-            account_id, j.device_id, j.to_blind).items() if jid == j.id]
+        pairs = {mid: m for mid, (jid, m) in self._hidden_pairs(account_id, j.device_id, j.to_blind).items() if jid == j.id}
+        hidden = list(pairs)
         status, _ = self._r.messages.delete_job(account_id, j.id, self._body_blind(account_id, body), hidden,
                                                 int(self._now()))
         if status == "not_found":
             raise MessageError(404, "not_found")
         if status == "not_deletable":
             raise MessageError(409, "not_deletable", "a message that is still being sent cannot be deleted")
-        return self._deleted({"id": j.id, "device_id": j.device_id, "job_id": j.id, "kind": "job"}, account_id)
+        keys = ([(j.device_id, j.matched_device_msg_id)] if j.matched_device_msg_id else []) + [
+            (m.device_id, m.device_msg_id) for m in pairs.values()]
+        return self._deleted({"id": j.id, "device_id": j.device_id, "job_id": j.id, "kind": "job",
+                              "device_keys": keys}, account_id)
 
     def _deleted(self, info: dict, account_id: str) -> dict:
         if self._live is not None:
@@ -342,7 +361,108 @@ class MessageService:
             if info.get("job_id"):
                 payload["job_id"] = info["job_id"]
             self._live.publish(account_id, "message.deleted", payload, info["device_id"])
+        self._deleted_keys(account_id, info.get("device_keys", []))
         return info
+
+    def _deleted_keys(self, account_id: str, keys: list) -> None:
+        """The ONE place that learns which phone-side messages (device_id, device_msg_id) were removed from the gateway, by a
+        single delete or a bulk one. Nothing is sent to the phone today; a later phone-side delete command hooks in through
+        ``on_device_messages_deleted`` (called after the commit, errors are logged and swallowed)."""
+        if keys and self.on_device_messages_deleted is not None:
+            try:
+                self.on_device_messages_deleted(account_id, list(keys))
+            except Exception as e:  # noqa: BLE001
+                log.error("messages: deleted-keys hook failed: %s", e.__class__.__name__)
+
+    # ---- Task 56: read state, bulk delete, stars ----
+    def _event(self, account_id: str, payload: dict, device_id: Optional[str] = None) -> None:
+        if self._live is not None:
+            self._live.publish(account_id, "conversation.updated", payload, device_id)
+
+    def mark_read(self, account_id: str, address: str) -> dict:
+        """Marks every message of the conversation read (the marker moves to now, or to the newest inbound time if that is
+        later). Idempotent; the live event is only sent when something was unread."""
+        blind = self.conversation_blind(account_id, address)
+        floor = int(self._now() * 1000) - UNREAD_WINDOW_DAYS * _DAY_MS
+        had = self._r.messages.unread_counts(account_id, floor, blinds=[blind]).get(blind, 0)
+        up = max(int(self._now() * 1000), self._r.messages.max_inbound_ts(account_id, blind) or 0)
+        self._r.messages.mark_read(account_id, blind, up, int(self._now()))
+        if had:
+            self._event(account_id, {"reason": "read"})
+        return {"unread_cleared": had, "key": blind[:16]}
+
+    def _plan_delete(self, account_id: str, address: str, days: Optional[int]) -> dict:
+        if days is not None and days not in DELETE_DAYS:
+            raise MessageError(422, "bad_days", f"days must be one of {list(DELETE_DAYS)}")
+        blind = self.conversation_blind(account_id, address)
+        cutoff = int(self._now() * 1000) - days * _DAY_MS if days else None
+        starred = self._r.messages.starred_ids(account_id)
+        rows = self._r.messages.conversation_rows(account_id, blind, cutoff)
+        jobs = self._r.messages.conversation_jobs(account_id, blind, cutoff)
+        hidden = self._hidden_pairs(account_id, None, blind)           # SENT-box duplicates: not entries of their own
+        by_job: dict[str, list[str]] = {}
+        for mid, (jid, _) in hidden.items():
+            by_job.setdefault(jid, []).append(mid)
+        kept = skipped = 0
+        msg_ids: list[str] = []
+        for mid, _, _ in rows:
+            if mid in hidden:
+                continue
+            if mid in starred:
+                kept += 1
+            else:
+                msg_ids.append(mid)
+        job_plan = []
+        for j in jobs:
+            if j.state not in TERMINAL_STATES:
+                skipped += 1                                          # queued / leased: never deleted
+            elif j.id in starred:
+                kept += 1
+            else:
+                try:
+                    bb = self._body_blind(account_id, self._crypto.decrypt(j.text_enc, j.id.encode()).decode())
+                except Exception as e:  # noqa: BLE001
+                    log.error("delete: unreadable job id=%s: %s", j.id, e.__class__.__name__)
+                    skipped += 1
+                    continue
+                job_plan.append((j.id, bb, by_job.get(j.id, [])))
+        return {"blind": blind, "msg_ids": msg_ids, "jobs": job_plan, "kept_starred": kept, "skipped_active": skipped}
+
+    def delete_conversation(self, account_id: str, address: str, days: Optional[int] = None, dry_run: bool = False) -> dict:
+        """Deletes the conversation's entries from the gateway only (all of them, or those older than ``days``, one of
+        DELETE_DAYS). Starred entries and queued/leased jobs are kept. ``dry_run`` returns the same counts and changes nothing.
+        Returns {"deleted","kept_starred","skipped_active","dry_run","device_keys","key"}; ``device_keys`` are the
+        (device_id, device_msg_id) pairs of the phone messages removed (empty for a dry run)."""
+        plan = self._plan_delete(account_id, address, days)
+        n = len(plan["msg_ids"]) + len(plan["jobs"])
+        res = {"deleted": n, "kept_starred": plan["kept_starred"], "skipped_active": plan["skipped_active"],
+               "dry_run": dry_run, "device_keys": [], "key": plan["blind"][:16]}
+        if dry_run or n == 0:
+            return res
+        out = self._r.messages.bulk_delete(account_id, plan["msg_ids"], plan["jobs"], int(self._now()))
+        res["deleted"] = out["messages"] + out["jobs"]
+        res["skipped_active"] += out["skipped"]
+        res["device_keys"] = out["keys"]
+        self._event(account_id, {"reason": "deleted"})
+        self._deleted_keys(account_id, out["keys"])
+        return res
+
+    def set_star(self, account_id: str, entry_id: str, starred: bool) -> dict:
+        """Stars / unstars an entry (a stored message or a job of the account); idempotent. 404 for anything else."""
+        m = self._r.messages.get(entry_id)
+        if m is not None and m.account_id == account_id:
+            device_id, kind = m.device_id, "message"
+        else:
+            j = self._r.jobs.get(entry_id)
+            if j is None or j.account_id != account_id:
+                raise MessageError(404, "not_found")
+            device_id, kind = j.device_id, "job"
+        if starred:
+            self._r.messages.star(account_id, entry_id, device_id, int(self._now()))
+        else:
+            self._r.messages.unstar(account_id, entry_id)
+        self._event(account_id, {"reason": "starred", "id": entry_id, "starred": starred}, device_id)
+        return {"id": entry_id, "device_id": device_id, "kind": kind, "starred": starred}
 
     def conversations(self, account_id: str, device_id: Optional[str] = None
                       ) -> tuple[list[dict], bool]:
@@ -360,6 +480,8 @@ class MessageService:
         if any(m.direction == "out" for m, _ in mgroups.values()) or jgroups:
             for mid, m in self._hidden_uploads(account_id, device_id).items():
                 hidden_by.setdefault(m.address_blind, []).append(mid)
+        floor = int(self._now() * 1000) - UNREAD_WINDOW_DAYS * _DAY_MS
+        unread = self._r.messages.unread_counts(account_id, floor, device_id=device_id, blinds=sorted(cand))
         rows = []
         for b in cand:
             latest, n_m = mgroups.get(b, (None, 0))
@@ -375,7 +497,8 @@ class MessageService:
                           job.created_ts * 1000 if job is not None else 0)
             # an address seen on a message wins (it may be a free-form sender id); jobs are always E.164
             addr = self.plain(latest).address if latest is not None else self.plain_job(job).address
-            rows.append((-last_ts, b, {"address": addr, "last_ts_ms": last_ts, "count": n_m + n_j}))
+            rows.append((-last_ts, b, {"address": addr, "last_ts_ms": last_ts, "count": n_m + n_j,
+                                              "unread": unread.get(b, 0)}))
         rows.sort(key=lambda r: r[:2])
         return [r[2] for r in rows[:CONVERSATIONS_LIMIT]], len(rows) > CONVERSATIONS_LIMIT
 
@@ -405,9 +528,9 @@ class MessageService:
                 continue
             if needle in p.body.casefold() or needle in p.address.casefold():
                 if len(out) == SEARCH_MAX_RESULTS:
-                    return out, True, skipped
+                    return self._with_stars(account_id, out), True, skipped
                 out.append(p)
-        return out, truncated or skipped > 0, skipped
+        return self._with_stars(account_id, out), truncated or skipped > 0, skipped
 
     # ---- resync ----
     def push_configured(self) -> bool:

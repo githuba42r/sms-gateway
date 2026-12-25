@@ -47,6 +47,9 @@ def _calls(w):
     return [
         ("DELETE", f"/api/v1/messages/{j}", {"confirm": "delete"}, "/api/v1/messages/<entry_id>"),
         ("DELETE", f"/api/v1/messages/{w.bob_msg}", {"confirm": "delete"}, "/api/v1/messages/<entry_id>"),
+        ("PUT", f"/api/v1/messages/{j}/star", None, "/api/v1/messages/<entry_id>/star"),
+        ("PUT", f"/api/v1/messages/{w.bob_msg}/star", None, "/api/v1/messages/<entry_id>/star"),
+        ("DELETE", f"/api/v1/messages/{w.bob_msg}/star", None, "/api/v1/messages/<entry_id>/star"),
         ("GET", f"/api/v1/messages/{j}", None, "/api/v1/messages/<job_id>"),
         ("POST", f"/api/v1/devices/{d}/resync", {}, "/api/v1/devices/<device_id>/resync"),
         ("POST", f"/api/v1/devices/{d}/probe", {}, "/api/v1/devices/<device_id>/probe"),
@@ -110,6 +113,7 @@ def test_other_accounts_ids_are_refused_and_leak_nothing(world, via):
     assert w.ns.repos.jobs.get(w.bob_job).state == "queued"
     assert w.ns.repos.messages.get(w.bob_msg) is not None
     assert not w.ns.repos.messages.is_tombstoned(w.bob_dev.device_id, "b1")
+    assert w.ns.repos.messages.starred_ids(w.bob.id) == set() and w.ns.repos.messages.starred_ids(w.acct.id) == set()
     assert w.ns.repos.contacts.count_for_device(w.bob_dev.device_id) == 1
     assert w.ns.repos.accounts.get(w.bob.id).default_device_id == w.bob_dev.device_id
     assert w.ns.repos.accounts.get(w.acct.id).default_device_id != w.bob_dev.device_id

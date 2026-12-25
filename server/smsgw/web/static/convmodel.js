@@ -64,7 +64,7 @@
   // Changes whenever anything drawn for the thread changes (ids, job state/segments).
   function signature(entries) {
     var t = T();
-    return entries.map(function (e) { return e.id + ":" + t.signature(e); }).join(",");
+    return entries.map(function (e) { return e.id + ":" + t.signature(e) + (e.starred ? "*" : ""); }).join(",");
   }
 
   // ---- routes ----
@@ -100,7 +100,8 @@
     var name = lookup ? lookup(c.address) : "";
     return { address: c.address, title: name || c.address, subtitle: name ? c.address : "", time: listTime(c.last_ts_ms, now),
              when: c.last_ts_ms ? fullStamp(c.last_ts_ms) : "", count: c.count, countText: c.count + (c.count === 1 ? " message" : " messages"),
-             path: pathFor(c.address) };
+             path: pathFor(c.address), unread: c.unread || 0, unreadText: (c.unread || 0) > 99 ? "99+" : String(c.unread || 0),
+             unreadLabel: (c.unread || 0) + ((c.unread || 0) === 1 ? " unread message" : " unread messages") };
   }
   function convRows(convs, lookup, now) { return (convs || []).map(function (c) { return convRow(c, lookup, now); }); }
 
@@ -129,7 +130,102 @@
     return out;
   }
 
-  var api = { DELETE_TITLE: DELETE_TITLE, DELETE_COPY: DELETE_COPY, DELETED_FLASH: DELETED_FLASH, deleteRequest: deleteRequest,
+  // ---- unread (Task 56): read state is server-side; the list carries `unread` (inbound messages newer than the read marker) ----
+  function unreadOf(convs, address) {
+    for (var i = 0; i < (convs || []).length; i++) { if (convs[i].address === address) { return convs[i].unread || 0; } }
+    return 0;
+  }
+  // Opening a conversation (or a message arriving in the open one) marks it read: true while the list still shows unread for it.
+  function needsRead(convs, address) { return !!address && unreadOf(convs, address) > 0; }
+  // The list with `address` shown as read (a new array; the same one when nothing changed).
+  function withRead(convs, address) {
+    var hit = false, out = (convs || []).map(function (c) {
+      if (c.address !== address || !c.unread) { return c; }
+      hit = true;
+      return Object.assign({}, c, { unread: 0 });
+    });
+    return hit ? out : convs;
+  }
+  function readRequest(address) { return { method: "POST", path: "/api/v1/conversations/read", body: { address: address } }; }
+
+  // ---- context menus (Task 56) ----
+  // The age presets of "delete older than"; the server accepts exactly these `days` (anything else is 422 bad_days).
+  var PRESETS = [{ days: 7, label: "7 days" }, { days: 30, label: "30 days" }, { days: 90, label: "3 months" },
+                 { days: 180, label: "6 months" }, { days: 365, label: "1 year" }];
+  var DIRECT_PRESETS = 3;                      // the first three sit in the menu itself, the longer ones under "Delete older than..."
+  function olderItem(p) { return { id: "older:" + p.days, label: "Delete older than " + p.label, icon: "trash", danger: true }; }
+  function convMenuItems(c) {
+    return [
+      { id: "read", label: "Mark all read", icon: "circle-check", disabled: !(c && c.unread > 0) },
+      { id: "delete-all", label: "Delete all", icon: "trash", danger: true }
+    ].concat(PRESETS.slice(0, DIRECT_PRESETS).map(olderItem), [
+      { id: "older-more", label: "Delete older than...", icon: "trash", danger: true, submenu: PRESETS.slice(DIRECT_PRESETS).map(olderItem) }]);
+  }
+  function msgMenuItems(entry) {
+    var on = !!(entry && entry.starred);
+    return [{ id: "star", label: on ? "Remove star" : "Star", icon: "star" }, { id: "delete", label: "Delete", icon: "trash", danger: true }];
+  }
+  function presetLabel(days) {
+    for (var i = 0; i < PRESETS.length; i++) { if (PRESETS[i].days === days) { return PRESETS[i].label; } }
+    return days + " days";
+  }
+  // An item id of the conversation menu -> what it does.
+  function parseAction(id) {
+    if (id === "read") { return { type: "read" }; }
+    if (id === "delete-all") { return { type: "delete", scope: "all", days: null }; }
+    var m = /^older:(\d+)$/.exec(id || "");
+    if (m && PRESETS.some(function (p) { return p.days === +m[1]; })) { return { type: "delete", scope: "older_than_days", days: +m[1] }; }
+    return null;
+  }
+
+  // Bulk delete of a conversation: always a dry run first (the counts), then the real call with confirm.
+  var BULK_NOTE = "They are removed from the gateway and this web app. The copy on your phone is not deleted.";
+  function bulkRequest(address, action, dry) {
+    var b = { address: address, scope: action.scope, dry_run: !!dry };
+    if (action.scope === "older_than_days") { b.days = action.days; }
+    if (!dry) { b.confirm = "delete"; }
+    return { method: "POST", path: "/api/v1/conversations/delete", body: b };
+  }
+  function bulkTitle(action) {
+    return action.scope === "all" ? "Delete all messages?" : "Delete messages older than " + presetLabel(action.days) + "?";
+  }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
+  function keptText(c) {
+    var s = "";
+    if (c.kept_starred) { s += ", " + c.kept_starred + " starred " + (c.kept_starred === 1 ? "message" : "messages") + " kept"; }
+    if (c.skipped_active) { s += ", " + plural(c.skipped_active, "message still being sent is", "messages still being sent are") + " skipped"; }
+    return s;
+  }
+  // The text of the confirm panel from the dry-run counts {deleted, kept_starred, skipped_active}.
+  function bulkCopy(name, c) {
+    var who = name ? " with " + name : "";
+    if (!c.deleted) {
+      return "Nothing to delete in the conversation" + who + (c.kept_starred || c.skipped_active ? keptText(c).replace(/^, /, " (") + ")" : "") + ".";
+    }
+    return plural(c.deleted, "message", "messages") + " will be deleted from the conversation" + who + keptText(c) + ". " + BULK_NOTE;
+  }
+  function bulkDone(c) {
+    return "Deleted " + plural(c.deleted, "message", "messages") + " from the gateway" +
+      (c.kept_starred ? "; " + c.kept_starred + " starred kept" : "") + ". The copy on your phone was not deleted.";
+  }
+
+  // ---- stars ----
+  function starRequest(id, on) { return { method: on ? "PUT" : "DELETE", path: "/api/v1/messages/" + encodeURIComponent(id) + "/star" }; }
+  function setStarred(entries, id, on) {
+    var hit = false, out = entries.map(function (e) {
+      if (e.id !== id || !!e.starred === !!on) { return e; }
+      hit = true;
+      return Object.assign({}, e, { starred: !!on });
+    });
+    return hit ? out : entries;
+  }
+  var DELETE_COPY_STARRED = "This message is starred. " + DELETE_COPY;
+  function deleteCopy(entry) { return entry && entry.starred ? DELETE_COPY_STARRED : DELETE_COPY; }
+
+  var api = { unreadOf: unreadOf, needsRead: needsRead, withRead: withRead, readRequest: readRequest, PRESETS: PRESETS,
+              convMenuItems: convMenuItems, msgMenuItems: msgMenuItems, parseAction: parseAction, bulkRequest: bulkRequest, bulkTitle: bulkTitle,
+              bulkCopy: bulkCopy, bulkDone: bulkDone, BULK_NOTE: BULK_NOTE, starRequest: starRequest, setStarred: setStarred, deleteCopy: deleteCopy,
+              DELETE_COPY_STARRED: DELETE_COPY_STARRED, DELETE_TITLE: DELETE_TITLE, DELETE_COPY: DELETE_COPY, DELETED_FLASH: DELETED_FLASH, deleteRequest: deleteRequest,
               removeEntry: removeEntry, afterDelete: afterDelete, timeOfDay: timeOfDay, fullStamp: fullStamp, dayLabel: dayLabel, dayKey: dayKey, listTime: listTime, groupByDay: groupByDay,
               merge: merge, signature: signature, pathFor: pathFor, numberFromPath: numberFromPath, nameIndex: nameIndex, convRow: convRow,
               convRows: convRows, NARROW_QUERY: NARROW_QUERY, PAGE: PAGE };

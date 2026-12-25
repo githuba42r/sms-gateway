@@ -23,8 +23,13 @@ def thread(client, token, conv="0412345678", **q):
     return r.get_json()
 
 
-def convs(client, token):
-    return client.get("/api/v1/conversations", headers=auth(token)).get_json()
+def convs(client, token, unread=False):
+    """The conversation list without the Task 56 `unread` counts (tests/live/test_conversation_menu.py covers those)."""
+    j = client.get("/api/v1/conversations", headers=auth(token)).get_json()
+    if not unread:
+        for c in j["conversations"]:
+            c.pop("unread", None)
+    return j
 
 
 def send(jobs, account, device, text="hello", to="0412345678", at=None):

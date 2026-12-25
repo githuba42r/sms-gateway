@@ -20,3 +20,7 @@ Admin "Remove device" (type the name) also rings `unpair` first and then deletes
 
 Deleting a single message (`DELETE /api/v1/messages/{entry_id}`) is server-side only; the phone's own SMS copy stays. Its tombstone is
 removed with the device (FK cascade) and with the account, like the messages themselves.
+
+Bulk deletes (`POST /api/v1/conversations/delete`) are server-side only as well and leave the same tombstones. Stars
+(`message_stars`, Task 56) cascade with the device they belong to and with the account; read markers (`conversation_reads`, a blind
+index and a time, no content) cascade with the account only: they are per conversation, not per device, so removing a device leaves them.

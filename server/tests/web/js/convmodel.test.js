@@ -102,3 +102,82 @@ test("afterDelete: count down, last time follows the newest left, emptied conver
   assert.strictEqual(M.afterDelete(convs, "+2", [], true).length, 2);
   assert.strictEqual(convs[0].count, 2);                      // input untouched
 });
+
+// ---- Task 56: unread, menus, bulk delete copy, stars ----
+test("conversation rows carry the unread count, its text and the spoken label", () => {
+  const r = M.convRow({ address: "+614", last_ts_ms: NOW, count: 5, unread: 3 }, null, NOW);
+  assert.deepStrictEqual([r.unread, r.unreadText, r.unreadLabel], [3, "3", "3 unread messages"]);
+  assert.strictEqual(M.convRow({ address: "+614", last_ts_ms: NOW, count: 5, unread: 1 }, null, NOW).unreadLabel, "1 unread message");
+  assert.strictEqual(M.convRow({ address: "+614", last_ts_ms: NOW, count: 5, unread: 250 }, null, NOW).unreadText, "99+");
+  assert.strictEqual(M.convRow({ address: "+614", last_ts_ms: NOW, count: 5 }, null, NOW).unread, 0);
+});
+
+test("needsRead / withRead", () => {
+  const convs = [{ address: "a", unread: 2 }, { address: "b", unread: 0 }];
+  assert.ok(M.needsRead(convs, "a")); assert.ok(!M.needsRead(convs, "b")); assert.ok(!M.needsRead(convs, "")); assert.ok(!M.needsRead(convs, "zz"));
+  const out = M.withRead(convs, "a");
+  assert.strictEqual(out[0].unread, 0); assert.strictEqual(convs[0].unread, 2);
+  assert.strictEqual(M.withRead(convs, "b"), convs);
+  assert.deepStrictEqual(M.readRequest("+614"), { method: "POST", path: "/api/v1/conversations/read", body: { address: "+614" } });
+});
+
+test("conversation menu: mark read (disabled with nothing unread), delete all, three presets, then the submenu", () => {
+  const ids = (c) => M.convMenuItems(c).map((i) => i.id);
+  assert.deepStrictEqual(ids({ unread: 1 }), ["read", "delete-all", "older:7", "older:30", "older:90", "older-more"]);
+  const items = M.convMenuItems({ unread: 0 });
+  assert.strictEqual(items[0].disabled, true);
+  assert.strictEqual(M.convMenuItems({ unread: 2 })[0].disabled, false);
+  assert.deepStrictEqual(items.slice(1, 5).map((i) => i.label), ["Delete all", "Delete older than 7 days", "Delete older than 30 days", "Delete older than 3 months"]);
+  const sub = items[5];
+  assert.strictEqual(sub.label, "Delete older than...");
+  assert.deepStrictEqual(sub.submenu.map((i) => [i.id, i.label]), [["older:180", "Delete older than 6 months"], ["older:365", "Delete older than 1 year"]]);
+});
+
+test("every preset parses to the days the server accepts; nothing else does", () => {
+  assert.deepStrictEqual(M.PRESETS.map((p) => p.days), [7, 30, 90, 180, 365]);
+  assert.deepStrictEqual(M.parseAction("older:90"), { type: "delete", scope: "older_than_days", days: 90 });
+  assert.deepStrictEqual(M.parseAction("delete-all"), { type: "delete", scope: "all", days: null });
+  assert.deepStrictEqual(M.parseAction("read"), { type: "read" });
+  ["older:8", "older:0", "older:", "x", "", null].forEach((x) => assert.strictEqual(M.parseAction(x), null));
+});
+
+test("message menu: Star / Remove star, then Delete", () => {
+  assert.deepStrictEqual(M.msgMenuItems({ starred: false }).map((i) => i.label), ["Star", "Delete"]);
+  assert.deepStrictEqual(M.msgMenuItems({ starred: true }).map((i) => i.label), ["Remove star", "Delete"]);
+});
+
+test("bulk delete: dry run first (no confirm), the real call confirms", () => {
+  const act = M.parseAction("older:30");
+  assert.deepStrictEqual(M.bulkRequest("+614", act, true).body, { address: "+614", scope: "older_than_days", dry_run: true, days: 30 });
+  assert.deepStrictEqual(M.bulkRequest("+614", act, false).body, { address: "+614", scope: "older_than_days", dry_run: false, days: 30, confirm: "delete" });
+  const all = M.bulkRequest("+614", M.parseAction("delete-all"), false);
+  assert.deepStrictEqual(all.body, { address: "+614", scope: "all", dry_run: false, confirm: "delete" });
+  assert.strictEqual(all.method, "POST");
+});
+
+test("bulk copy: counts first, starred kept, the phone's copy is not deleted", () => {
+  const t = M.bulkCopy("Ann Lee", { deleted: 12, kept_starred: 2, skipped_active: 0 });
+  assert.match(t, /^12 messages will be deleted from the conversation with Ann Lee, 2 starred messages kept\./);
+  assert.match(t, /removed from the gateway and this web app\. The copy on your phone is not deleted\.$/);
+  assert.match(M.bulkCopy("", { deleted: 1, kept_starred: 1, skipped_active: 0 }), /^1 message will be deleted from the conversation, 1 starred message kept\./);
+  assert.match(M.bulkCopy("X", { deleted: 3, kept_starred: 0, skipped_active: 1 }), /1 message still being sent is skipped/);
+  assert.strictEqual(M.bulkCopy("Ann", { deleted: 0, kept_starred: 2, skipped_active: 0 }), "Nothing to delete in the conversation with Ann (2 starred messages kept).");
+  assert.strictEqual(M.bulkCopy("", { deleted: 0, kept_starred: 0, skipped_active: 0 }), "Nothing to delete in the conversation.");
+  assert.strictEqual(M.bulkTitle(M.parseAction("delete-all")), "Delete all messages?");
+  assert.strictEqual(M.bulkTitle(M.parseAction("older:180")), "Delete messages older than 6 months?");
+  assert.match(M.bulkDone({ deleted: 5, kept_starred: 1 }), /^Deleted 5 messages from the gateway; 1 starred kept\. The copy on your phone was not deleted\.$/);
+});
+
+test("stars: request, local toggle, signature, delete copy says so", () => {
+  assert.deepStrictEqual(M.starRequest("a b", true), { method: "PUT", path: "/api/v1/messages/a%20b/star" });
+  assert.strictEqual(M.starRequest("x", false).method, "DELETE");
+  const es = [msg("a", 1), msg("b", 2)];
+  const on = M.setStarred(es, "a", true);
+  assert.ok(on[0].starred && !es[0].starred);
+  assert.strictEqual(M.setStarred(on, "a", true), on);
+  assert.strictEqual(M.setStarred(es, "zz", true), es);
+  assert.notStrictEqual(M.signature(es), M.signature(on));
+  assert.strictEqual(M.deleteCopy({ starred: false }), M.DELETE_COPY);
+  assert.ok(M.deleteCopy({ starred: true }).startsWith("This message is starred. "));
+  assert.ok(M.deleteCopy({ starred: true }).endsWith(M.DELETE_COPY));
+});

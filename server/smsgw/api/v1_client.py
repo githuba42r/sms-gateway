@@ -7,7 +7,7 @@ from flask import Blueprint, Response, g, jsonify, request
 
 from ..devices import DeviceError, DeviceService
 from ..jobs import JobError, JobService
-from ..messages import MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
+from ..messages import DELETE_DAYS, MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..ratelimit import rate_limit
 from ..tokens import TokenService
 from ..webhooks import WebhookError, WebhookService
@@ -83,7 +83,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
         return g.api_token.device_id
 
     def _pub(m):
-        d = {"id": m.id, "device_id": m.device_id, "direction": m.direction,
+        d = {"id": m.id, "device_id": m.device_id, "direction": m.direction, "starred": m.starred,
              "address": m.address, "body": m.body,
              "sim_subscription_id": m.sim_subscription_id, "ts_ms": m.ts_ms}
         if m.job_id is not None:        # a gateway-sent job shown as an outbound entry (Task 53)
@@ -127,6 +127,72 @@ def make_client_blueprint(services: Services, jobs: JobService,
             return jsonify(error=e.code, detail=e.detail), e.status
         services.audit.record(g.account.id, "message.delete", info["kind"], info["id"], f"device={info['device_id']}")
         return jsonify(ok=True)
+
+    def _session_only():
+        if g.auth_via != "session":
+            abort_json(403, "session_required")
+
+    @bp.put("/api/v1/messages/<entry_id>/star")
+    @bp.delete("/api/v1/messages/<entry_id>/star", endpoint="unstar_message")
+    def star_message(entry_id):
+        """Task 56: star / unstar one entry (idempotent). Browser session only."""
+        _session_only()
+        rate_limit(services, f"msgstar:acct:{g.account.id}", 120, 60)
+        on = request.method == "PUT"
+        try:
+            info = messages.set_star(g.account.id, entry_id, on)
+        except MessageError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        services.audit.record(g.account.id, "message.star" if on else "message.unstar", info["kind"], info["id"],
+                              f"device={info['device_id']}")
+        return jsonify(ok=True, starred=on)
+
+    def _address(b):
+        a = b.get("address") if isinstance(b, dict) else None
+        if not isinstance(a, str) or not a.strip():
+            abort_json(400, "bad_address")
+        return a
+
+    @bp.post("/api/v1/conversations/read")
+    def conversation_read():
+        """Task 56: marks the conversation read (server-side per account). Browser session only."""
+        _session_only()
+        rate_limit(services, f"convread:acct:{g.account.id}", 120, 60)
+        try:
+            info = messages.mark_read(g.account.id, _address(request.get_json(silent=True)))
+        except MessageError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        return jsonify(ok=True, unread=0)
+
+    @bp.post("/api/v1/conversations/delete")
+    def conversation_delete():
+        """Task 56: bulk delete from the gateway only (never from the phone); starred entries are kept. Browser session only."""
+        _session_only()
+        rate_limit(services, f"convdel:acct:{g.account.id}", 30, 60)
+        b = request.get_json(silent=True)
+        addr = _address(b)
+        scope = b.get("scope")
+        if scope not in ("all", "older_than_days"):
+            return jsonify(error="bad_scope", detail='scope is "all" or "older_than_days"'), 422
+        days = None
+        if scope == "older_than_days":
+            days = b.get("days")
+            if isinstance(days, bool) or not isinstance(days, int) or days not in DELETE_DAYS:
+                return jsonify(error="bad_days", detail=f"days must be one of {list(DELETE_DAYS)}"), 422
+        dry = b.get("dry_run", False)
+        if not isinstance(dry, bool):
+            return jsonify(error="bad_dry_run"), 422
+        if not dry and b.get("confirm") != "delete":
+            return jsonify(error="confirmation_required", detail='send {"confirm": "delete"} to confirm'), 422
+        try:
+            res = messages.delete_conversation(g.account.id, addr, days, dry)
+        except MessageError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        if not dry:
+            services.audit.record(g.account.id, "conversation.delete", "conversation", res["key"],
+                                  f"scope={scope} days={days} deleted={res['deleted']} kept_starred={res['kept_starred']}")
+        return jsonify(ok=True, dry_run=dry, deleted=res["deleted"], kept_starred=res["kept_starred"],
+                       skipped_active=res["skipped_active"])
 
     @bp.get("/api/v1/conversations")
     def conversations():

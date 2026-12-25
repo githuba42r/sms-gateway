@@ -60,3 +60,29 @@ def test_page_script_is_dom_glue_only(user_client):
     code = "\n".join(l for l in js.splitlines() if not l.lstrip().startswith("//"))
     assert not re.search(r"innerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|createElement\(\s*[\"']button", code)
     assert "order=desc" in js and "pushState" in js and "popstate" in js
+
+
+# ---- Task 56: context menus, unread, stars ----
+def test_bulk_delete_panel_and_menu_scripts_are_on_the_page(user_client):
+    html = get(user_client, "/conversations")
+    assert 'id="convdel-panel"' in html and 'role="alertdialog"' in html and 'aria-label="Yes, delete these messages"' in html
+    assert 'aria-label="Cancel, keep the messages"' in html
+    order = [html.index(f"/{n}.js") for n in ("convmodel", "menumodel", "menu", "conversations")]
+    assert order == sorted(order)
+    assert not lint_html(html, "/conversations")
+
+
+def test_menu_scripts_are_csp_safe_and_use_menu_roles():
+    for name in ("menu.js", "menumodel.js"):
+        code = "\n".join(l for l in (STATIC / name).read_text().splitlines() if not l.lstrip().startswith("//"))
+        assert not re.search(r"innerHTML|insertAdjacentHTML|localStorage|sessionStorage|console\.|createElement\(\s*[\"']button|setAttribute\(\s*[\"']style|cssText", code), name
+    js = (STATIC / "menu.js").read_text()
+    for needle in ('role: "menu"', 'role: "menuitem"', "ArrowDown", "Escape", "contextmenu", "isOpenKey", "longPress", "pointerdown"):
+        assert needle in js, needle
+
+
+def test_conversation_page_wires_menus_unread_and_stars():
+    js = (STATIC / "conversations.js").read_text()
+    for needle in ('"conversation.updated"', "Menu.delegate(listEl", "Menu.delegate(threadEl", "/api/v1/conversations/read".split("/")[-1],
+                   "M.bulkRequest(address, act, true)", "toggleStar", '"more"'):
+        assert needle in js, needle

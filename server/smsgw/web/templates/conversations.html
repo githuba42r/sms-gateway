@@ -12,6 +12,15 @@
 <h1 class="visually-hidden">Conversations</h1>
 <div class="convs" id="convs" data-view="list">
   <section class="card conv-list" aria-label="Conversations">
+    {# Task 56: confirm panel of a bulk delete from the list's context menu (counts come from a dry run; static/conversations.js) #}
+    <div class="reset-panel convdel-panel" id="convdel-panel" role="alertdialog" aria-labelledby="convdel-title" aria-describedby="convdel-text" tabindex="-1" hidden>
+      <h3 id="convdel-title">Delete messages?</h3>
+      <p id="convdel-text"></p>
+      <div class="actions">
+        {{ icon_button("convdel-confirm", "trash", "Yes, delete these messages", kind="danger-solid") }}
+        {{ icon_button("convdel-cancel", "x", "Cancel, keep the messages") }}
+      </div>
+    </div>
     <ul id="conversations" class="plain conv-items"></ul>
     <p id="conv-empty" class="muted" hidden>No conversations yet. Send a text from <a href="/">Messages</a> to start one.</p>
   </section>
@@ -57,4 +66,6 @@
 <script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='threadmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='convmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='menumodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='menu.js') }}"></script>
 <script src="{{ url_for('web.static', filename='conversations.js') }}"></script>{% endblock %}
