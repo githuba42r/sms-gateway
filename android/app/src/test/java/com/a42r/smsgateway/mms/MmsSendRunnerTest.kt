@@ -205,9 +205,9 @@ class MmsSendRunnerTest {
     }
 
     @Test fun theNextMmsWaitsForTheResultOfTheOneInFlight() = kotlinx.coroutines.runBlocking {     // real time: the callback comes from another thread
-        val order = mutableListOf<String>()
+        val order = java.util.Collections.synchronizedList(mutableListOf<String>())
         val slow = MmsSendRunner(api, gw, ledger, limiter, settings, files, bus, null, { "T" }, resultWaitMs = 10_000)
-        gw.onSend = { id, _ -> order += "send-$id"; if (id == "a") kotlin.concurrent.thread { Thread.sleep(100); handler.onResult("a", -1, null); order += "result-a" } }
+        gw.onSend = { id, _ -> order += "send-$id"; if (id == "a") kotlin.concurrent.thread { Thread.sleep(100); order += "result-a"; handler.onResult("a", -1, null) } }
         slow.send(mmsJob("a")); order += "next"; slow.send(mmsJob("b"))
         assertEquals(listOf("send-a", "result-a", "next", "send-b"), order)
     }
