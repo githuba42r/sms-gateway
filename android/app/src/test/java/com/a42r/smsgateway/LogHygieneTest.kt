@@ -52,4 +52,18 @@ class LogHygieneTest {
             }
         }
     }
+
+    /** MMS: text, subjects, attachment names, addresses, keys and bytes never reach logcat; log lines carry counts and codes only. */
+    @Test fun mmsCodeLogsOnlyCountsAndCodes() {
+        val bad = Regex("(?i)(address|body|sender|subject|\\.key\\b|\\bkeys?\\b|text|\\bname\\b|\\.to\\b|bytes|pdu|attachment|part|\\$\\{?it\\b|\\$\\{?m\\b|\\$\\{?row|\\$\\{?item|\\$\\{?p\\b)")
+        val files = File(root, "mms").listFiles { f -> f.extension == "kt" }!!.toList() + File(root, "work/MmsWorkers.kt")
+        assertTrue(files.size >= 12)
+        for (f in files) {
+            val src = f.readText()
+            assertTrue("${f.name} must not print", !Regex("println|printStackTrace|Timber").containsMatchIn(src))
+            src.lines().filter { Regex("\\bLog\\.[a-z]\\(").containsMatchIn(it) }.forEach {
+                assertTrue("${f.name} logs: $it", !bad.containsMatchIn(it.substringAfter("(")))
+            }
+        }
+    }
 }

@@ -162,6 +162,70 @@ object WorkScheduler {
         wm.cancelUniqueWork(WorkNames.HISTORY_SYNC); wm.cancelUniqueWork(WorkNames.HISTORY_SYNC_RETRY)
     }
 
+    // ---- MMS (docs/superpowers/specs/2026-12-25-mms-design.md) ----
+
+    private fun mmsScan(name: String, policy: ExistingWorkPolicy, delayS: Long, context: Context, attempt: Int = 0) {
+        // No network constraint: a scan only reads the phone's own storage and queues the message, so it is never lost while offline.
+        val req = OneTimeWorkRequestBuilder<MmsScanWorker>().setInitialDelay(delayS, TimeUnit.SECONDS)
+            .setInputData(androidx.work.workDataOf(MmsScanWorker.KEY_ATTEMPT to attempt))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(name, policy, req)
+    }
+
+    /** Unique `mms-scan` now; KEEP dedupes against one that is queued or running (a run in progress reads the provider afresh anyway). */
+    fun enqueueMmsScan(context: Context) = mmsScan(WorkNames.MMS_SCAN, ExistingWorkPolicy.KEEP, 0, context)
+
+    /** The ContentObserver's debounced run: REPLACE restarts the short delay with every change. */
+    fun enqueueMmsScanDebounced(context: Context, delayS: Long) = mmsScan(WorkNames.MMS_SCAN_OBSERVER, ExistingWorkPolicy.REPLACE, delayS, context)
+
+    /** After a WAP push: one scan after each delay, replacing the ladder of an earlier push. */
+    fun enqueueMmsScanLadder(context: Context, delaysS: List<Long>) =
+        delaysS.forEachIndexed { i, d -> mmsScan(WorkNames.mmsLadder(i), ExistingWorkPolicy.REPLACE, d, context) }
+
+    /** An MMS notification is still waiting for the default app's download: look again after [delayS]. */
+    fun enqueueMmsScanWaiting(context: Context, attempt: Int, delayS: Long) = mmsScan(WorkNames.MMS_SCAN_WAITING, ExistingWorkPolicy.REPLACE, delayS, context, attempt)
+
+    /** Unique `mms-upload`, the same append-one-follow-up policy as the SMS upload; expedited when quota allows. */
+    fun enqueueMmsUpload(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        var failed = false
+        val states = try { wm.getWorkInfosForUniqueWork(WorkNames.MMS_UPLOAD).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
+        val req = OneTimeWorkRequestBuilder<MmsUploadWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        wm.enqueueUniqueWork(WorkNames.MMS_UPLOAD, ReportPolicy.choose(states, failed), req)
+    }
+
+    /** After a 429: a delayed run once the server's Retry-After has passed. */
+    fun enqueueMmsUploadRetry(context: Context, afterS: Long) {
+        val req = OneTimeWorkRequestBuilder<MmsUploadWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WorkNames.MMS_UPLOAD_RETRY, ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** The attachments of older messages: runs under the UNMETERED constraint (Wi-Fi), KEEP so it is queued at most once. */
+    fun enqueueMmsUploadUnmetered(context: Context) {
+        val req = OneTimeWorkRequestBuilder<MmsUploadWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+            .setInputData(androidx.work.workDataOf(MmsUploadWorker.KEY_UNMETERED to true))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WorkNames.MMS_UPLOAD_WIFI, ExistingWorkPolicy.KEEP, req)
+    }
+
+    /** Unique `mms-history` (not expedited: it can be long). [replace]: a new user request; otherwise KEEP. */
+    fun enqueueMmsHistory(context: Context, request: com.a42r.smsgateway.sms.HistoryRequest, replace: Boolean, delayS: Long = 0) {
+        val req = OneTimeWorkRequestBuilder<MmsHistoryWorker>()
+            .setInputData(androidx.work.workDataOf(HistorySyncWorker.KEY_REQUEST to request.wire)).setConstraints(connected)
+            .setInitialDelay(delayS, TimeUnit.SECONDS).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(if (delayS > 0) WorkNames.MMS_HISTORY_RETRY else WorkNames.MMS_HISTORY,
+            if (replace || delayS > 0) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req)
+    }
+
+    fun cancelMmsHistory(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(WorkNames.MMS_HISTORY); wm.cancelUniqueWork(WorkNames.MMS_HISTORY_RETRY)
+    }
+
     /** Unpair / device removed / re-pair: no queued work may talk to the old server. Every unique name the app uses. */
     fun cancelAll(context: Context) {
         val wm = WorkManager.getInstance(context)
@@ -175,12 +239,23 @@ object WorkNames {
     const val UPLOAD_INBOUND_RETRY = "upload-inbound-retry"
     const val HISTORY_SYNC = "history-sync"
     const val HISTORY_SYNC_RETRY = "history-sync-retry"
+    const val MMS_SCAN = "mms-scan"
+    const val MMS_SCAN_OBSERVER = "mms-scan-observer"
+    const val MMS_SCAN_WAITING = "mms-scan-waiting"
+    const val MMS_UPLOAD = "mms-upload"
+    const val MMS_UPLOAD_RETRY = "mms-upload-retry"
+    const val MMS_UPLOAD_WIFI = "mms-upload-wifi"
+    const val MMS_HISTORY = "mms-history"
+    const val MMS_HISTORY_RETRY = "mms-history-retry"
+    const val MMS_LADDER_RUNGS = 5
+    fun mmsLadder(i: Int) = "mms-scan-r$i"
     val all: List<String> = listOf(
         WorkScheduler.SEND, WorkScheduler.REPORT, WorkScheduler.TOKEN_SYNC,
         WorkScheduler.HEARTBEAT, WorkScheduler.HEARTBEAT_NOW, WorkScheduler.HEARTBEAT_RETRY,
         ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME, ContactsWorkSpec.OBSERVER_NAME,
         UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY,
-    )
+        MMS_SCAN, MMS_SCAN_OBSERVER, MMS_SCAN_WAITING, MMS_UPLOAD, MMS_UPLOAD_RETRY, MMS_UPLOAD_WIFI, MMS_HISTORY, MMS_HISTORY_RETRY,
+    ) + (0 until MMS_LADDER_RUNGS).map { mmsLadder(it) }
 }
 
 /**

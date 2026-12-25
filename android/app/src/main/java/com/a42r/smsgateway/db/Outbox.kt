@@ -37,6 +37,44 @@ data class LedgerEntity(
     val updatedMs: Long,
 )
 
+/**
+ * One received (or history) MMS waiting for the server's acknowledgement (docs/superpowers/specs/2026-12-25-mms-design.md 6). Holds MESSAGE
+ * CONTENT (text, subject, sender, participants, attachment names): it exists only until the server has the metadata and every part it
+ * asked for, and is never logged. It stores NO attachment bytes: [partsJson] only names the provider part ids, and the bytes are
+ * streamed from the telephony provider at upload time. [live] = received now (parts go on any network); false = history (Wi-Fi only by default).
+ * Shares `inbound_ledger` with the SMS outbox (the `mms-` key prefix keeps the key spaces apart).
+ */
+@Entity(tableName = "mms_outbox", indices = [Index("tsMs")])
+data class MmsOutboxEntity(
+    @PrimaryKey val key: String,
+    val deviceId: String,
+    val direction: String,
+    val address: String,
+    val participantsJson: String,
+    val subject: String?,
+    val body: String,
+    val subId: Int?,
+    val tsMs: Long,
+    val mmsMessageId: String?,
+    val providerId: Long,
+    val partsJson: String,
+    val live: Boolean,
+    val enqueuedMs: Long,
+)
+
+@Dao
+interface MmsDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) fun insertMms(row: MmsOutboxEntity): Long
+    @Query("SELECT * FROM mms_outbox WHERE deviceId = :deviceId ORDER BY tsMs ASC, enqueuedMs ASC, `key` ASC LIMIT :limit")
+    fun oldestMms(deviceId: String, limit: Int): List<MmsOutboxEntity>
+    @Query("SELECT `key` FROM mms_outbox ORDER BY tsMs ASC, enqueuedMs ASC, `key` ASC LIMIT :n") fun oldestMmsKeys(n: Int): List<String>
+    @Query("DELETE FROM mms_outbox WHERE `key` IN (:keys)") fun deleteMms(keys: List<String>)
+    @Query("DELETE FROM mms_outbox WHERE deviceId != :deviceId") fun deleteMmsOtherDevices(deviceId: String): Int
+    @Query("SELECT COUNT(*) FROM mms_outbox") fun mmsCount(): Int
+    @Query("SELECT COUNT(*) FROM mms_outbox WHERE live = 0") fun mmsHistoryCount(): Int
+    @Query("DELETE FROM mms_outbox") fun clearMms()
+}
+
 /** Blocking DAO: callers run on a background thread (receiver executor, workers, Dispatchers.IO). Faked 1:1 in tests. */
 @Dao
 interface OutboxDao {
@@ -65,7 +103,7 @@ interface OutboxDao {
 
 /**
  * The app's only Room database (`gw_inbound.db`, app-private, excluded from every backup and device transfer by
- * res/xml/backup_rules.xml + data_extraction_rules.xml). Version 1: a later schema change must add a Migration (no destructive
+ * res/xml/backup_rules.xml + data_extraction_rules.xml). Version 2 (1 added the MMS outbox via [MIGRATION_1_2]): a later schema change must add a Migration (no destructive
  * fallback, so pending messages are never silently thrown away by an upgrade) and a MigrationTestHelper test from the exported
  * app/schemas/<this class>/1.json (see androidTest GatewayDbMigrationTest). A missing migration would make Room throw when the
  * SMS receiver opens the database, and that SMS would only reach the server through a history upload.
@@ -74,11 +112,22 @@ interface OutboxDao {
  * the WAL), and [checkpoint] runs after acknowledgements so the zeroed pages replace the old ones in the main file and the WAL is
  * truncated.
  */
-@Database(entities = [OutboxEntity::class, LedgerEntity::class], version = 1, exportSchema = true)
+@Database(entities = [OutboxEntity::class, LedgerEntity::class, MmsOutboxEntity::class], version = 2, exportSchema = true)
 abstract class GatewayDb : RoomDatabase() {
     abstract fun outbox(): OutboxDao
+    abstract fun mms(): MmsDao
     companion object {
         const val NAME = "gw_inbound.db"
+
+        /** 1 -> 2: the MMS outbox (a new table; the SMS outbox, its ledger and every pending message are untouched). */
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `mms_outbox` (`key` TEXT NOT NULL, `deviceId` TEXT NOT NULL, `direction` TEXT NOT NULL, `address` TEXT NOT NULL, " +
+                    "`participantsJson` TEXT NOT NULL, `subject` TEXT, `body` TEXT NOT NULL, `subId` INTEGER, `tsMs` INTEGER NOT NULL, `mmsMessageId` TEXT, " +
+                    "`providerId` INTEGER NOT NULL, `partsJson` TEXT NOT NULL, `live` INTEGER NOT NULL, `enqueuedMs` INTEGER NOT NULL, PRIMARY KEY(`key`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_mms_outbox_tsMs` ON `mms_outbox` (`tsMs`)")
+            }
+        }
 
         val callback = object : Callback() {
             override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {

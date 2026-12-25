@@ -22,4 +22,8 @@ interface GatewayEntryPoint {
     fun inboundIntake(): com.a42r.smsgateway.sms.InboundIntake
     fun inboundUploader(): com.a42r.smsgateway.sms.InboundUploader
     fun historySync(): com.a42r.smsgateway.sms.HistorySync
+    fun mmsScanner(): com.a42r.smsgateway.mms.MmsScanner
+    fun mmsUploader(): com.a42r.smsgateway.mms.MmsUploader
+    fun mmsCoordinator(): com.a42r.smsgateway.mms.MmsCoordinator
+    fun mmsResultHandler(): com.a42r.smsgateway.mms.MmsResultHandler
 }

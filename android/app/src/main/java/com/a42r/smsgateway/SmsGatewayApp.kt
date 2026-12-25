@@ -19,6 +19,7 @@ class SmsGatewayApp : Application() {
     @Inject lateinit var contacts: Lazy<com.a42r.smsgateway.contacts.ContactsCoordinator>
     @Inject lateinit var heartbeatStore: Lazy<com.a42r.smsgateway.heartbeat.HeartbeatStore>
     @Inject lateinit var inbound: Lazy<com.a42r.smsgateway.sms.InboundCoordinator>
+    @Inject lateinit var mms: Lazy<com.a42r.smsgateway.mms.MmsCoordinator>
 
     @Inject lateinit var gwState: Lazy<com.a42r.smsgateway.data.GatewayState>
 
@@ -47,6 +48,7 @@ class SmsGatewayApp : Application() {
             WorkScheduler.schedulePeriodicHeartbeat(this, heartbeatSettings.get().intervalS)
             contacts.get().onAppStart()          // periodic schedule + observer if READ_CONTACTS is granted; cancelled if it is not
             inbound.get().onAppStart()           // anything still in the inbound outbox (never a history upload)
+            mms.get().onAppStart()               // MMS: observe the provider, scan once, upload what is queued
             val last = heartbeatStore.get().lastAttemptMs()
             if (last == null || System.currentTimeMillis() - last > START_THROTTLE_MS) WorkScheduler.enqueueHeartbeatNow(this)
         } catch (e: Exception) {
