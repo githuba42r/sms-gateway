@@ -27,10 +27,10 @@ for (const t of ["chrome", "firefox"]) {
 }
 
 for (const t of ["chrome", "firefox"]) {
-  test("manifest." + t + ": only identity is added (account sign-in), no host permissions, signin.html not exposed", () => {
+  test("manifest." + t + ": storage + contextMenus only (no identity: no browser-window sign-in), no host permissions, signin.html not exposed", () => {
     const m = JSON.parse(fs.readFileSync(path.join(root, "manifest." + t + ".json"), "utf8"));
-    // identity: launchWebAuthFlow for "Sign in with your account" (OAuth + PKCE); it grants no host access
-    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus", "identity"]);
+    // every sign-in is approved on the phone (user ruling, spec section 9): no identity.launchWebAuthFlow, so no identity permission
+    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus"]);
     assert.ok(!("web_accessible_resources" in m), "signin.html is opened by the extension itself, not exposed to pages");
     assert.ok(!("content_scripts" in m) && !("host_permissions" in m));
     assert.ok(!("content_security_policy" in m), "default MV3 CSP stays");
@@ -66,26 +66,44 @@ test("popup.html loads sanitize.js before popup.js", () => {
   assert.ok(h.indexOf("sanitize.js") > 0 && h.indexOf("sanitize.js") < h.indexOf("popup.js"));
 });
 
-test("every page that loads client.js loads oauth.js, keystore.js and contactcache.js before it", () => {
+test("every page that loads client.js loads oauth.js, keystore.js, contactcache.js and phoneoauth.js before it", () => {
   for (const page of ["popup.html", "options.html", "signin.html"]) {
     const h = fs.readFileSync(path.join(root, "src", page), "utf8"), c = h.indexOf('src="client.js"');
     assert.ok(c > 0, page);
-    for (const dep of ["oauth.js", "keystore.js", "contactcache.js"]) { const i = h.indexOf('src="' + dep + '"'); assert.ok(i > 0 && i < c, page + ": " + dep); }
+    for (const dep of ["oauth.js", "keystore.js", "contactcache.js", "phoneoauth.js"]) { const i = h.indexOf('src="' + dep + '"'); assert.ok(i > 0 && i < c, page + ": " + dep); }
   }
 });
 
-test("sign-in tab: one server field and one Sign in button (OAuth only); options have no manual token entry", () => {
+test("sign-in tab: server + email or mobile, the primary 'Sign in with your phone', no browser-window route", () => {
   const s = fs.readFileSync(path.join(root, "src", "signin.html"), "utf8");
-  const b = /<button id="oauth"([^>]*)>([^<]*)<\/button>/.exec(s);
-  assert.ok(b && /aria-label="Sign in with your account"/.test(b[1]) && /title="Sign in with your account"/.test(b[1]));
-  assert.deepStrictEqual([...s.matchAll(/<input\b[^>]*id="([^"]+)"/g)].map((m) => m[1]), ["server"]);
-  assert.ok(!/identifier|phone\/|Use an API token/.test(s));
+  const b = /<button id="start"([^>]*)>([^<]*)<\/button>/.exec(s);
+  assert.ok(b && /type="submit"/.test(b[1]) && /class="primary"/.test(b[1]));
+  assert.match(b[1], /aria-label="Sign in with your phone"/); assert.match(b[1], /title="Sign in with your phone"/);
+  assert.deepStrictEqual([...s.matchAll(/<input\b[^>]*id="([^"]+)"/g)].map((m) => m[1]), ["server", "identifier", "code", "use-recovery"]);
+  for (const id of ["number", "countdown", "resend", "cancel", "code-submit", "code-cancel", "lost-send", "restart", "close"]) { assert.ok(s.includes('id="' + id + '"'), id); }
+  assert.ok(!/browser window|Google|password|id="oauth"|Use an API token/i.test(s), "no secondary browser-window sign-in");
+  for (const bt of s.matchAll(/<button\b([^>]*)>/g)) { assert.ok(/aria-label=/.test(bt[1]) && /title=/.test(bt[1]), bt[0]); }
+  assert.match(s, /<span id="countdown" role="timer"/);
+  assert.match(s, /<main id="main">/, "aria-busy is set on main while a step runs");
+});
+
+test("no page has a token input or a manual API token option (popup, options, sign-in)", () => {
+  for (const page of ["popup.html", "options.html", "signin.html"]) {
+    const h = fs.readFileSync(path.join(root, "src", page), "utf8");
+    for (const m of h.matchAll(/<(?:input|textarea)\b[^>]*>/g)) {
+      assert.ok(!/token|bearer|smsgw_/i.test(m[0]), page + ": " + m[0]);
+      assert.ok(!/type="password"/.test(m[0]), page + ": " + m[0]);
+    }
+    assert.ok(!/API token|use-token|paste/i.test(h), page + " offers a manual API token");
+  }
   const o = fs.readFileSync(path.join(root, "src", "options.html"), "utf8");
   assert.ok(!/<input\b/.test(o), "no server or token field in options");
   assert.match(o, /id="binding" role="status"/);
   for (const bt of o.matchAll(/<button\b([^>]*)>/g)) { assert.ok(/aria-label=/.test(bt[1]) && /title=/.test(bt[1]), bt[0]); }
-  const p = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
-  assert.ok(!/use-token/.test(p));
+  for (const f of fs.readdirSync(path.join(root, "src")).filter((x) => x.endsWith(".js"))) {
+    const t = fs.readFileSync(path.join(root, "src", f), "utf8");
+    assert.ok(!/launchWebAuthFlow|getRedirectURL|\.identity\b/.test(t), f + " still uses the identity API");
+  }
 });
 
 test("popup: Refresh contacts is an icon-only button named by aria-label and title, live.js loads before popup.js", () => {

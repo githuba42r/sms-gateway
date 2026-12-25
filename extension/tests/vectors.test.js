@@ -1,5 +1,5 @@
 "use strict";
-// The shared contract with the server (docs/test-vectors-extension-oauth.json): PKCE pairs, signing strings, signatures, redirect shapes.
+// The shared contract with the server (docs/test-vectors-extension-oauth.json): PKCE pairs, signing strings and signatures (the redirect shapes are for the server; the extension has no browser-window flow).
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");

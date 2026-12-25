@@ -20,8 +20,12 @@ const ALLOWED = [
   ["DELETE", /^\/api\/v1\/tokens\/current$/]
 ];
 const allowed = (method, p) => ALLOWED.some(([m, re]) => m === method && re.test(p.split("?")[0]));
-// The only token-less routes: the OAuth authorize page (in the identity window) and the token exchange.
-const PUBLIC = /^\/oauth\/(token|authorize)\??$/;
+// Public sign-in routes (no token): the phone-approval routes of spec section 9.1 (start, <id>/status, <id>/complete: the
+// literals are "/oauth/phone/start" and the "/oauth/phone/" prefix of the other two, see phoneoauth.js) and the token exchange.
+// The browser-window /oauth/authorize route is gone (user ruling: every sign-in is approved on the phone).
+const PUBLIC = /^\/oauth\/(token|phone\/start|phone\/)$/;
+// "Lost your authenticator?" on the code step: the web login's email-recovery route, with the half-login challenge (public too).
+const EMAIL_RECOVERY = "/api/v1/auth/login/totp/email-recovery";
 
 const src = path.join(__dirname, "..", "src");
 const files = fs.readdirSync(src).filter((f) => f.endsWith(".js"));
@@ -33,13 +37,17 @@ test("static: every API path literal in src/ is allow-listed or a public sign-in
     for (const m of t.matchAll(/"(\/(?:api|oauth)\/[^"]*)"/g)) {
       n++;
       const p = m[1];
-      if (PUBLIC.test(p)) { continue; }
+      if (PUBLIC.test(p) || p === EMAIL_RECOVERY) { continue; }
       const base = p.split("?")[0].replace(/\/$/, "/x");   // "/api/v1/messages/" + id
       assert.ok(ALLOWED.some(([, re]) => re.test(base)), f + ": " + p + " is not in the extension-token allow-list");
     }
   }
   assert.ok(n >= 8, "the scan found the client's paths");
-  assert.ok(!Object.values(text).some((t) => /\/api\/v1\/auth\//.test(t)), "no phone or password sign-in calls remain in the extension");
+  assert.ok(!Object.values(text).some((t) => t.replace(EMAIL_RECOVERY, "").includes("/api/v1/auth/")), "no web phone or password sign-in calls in the extension");
+  assert.ok(!Object.values(text).some((t) => /\/oauth\/authorize/.test(t)), "no browser-window authorize route");
+  const po = text["phoneoauth.js"];
+  assert.ok(po.includes('"/oauth/phone/start"') && /"\/oauth\/phone\/" \+ encodeURIComponent\(id\) \+ "\/status"/.test(po) &&
+    /"\/oauth\/phone\/" \+ encodeURIComponent\(id\) \+ "\/complete"/.test(po), "the three public phone routes");
 });
 
 test("static: token calls use only allow-listed method + path pairs, and only client.js talks to the network", () => {

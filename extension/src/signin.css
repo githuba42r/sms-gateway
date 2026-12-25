@@ -1,8 +1,10 @@
 body.page{width:auto;min-height:0;max-width:420px;margin:0 auto;padding:16px}
 body.page h1{font-size:20px;margin:0 0 12px} body.page h1:focus{outline:none}
 body.page button{padding:8px 14px} body.page button+button{margin-left:8px}
-.hint{color:var(--mut)}
-#msg{padding:8px 0} #msg.ok{color:var(--acc)} a{color:var(--acc)}
+.number{display:block;text-align:center;font:700 72px/1.2 system-ui,sans-serif;letter-spacing:.05em;margin:8px 0;color:var(--acc)}
+.hint{color:var(--mut)} .row{display:flex;gap:8px;margin-top:12px} .row button+button{margin-left:0}
+label.chk{display:flex;gap:6px;align-items:center} label.chk input{display:inline;width:auto;margin:0}
+#msg{padding:8px 0} #msg.ok{color:var(--acc)} #msg.err{color:var(--err)} a{color:var(--acc)}
 button:disabled{opacity:.5;cursor:not-allowed} button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 [hidden]{display:none!important}
 main>form,main>section{padding:0}

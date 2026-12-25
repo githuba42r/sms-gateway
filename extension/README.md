@@ -7,28 +7,43 @@ encrypted cache in this browser, refreshed when stale, on **Refresh contacts** a
 Build: `./build.sh chrome` or `./build.sh firefox` creates `dist/<target>/` (Chrome: chrome://extensions, Developer mode, Load unpacked; Firefox: about:debugging, Load Temporary Add-on, pick manifest.json) and `dist/<target>.zip`.
 Tests: `node --test tests/*.test.js` (no dependencies; Node 20+ for WebCrypto and ReadableStream).
 
-## Sign in (OAuth 2.0 authorization code + PKCE, token tied to this browser)
+## Sign in with your phone (OAuth 2.0 + PKCE, token tied to this browser)
 
-Contract: `docs/superpowers/specs/2026-12-26-extension-oauth-design.md`. This is the only way the extension signs in: there is no
-phone-approval flow and no pasted API token in the extension. Phone approval, Google, password and TOTP are all available on the
-server's own sign-in page inside the sign-in window.
+Contract: `docs/superpowers/specs/2026-12-26-extension-oauth-design.md` (sections 2-4 and 9). Approval on your registered phone is
+the **only** way the extension signs in, in Chrome and Firefox alike: there is no browser-window sign-in (no password or Google
+page, no `identity` permission) and no pasted API token anywhere in the extension. The phone approval grants an OAuth
+authorization code in place of a consent screen, and the token still comes only from `POST /oauth/token`.
 
-The popup's **Sign in** opens `src/signin.html` in a tab (popups close on blur). It asks for the **server** only: `sms.example.com` or
-`https://sms.example.com` (the path and query are dropped, the host lowercased). It must be https: `http://` is refused, localhost and
-private networks included. Then:
+The popup's **Sign in** opens `src/signin.html` in a tab (popups close on blur). It asks for the **server** (`sms.example.com` or
+`https://sms.example.com`; the path and query are dropped, the host lowercased) and your **email or mobile number**. The server
+must be https: `http://` is refused, localhost and private networks included. The server is remembered after sign out, so the
+next sign-in tab has it filled in with the focus on the email or mobile field. Then **Sign in with your phone**:
 
 1. Host access is requested for that server only (`optional_host_permissions`, asked at run time).
 2. `src/keystore.js` makes a **new** ECDSA P-256 key pair with WebCrypto, private key `extractable:false`, and keeps the `CryptoKey`
    objects in this extension's IndexedDB (`smsgw-extension` / `keys`, keyed by thumbprint). The private key cannot be read out, not
-   even by the extension. Storage keeps only the thumbprint (`base64url(sha256(65-byte public point))`).
-3. `identity.launchWebAuthFlow({url, interactive:true})` (`chrome.identity` / `browser.identity`, permission `identity`) opens
-   `GET /oauth/authorize` with `client_id=smsgw-extension`, `redirect_uri = identity.getRedirectURL()`, a random `state`, the S256
-   `code_challenge` of a 64-byte verifier and the `key_thumbprint`. You sign in and allow the extension. Closing the window, Deny, a
-   wrong `state` or a server error end with a short message; what you typed stays in the field.
-4. `POST /oauth/token` with the code, verifier, redirect URI and public key, signed with the new key (`X-Key-Timestamp`,
-   `X-Key-Signature` over `POST|/oauth/token|sha256hex(body)|ts`). The answer must be `token_type: "key-bound"` with our thumbprint.
-   `storage.local` then holds `{server, token, token_id, bound: true, thumbprint}`; a previous token is revoked (best effort, with its
-   own key's proof) and its key deleted.
+   even by the extension. Storage keeps only the thumbprint (`base64url(sha256(65-byte public point))`). A 64-byte PKCE verifier is
+   made too (S256 challenge).
+3. `POST /oauth/phone/start` with `client_id=smsgw-extension`, the identifier, the `code_challenge` (`S256`), the `key_thumbprint`
+   and a label such as `Chrome on Linux`. The tab shows the 2-digit number to tap on the phone, a countdown, **Resend** (after the
+   cooldown; a new request for the same identifier, key and challenge, which supersedes the old one and shows a new number) and
+   **Cancel** (forgets the request here; it expires on the server by itself). The request id, `poll_secret` and verifier are kept
+   in `storage.session` only (memory, never `storage.local` or a URL) and wiped on completion, cancel and expiry; a reload of the
+   tab during the wait picks the request up again.
+4. `GET /oauth/phone/<id>/status` is polled (every `poll_interval_ms`, 2 s by default; the secret in `X-Login-Secret`) until it
+   leaves `pending`. Denied, expired, cancelled or superseded show a short generic reason and **Start again** (what you typed is
+   kept).
+5. `POST /oauth/phone/<id>/complete` (JSON, `X-Login-Secret`). When the server asks for the authenticator code
+   (`totp_required`, an approval without user verification on a two-factor account) the tab asks for it (or a recovery code); when
+   the server offers it, **Email me a recovery link** ("Lost your authenticator?") posts the answer's half-login challenge to
+   `/api/v1/auth/login/totp/email-recovery`. The answer is an authorization code, never a token.
+6. `POST /oauth/token` with the code, the verifier, `redirect_uri: "urn:smsgw:phone"` and the public key, signed with the new key
+   (`X-Key-Timestamp`, `X-Key-Signature` over `POST|/oauth/token|sha256hex(body)|ts`). The answer must be `token_type: "key-bound"`
+   with our thumbprint. `storage.local` then holds `{server, token, token_id, bound: true, thumbprint}`; the contact cache is wiped,
+   a previous token is revoked (best effort, with its own key's proof) and its key deleted.
+
+Every server-shape assumption of steps 3-6 (paths, bodies, answer fields, error wording) is in `src/phoneoauth.js`, so it can be
+adjusted in one place.
 
 Every request carries `X-Key-Timestamp` (unix seconds) and `X-Key-Signature` (base64url raw `r||s`) over
 `METHOD|<path>[?<query>]|sha256hex(body)|<ts>`; a config without a key binding makes no request at all. A copied token is useless
@@ -37,11 +52,11 @@ kept); `401 key_proof_required` / `key_proof_invalid` (or the key is gone) drop 
 browser's key no longer matches the token. Sign in again."; `403 extension_token_route_not_allowed` / `extension_token_origin` show
 "This token cannot do that."; any other `401` ends the session ("Your session ended. Sign in again."). Extension tokens only reach the
 server's allow-list (send text messages, read messages and conversations, read contacts and devices, `DELETE /api/v1/tokens/current`);
-`tests/allowlist.test.js` checks that the extension calls nothing else.
+`tests/allowlist.test.js` checks that the extension calls nothing else (besides the public sign-in routes above).
 
 Settings show "Signed in, tied to this browser (key XXXXXXXX)". **Sign out** revokes the token with its proof, then forgets the token,
-its id and the key, but remembers the server: the next sign-in tab has it filled in, with the focus on **Sign in**. Keys left by an
-abandoned sign-in are pruned when the sign-in tab opens. The token, verifier, code and signatures are never logged or shown.
+its id and the key, but remembers the server: the next sign-in tab has it filled in. Keys left by an abandoned sign-in are pruned
+when the sign-in tab opens. The token, poll secret, verifier, code and signatures are never logged or shown.
 Limit, stated plainly: code running inside this browser profile can still ask the browser to sign; it cannot copy the key elsewhere.
 
 Requests use `Authorization: Bearer` with host permission and `credentials: "omit"`, so no CORS or cookie is involved. Both manifests use
