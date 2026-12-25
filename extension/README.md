@@ -1,11 +1,11 @@
 # SMS Gateway browser extension (Chrome and Firefox, Manifest V3)
 
 Toolbar popup: send a text, browse conversations, read a thread and reply, open the web app. Right-click a selected number for "Text this number".
-Contact names load automatically when the popup opens (read-only, kept in memory only) for the messages list, the thread title and the
-recipient suggestions on Send; there is no sync button.
+Contact names (read-only) label the messages list and the thread title and feed the recipient suggestions on Send. They come from an
+encrypted cache in this browser, refreshed when stale, on **Refresh contacts** and live while the popup is open (see *Contacts cache*).
 
 Build: `./build.sh chrome` or `./build.sh firefox` creates `dist/<target>/` (Chrome: chrome://extensions, Developer mode, Load unpacked; Firefox: about:debugging, Load Temporary Add-on, pick manifest.json) and `dist/<target>.zip`.
-Tests: `node --test tests` (no dependencies; Node 20+ for WebCrypto).
+Tests: `node --test tests/*.test.js` (no dependencies; Node 20+ for WebCrypto and ReadableStream).
 
 ## Sign in (OAuth 2.0 authorization code + PKCE, token tied to this browser)
 
@@ -47,3 +47,44 @@ Limit, stated plainly: code running inside this browser profile can still ask th
 Requests use `Authorization: Bearer` with host permission and `credentials: "omit"`, so no CORS or cookie is involved. Both manifests use
 `optional_host_permissions` (Firefox 128 or newer; `optional_permissions` for hosts is deprecated there and invalid in Chrome).
 `src/sanitize.js` is a copy of the web app's display sanitiser (a test keeps them identical).
+
+## Contacts cache, Refresh contacts and live updates
+
+Contract: section 8 of the same spec. Code: `src/contactcache.js` (cache), `src/live.js` (stream reader), `src/keystore.js` (the key).
+
+**What is stored.** `storage.local` key `contacts_cache` = `{v, etag, fetched, iv, ct}`. Only the version, the first page's ETag and
+the fetch time are plaintext (plus the IV). `ct` is AES-256-GCM over the minimal list `[{name, numbers: [{number}]}]` and the page
+cursors/ETags needed for conditional requests; ids, notes, device ids, number labels and sync states from the server are dropped
+before anything is written. The AES key is a WebCrypto `CryptoKey` made with `extractable: false` and kept in the same IndexedDB
+store as the signing key (`smsgw-extension` / `keys`, id `aes:contacts`); it cannot be exported, not even by the extension. Every
+write uses a fresh random 96-bit IV, and the additional authenticated data is `<server origin>\n<token id>`, so the blob only opens
+for this profile and this sign-in. A damaged, foreign, tampered or undecryptable cache is treated as empty (never an error in the UI),
+and then its ETag is not sent either. Nothing about contacts goes to `storage.sync`, `localStorage`, the console or error messages.
+
+**Loading.** Opening the popup shows the cached names at once. If the cache is 10 minutes old or more it is revalidated with
+`If-None-Match` (a `304` only moves the fetch time; a `200` replaces it). The popup never downloads the whole book on open.
+Books over 1000 contacts are paged: each page is revalidated with its own ETag, and pages after a changed page are fetched again.
+
+**Refresh contacts** (the &#8635; button in the header, so it is there on the Send tab and the Messages list) forces the same
+conditional fetch. It only re-reads the server's copy; it does not ring the phone. While it runs it is disabled with
+`aria-busy="true"`; the status line then says `Contacts updated <time> (N)`, `Contacts are up to date`, `No contacts synced yet from
+your phone` (the server has no contacts and no phone has completed a sync) or a short error.
+
+**Live.** While the popup is open it holds `GET /api/v1/events`, read with `fetch` + `ReadableStream` (the browser's own SSE client
+cannot send the key-proof headers; the proof covers `GET|/api/v1/events|<empty body hash>|ts` at connect time). For extension tokens
+the server sends only `contacts.synced` and `contacts.changed` (plus `ping`/keepalive comments). Either event triggers an immediate
+conditional refresh and the open list, thread title and suggestions are relabelled in place; `contacts.changed` with
+`reason: "forgotten"` wipes the cache first. A reconnect also refreshes once (events may have been missed). Reconnects back off
+1 s, 2 s, 4 s ... capped at 60 s with jitter (reset after a connection that lasted 30 s); a stream silent for 45 s is reopened.
+`401`, `403` (`extension_token_route_not_allowed`, an older server) and `404` mean "live updates unavailable": the popup stops trying
+and everything else, including the button and the 10-minute rule, keeps working. The stream is aborted on `pagehide`/`unload`, on
+sign out and when the token is dropped. Nothing runs in the background (MV3 service workers do not hold streams); a closed popup
+catches up on the next open via the 10-minute rule.
+
+**Wiped** (data and AES key) on sign out, on a plain `401` or a key mismatch (the token is dropped), on `contacts.changed`
+`forgotten`, and on every new sign-in (which covers a change of server; the old blob could not be opened with the new token id anyway).
+A refresh that finishes after a wipe, or after a sign out or sign-in in another extension page, writes nothing.
+
+**Honest limit.** Contacts in use are plaintext in the popup's memory while it is open. The at-rest encryption protects against
+copying the profile's files and against backups; it does not protect against code running inside the same browser profile, which can
+ask the browser to decrypt just as the extension does.
