@@ -42,7 +42,7 @@
     <p class="field-error" id="to-error" role="alert" hidden></p>
     <div class="visually-hidden" id="to-status" role="status" aria-live="polite"></div>
   </div>
-  <label>Message <textarea name="text" id="text" rows="3" required></textarea></label>
+  <label>Message <span class="text-wrap" id="text-wrap"><textarea name="text" id="text" rows="3" required></textarea><span class="drop-hint" id="text-drop" aria-hidden="true" hidden>Drop to attach</span></span></label>
   {{ mms_compose() }}
   {% call settings_popup() %}
     <div class="adv-contacts" id="adv-contacts">

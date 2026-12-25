@@ -92,3 +92,11 @@
 .cp-pop .field select { width: 100%; }
 .cp-pop .conv-send, .send-card .conv-send { justify-content: flex-end; }
 .cp-pop .adv-pop { top: 2.6rem; }
+
+/* the message box while files are dragged over the page (Task 65): raised above the card overlay, dashed outline, a hint inside */
+.text-wrap { display: block; position: relative; min-width: 0; }
+.text-wrap.dropping { z-index: 6; }
+.text-wrap.dropping textarea { outline: 3px dashed var(--accent); outline-offset: -3px; background: var(--card); }
+.drop-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  font-weight: 600; color: var(--fg); background: var(--card); opacity: .9; border-radius: 6px; }
+.drop-hint[hidden] { display: none; }

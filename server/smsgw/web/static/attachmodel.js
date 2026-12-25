@@ -261,7 +261,33 @@
     return "Group · " + (p.length + 1) + " people: " + names.join(", ");
   }
 
-  var api = { OVERHEAD: OVERHEAD, MAX_ATTACHMENTS: MAX_ATTACHMENTS, FALLBACK_LIMIT: FALLBACK_LIMIT, MAX_SUBJECT: MAX_SUBJECT, ACCEPT: ACCEPT,
+  // Drag and drop (Task 65). `dt` is a plain description of a DataTransfer: { types: [...], items: [{kind}], files: n, html: "", uri: "" }.
+  // "files": something file-like is being dragged (types has "Files", or an item of kind "file"); the page takes it like the Attach button.
+  // "link": a link / image dragged from another web page (uri-list or html, no file); only a drop can tell an image from a plain link.
+  // "other": selected text and the like, which keep the browser's own behaviour.
+  var DROP_HINT = "Drop an image file, or use Attach";
+  function has(list, v) { return !!list && Array.prototype.indexOf.call(list, v) >= 0; }
+  function dragKind(dt) {
+    if (!dt) { return "other"; }
+    if (has(dt.types, "Files")) { return "files"; }
+    var it = dt.items;
+    if (it) { for (var i = 0; i < it.length; i++) { if (it[i] && it[i].kind === "file") { return "files"; } } }
+    return has(dt.types, "text/uri-list") || has(dt.types, "text/html") ? "link" : "other";
+  }
+  function webImage(html, uri) {
+    return /<img\b/i.test(String(html || "")) || /\.(jpe?g|png|gif|webp|heic|heif|bmp|avif|svg)(\?|#|$)/i.test(String(uri || "").split("\n")[0].trim());
+  }
+  // What a drop is: "files" when a file came with it; "webimage" for an image dragged from another page without one (the hint is shown,
+  // its address is never put into the message); "other" for everything else (text keeps inserting natively).
+  function dropKind(dt) {
+    if (!dt) { return "other"; }
+    if ((dt.files | 0) > 0) { return "files"; }
+    var k = dragKind(dt);
+    if (k === "files") { return "files"; }
+    return k === "link" && webImage(dt.html, dt.uri) ? "webimage" : "other";
+  }
+
+  var api = { DROP_HINT: DROP_HINT, dragKind: dragKind, dropKind: dropKind, webImage: webImage, OVERHEAD: OVERHEAD, MAX_ATTACHMENTS: MAX_ATTACHMENTS, FALLBACK_LIMIT: FALLBACK_LIMIT, MAX_SUBJECT: MAX_SUBJECT, ACCEPT: ACCEPT,
               BETA: BETA, normType: normType, kindOf: kindOf, fmt: fmt, utf8Len: utf8Len, limitFor: limitFor, canMms: canMms, used: used,
               budget: budget, meter: meter, announcement: announcement, newChip: newChip, reduce: reduce, find: find, sendState: sendState,
               sendLabel: sendLabel, readyIds: readyIds, errorText: errorText, retryable: retryable, sendErrorText: sendErrorText,

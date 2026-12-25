@@ -58,7 +58,7 @@
       <form id="compose" class="compose conv-compose">
         {{ mms_compose() }}
         <label class="visually-hidden" for="text">Message</label>
-        <textarea name="text" id="text" rows="2" required placeholder="Message"></textarea>
+        <span class="text-wrap" id="text-wrap"><textarea name="text" id="text" rows="2" required placeholder="Message"></textarea><span class="drop-hint" id="text-drop" aria-hidden="true" hidden>Drop to attach</span></span>
         {{ settings_popup() }}
         {{ send_guard() }}
         <div class="conv-send">{{ mms_buttons() }}{{ icon_button("send-btn", "send", "Send message", kind="primary", type="submit") }}</div>

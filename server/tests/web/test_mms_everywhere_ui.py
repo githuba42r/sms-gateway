@@ -68,3 +68,13 @@ def test_conversation_rows_still_accept_file_drops():
     assert 'closest("a.conv-item")' in mms and "c.open(a.getAttribute(\"data-number\"))" in mms
     conv = (STATIC / "conversations.js").read_text()
     assert "list: listEl" in conv and "SGMms.mount(" in conv
+
+
+def test_message_box_is_a_drop_target_on_all_three_pages(user_client):
+    """Task 65: the message box sits in #text-wrap with a hidden drop hint, on Messages, Conversations and Contacts."""
+    for path in ("/", "/conversations", "/contacts"):
+        html, _ = get(user_client, path)
+        assert 'id="text-wrap"' in html and 'id="text-drop"' in html, path
+        assert html.index('id="text-wrap"') < html.index('id="text"') < html.index('id="text-drop"'), path
+    css = (STATIC / "mms.css").read_text()
+    assert ".text-wrap.dropping" in css and "pointer-events: none" in css.split(".drop-hint")[1].split("}")[0]

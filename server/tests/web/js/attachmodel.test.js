@@ -118,3 +118,22 @@ test("display of received/sent attachments", () => {
     "Group · 3 people: Bob, +61444444444");
   assert.strictEqual(A.groupLine({}), "");
 });
+
+test("drag kinds: files, a page link/image, and plain text (Task 65)", () => {
+  assert.strictEqual(A.dragKind({ types: ["Files"] }), "files");
+  assert.strictEqual(A.dragKind({ types: [], items: [{ kind: "file" }] }), "files");
+  assert.strictEqual(A.dragKind({ types: ["text/uri-list", "text/html"] }), "link");
+  assert.strictEqual(A.dragKind({ types: ["text/plain"] }), "other");
+  assert.strictEqual(A.dragKind(null), "other");
+  assert.strictEqual(A.dragKind({ types: ["text/plain"], items: [{ kind: "string" }] }), "other");
+});
+
+test("drop kinds: a file wins; a page image without a file is refused with the hint; text stays native (Task 65)", () => {
+  assert.strictEqual(A.dropKind({ types: ["Files", "text/uri-list"], files: 1 }), "files");
+  assert.strictEqual(A.dropKind({ types: ["text/uri-list", "text/html"], files: 0, html: '<img src="https://x.test/a">', uri: "https://x.test/a" }), "webimage");
+  assert.strictEqual(A.dropKind({ types: ["text/uri-list"], files: 0, html: "", uri: "https://x.test/pic.JPG?w=1" }), "webimage");
+  assert.strictEqual(A.dropKind({ types: ["text/uri-list", "text/plain"], files: 0, html: "", uri: "https://x.test/page" }), "other");
+  assert.strictEqual(A.dropKind({ types: ["text/plain"], files: 0, html: "", uri: "" }), "other");
+  assert.strictEqual(A.dropKind({ types: ["text/html"], files: 0, html: "<b>selected</b> text", uri: "" }), "other");
+  assert.strictEqual(A.DROP_HINT, "Drop an image file, or use Attach");
+});

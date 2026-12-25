@@ -243,19 +243,34 @@
   }
 
   // ---- drop targets ----
-  function hasFiles(ev) {
-    var t = ev.dataTransfer && ev.dataTransfer.types;
-    return !!t && Array.prototype.indexOf.call(t, "Files") >= 0;
+  function hasFiles(ev) { return A.dragKind(ev.dataTransfer) === "files"; }
+  function dtFiles(dt) {      // dt.files, else the file items (some browsers only expose a dragged page image there)
+    var out = Array.prototype.slice.call(dt.files || []);
+    if (!out.length && dt.items) {
+      Array.prototype.forEach.call(dt.items, function (it) { var f = it && it.kind === "file" && it.getAsFile ? it.getAsFile() : null; if (f) { out.push(f); } });
+    }
+    return out;
+  }
+  function describe(dt) {
+    var d = { types: dt.types, items: dt.items, files: (dt.files || []).length, html: "", uri: "" };
+    try { d.html = dt.getData("text/html"); d.uri = dt.getData("text/uri-list"); } catch (e) { /* only readable on drop */ }
+    return d;
   }
   function overlayText() {
     var c = current(), n = ctx ? ctx.number() : "", sim = c.device ? A.limitFor(c.device, c.sim).simLabel : "";
     return "Drop to attach — sending to " + (n || "this conversation") + (c.device ? " from " + sim : "");
   }
+  var shown = false;
   function showOverlay(on) {
     var o = $("drop-overlay");
-    if (!o) { return; }
+    if (!o || shown === !!on) { return; }
+    shown = !!on;
     if (on) { $("drop-overlay-text").textContent = SG.clean(overlayText()); }
     o.hidden = !on;
+    var w = $("text-wrap");      // the message box itself: dashed outline + "Drop to attach", raised above the card overlay
+    if (w) { w.classList.toggle("dropping", !!on); }
+    var h = $("text-drop"); if (h) { h.hidden = !on; }
+    say(on ? "Drop to attach" : "");
   }
 
   function mount(c) {
@@ -281,16 +296,40 @@
       var items = ev.clipboardData && ev.clipboardData.files;
       if (items && items.length) { ev.preventDefault(); addFiles(items); }
     });
-    // the open thread is one big drop target while dragging files
-    pane.addEventListener("dragenter", function (ev) { if (!hasFiles(ev) || !ctx.number()) { return; } ev.preventDefault(); dragDepth++; showOverlay(true); });
-    pane.addEventListener("dragover", function (ev) { if (!hasFiles(ev) || !ctx.number()) { return; } ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; });
-    pane.addEventListener("dragleave", function () { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { showOverlay(false); } });
+    // the pane (Conversations: the thread; Messages: the send card; Contacts: the composer) is one big drop target while dragging
+    // files, whatever child is under the pointer (message box, chips, buttons, subject). A counter keeps child enter/leave from flickering.
+    function reset() { dragDepth = 0; showOverlay(false); }
+    pane.addEventListener("dragenter", function (ev) {
+      if (!hasFiles(ev)) { return; }
+      ev.preventDefault(); dragDepth++;
+      if (ctx.number()) { showOverlay(true); }
+    });
+    pane.addEventListener("dragover", function (ev) {
+      if (!hasFiles(ev)) { return; }
+      ev.preventDefault(); ev.dataTransfer.dropEffect = "copy";
+    });
+    pane.addEventListener("dragleave", function (ev) {
+      if (!hasFiles(ev)) { return; }
+      dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { showOverlay(false); }
+    });
     pane.addEventListener("drop", function (ev) {
-      dragDepth = 0; showOverlay(false);
-      if (!hasFiles(ev) || !ctx.number()) { return; }
-      ev.preventDefault();
-      addFiles(ev.dataTransfer.files);
-      var t = $("text"); if (t) { t.focus(); }
+      reset();
+      var kind = A.dropKind(describe(ev.dataTransfer));
+      if (kind === "files") {
+        ev.preventDefault();                      // never inserted into the message box, never navigates
+        if (!ctx.number()) { return; }
+        addFiles(dtFiles(ev.dataTransfer));
+        var t = $("text"); if (t) { t.focus(); }
+      } else if (kind === "webimage") {
+        ev.preventDefault();                      // an image dragged from another page that gave no file: no URL in the message
+        SG.flash(A.DROP_HINT); say(A.DROP_HINT);
+      }
+    });
+    ["dragend", "drop"].forEach(function (t) { document.addEventListener(t, reset); });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && dragDepth) { reset(); } });
+    document.addEventListener("dragleave", function (ev) {      // the drag left the window
+      var x = ev.clientX, y = ev.clientY;      // Chromium reports (0, 0) when the drag leaves the window; others report a point outside it
+      if (!ev.relatedTarget && ((!x && !y) || x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight)) { reset(); }
     });
     // a conversation row: open that thread with the files attached (sending still needs a click)
     var list = c.list;
@@ -311,7 +350,7 @@
         Array.prototype.forEach.call(list.querySelectorAll("a.conv-item.drop-target"), function (x) { x.classList.remove("drop-target"); });
         if (!a || !hasFiles(ev)) { return; }
         ev.preventDefault();
-        var fl = ev.dataTransfer.files;
+        var fl = dtFiles(ev.dataTransfer);
         c.open(a.getAttribute("data-number"));
         addFiles(fl);
       });
