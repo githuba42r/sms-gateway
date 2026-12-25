@@ -138,7 +138,8 @@ class MmsUploader(
             total += size
             decls += MmsPartDecl(ordinal, p.contentType, size, p.name, "content", null); content[ordinal] = p
             if (p.contentType.startsWith("image/")) {
-                val t = try { thumbs.make(p.contentType) { source.openPart(p.id) } } catch (e: Exception) { null }
+                // A huge image can exhaust the heap while decoding: no thumbnail then, the part itself still goes.
+                val t = try { thumbs.make(p.contentType) { source.openPart(p.id) } } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
                 if (t != null && t.isNotEmpty() && t.size <= ThumbnailMaker.MAX_BYTES) {
                     val to = parts.size + ordinal
                     decls += MmsPartDecl(to, "image/jpeg", t.size.toLong(), null, "thumb", ordinal); thumbBytes[to] = t

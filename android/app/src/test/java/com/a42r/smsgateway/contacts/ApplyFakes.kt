@@ -54,7 +54,12 @@ class FakeBook : ContactsBook {
     var afterExecute: (() -> Unit)? = null
 
     override fun canEdit() = edit
-    override fun find(key: String): ContactHandle? = contacts[key]
+    /** Keys that now resolve to a contact with a different key (merged, re-created): [resolve] says Stale. */
+    val stale = mutableSetOf<String>()
+    override fun resolve(key: String): KeyLookup = when {
+        key in stale -> KeyLookup.Stale
+        else -> contacts[key]?.let { KeyLookup.Found(it) } ?: KeyLookup.Gone
+    }
     override fun findByClientId(clientId: String): String? = byClient[clientId]
     override fun execute(ops: List<ProviderOp>): String? {
         throwOnExecute?.let { throw it }

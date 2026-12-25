@@ -90,4 +90,14 @@ class MmsPduEncoderTest {
         val d = MmsPduTestDecoder.decode(MmsPduEncoder.encode(MmsSendSpec("+61412345678", "été", "x", emptyList(), "t")))
         assertEquals("été", d.subject)
     }
+
+    /** Task 69 L3: control bytes in a type or subject never end a text-string early. */
+    @Test fun controlCharactersAreStrippedFromTypeAndSubject() {
+        assertEquals("image/jpeg", MmsPduEncoder.normalizeType("image/jp\u0000eg"))
+        assertEquals("text/x-vcard", MmsPduEncoder.normalizeType("text/\u0001vcard; charset=utf-8"))
+        val clean = MmsPduEncoder.encode(MmsSendSpec("+61412345678", "Hi there", "x", emptyList(), "TX1"))
+        val dirty = MmsPduEncoder.encode(MmsSendSpec("+61412345678", "Hi\u0000 there\u001f", "x", emptyList(), "TX1"))
+        assertArrayEquals(clean, dirty)
+        assertEquals("Hi there", MmsPduTestDecoder.decode(dirty).subject)
+    }
 }

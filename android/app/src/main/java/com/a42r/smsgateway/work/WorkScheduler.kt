@@ -14,6 +14,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 object WorkScheduler {
@@ -42,7 +44,7 @@ object WorkScheduler {
     }
 
     /** Report flush, unique work `report`; see [ReportPolicy]. */
-    fun scheduleReport(context: Context) {
+    fun scheduleReport(context: Context) = OffMain.run {
         val wm = WorkManager.getInstance(context)
         var failed = false
         val states = try { wm.getWorkInfosForUniqueWork(REPORT).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
@@ -69,7 +71,7 @@ object WorkScheduler {
     }
 
     /** One-time expedited unique `heartbeat-now` (doorbell ping, app start, after pairing, the button). See [HeartbeatNowPolicy]. */
-    fun enqueueHeartbeatNow(context: Context) {
+    fun enqueueHeartbeatNow(context: Context) = OffMain.run {
         val wm = WorkManager.getInstance(context)
         val states = try { wm.getWorkInfosForUniqueWork(HEARTBEAT_NOW).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { emptyList() }
         val req = OneTimeWorkRequestBuilder<HeartbeatWorker>()
@@ -129,7 +131,7 @@ object WorkScheduler {
      * Unique `contacts-apply`, expedited when the quota allows, network required, backoff. Same policy as the report flush
      * ([ReportPolicy]): a request during a run appends exactly one follow-up, so an edit that arrives after the run's last fetch is never lost.
      */
-    fun enqueueContactsApply(context: Context) {
+    fun enqueueContactsApply(context: Context) = OffMain.run {
         val wm = WorkManager.getInstance(context)
         var failed = false
         val states = try { wm.getWorkInfosForUniqueWork(WorkNames.CONTACTS_APPLY).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
@@ -153,7 +155,7 @@ object WorkScheduler {
      * request while a run is active appends exactly one follow-up, so a message stored just after the run's last outbox read is
      * never stranded. Expedited when quota allows (a text should reach the server within seconds), network-constrained, backoff.
      */
-    fun enqueueInboundUpload(context: Context) {
+    fun enqueueInboundUpload(context: Context) = OffMain.run {
         val wm = WorkManager.getInstance(context)
         var failed = false
         val states = try { wm.getWorkInfosForUniqueWork(WorkNames.UPLOAD_INBOUND).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
@@ -209,7 +211,7 @@ object WorkScheduler {
     fun enqueueMmsScanWaiting(context: Context, attempt: Int, delayS: Long) = mmsScan(WorkNames.MMS_SCAN_WAITING, ExistingWorkPolicy.REPLACE, delayS, context, attempt)
 
     /** Unique `mms-upload`, the same append-one-follow-up policy as the SMS upload; expedited when quota allows. */
-    fun enqueueMmsUpload(context: Context) {
+    fun enqueueMmsUpload(context: Context) = OffMain.run {
         val wm = WorkManager.getInstance(context)
         var failed = false
         val states = try { wm.getWorkInfosForUniqueWork(WorkNames.MMS_UPLOAD).get(2, TimeUnit.SECONDS).map { it.state } } catch (e: Exception) { failed = true; emptyList() }
@@ -296,4 +298,23 @@ object ReportPolicy {
             if (WorkInfo.State.BLOCKED in states || WorkInfo.State.ENQUEUED in states) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE
         else -> ExistingWorkPolicy.REPLACE
     }
+}
+
+/**
+ * The enqueue functions that first look up the unique work's state block on a WorkManager future (up to 2 s). Called on the main
+ * thread (the Send-heartbeat-now button, the MMS switch, after pairing) the whole call is handed to ONE background thread, in call
+ * order; called from a worker, receiver executor or IO coroutine it runs inline, exactly as before (callers there rely on the
+ * enqueue having happened when the call returns).
+ */
+object OffMain {
+    private val executor: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "gw-enqueue").apply { isDaemon = true } }
+
+    fun run(block: () -> Unit) = run(isMainThread(), executor, block)
+
+    internal fun run(onMain: Boolean, background: Executor, block: () -> Unit) {
+        if (!onMain) { block(); return }
+        background.execute { try { block() } catch (e: Exception) { android.util.Log.w("GwWork", "enqueue failed: ${e.javaClass.simpleName}") } }
+    }
+
+    private fun isMainThread(): Boolean = try { android.os.Looper.myLooper() == android.os.Looper.getMainLooper() } catch (e: RuntimeException) { false }
 }

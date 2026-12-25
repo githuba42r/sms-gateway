@@ -14,6 +14,7 @@ import com.a42r.smsgateway.sms.SmsSender
 import com.a42r.smsgateway.sms.FakeSmsGateway
 import com.a42r.smsgateway.sms.job
 import com.a42r.smsgateway.sms.testLimiter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -221,7 +222,9 @@ class MmsSendRunnerTest {
         val fake = FakeApi(); val state = GatewayState(kv) { now * 1000 }
         val sr = SendRunner(fake, SmsSender(FakeSmsGateway(), ledger, limiter), ledger, JobReporter(fake, ledger, state), state, now = { now }, elapsedMs = { 1L }, mms = runner)
         fake.pulls += mmsJob("m1"); fake.pulls += job("s1")
-        assertEquals(RunResult.Done, sr.run()); assertEquals(listOf("m1"), gw.sends.map { it.first }); assertNotNull(ledger.get("s1"))
+        // Task 69 M2: one MMS hand-off per run, then a fresh run (MoreWork) for the rest.
+        assertEquals(RunResult.MoreWork, sr.run()); assertEquals(listOf("m1"), gw.sends.map { it.first }); assertNull(ledger.get("s1"))
+        assertEquals(RunResult.Done, sr.run()); assertNotNull(ledger.get("s1"))
         val plain = SendRunner(fake, SmsSender(FakeSmsGateway(), ledger, limiter), ledger, JobReporter(fake, ledger, state), state, now = { now }, elapsedMs = { 1L })
         fake.pulls += mmsJob("m2"); plain.run()
         assertEquals("mms_unsupported", ledger.get("m2")!!.reason); assertEquals(1, gw.sends.size)
@@ -235,5 +238,38 @@ class MmsSendRunnerTest {
         SendRunner(fake, SmsSender(FakeSmsGateway(), later, limiter), later, JobReporter(fake, later, state), state, now = { now }, elapsedMs = { 1L },
             mms = MmsSendRunner(api, gw, later, limiter, settings, files, bus)).run()
         assertTrue(fake.reports.any { it[0] == "old" && it[1] == "failed" && it[3] == "interrupted_before_send" })
+    }
+
+    // ---- Task 69 ----
+
+    @Test fun aSendCancelledWhileDownloadingIsFailedAtOnceAndLeavesNoFiles() = runTest {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        api.downloadGate = { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        val a = att()
+        val run = launch { runner.send(mmsJob(attachments = listOf(a))) }
+        started.await(); assertEquals("DOWNLOADING", ledger.get("job-1")!!.phase)
+        run.cancel(); run.join()
+        val rec = ledger.get("job-1")!!
+        assertEquals("failed", rec.desired); assertEquals("interrupted_before_send", rec.reason); assertEquals("DONE", rec.phase)
+        assertTrue(gw.sends.isEmpty()); assertTrue(root().isEmpty())
+        assertTrue(ledger.pendingReports().any { it.jobId == "job-1" })          // reported on the next run, never `unknown`
+    }
+
+    @Test fun aCancelAfterTheHandOffStaysSentUnknown() = runTest {
+        val run = launch { runner.send(mmsJob(text = "hi")) }
+        // The send is waiting for its callback (the PDU is with the platform): a stop must not turn it into `failed`.
+        testScheduler.runCurrent()
+        assertEquals(1, gw.sends.size)
+        run.cancel(); run.join()
+        val rec = ledger.get("job-1")!!
+        assertEquals("DISPATCHED", rec.phase); assertNull(rec.desired)
+    }
+
+    @Test fun theResultRevokesTheUriGrantAndATimedOutWaitLeavesNoBusEntry() = runTest {
+        val h = MmsResultHandler(ledger, files, bus) { gw.revoke(it) }
+        assertEquals(SendOutcome.Dispatched(1), runner.send(mmsJob(text = "hi")))   // the 50 ms wait times out
+        bus.complete("job-1")                                                       // nothing registered any more: a no-op
+        h.onResult("job-1", -1, null)
+        assertEquals(listOf("job-1.pdu"), gw.revoked); assertTrue(root().isEmpty())
     }
 }

@@ -115,7 +115,8 @@ class ContactsApplyRunner(
     private fun replay(c: ContactChange, e: LedgerEntry): ContactChangeResult = when (e.state) {
         ContactChangeResult.State.Applied ->
             if (c.op != ChangeOp.Add) ContactChangeResult.applied(c.id)
-            else c.clientId?.let { cid -> safely { book.findByClientId(cid) } }?.let { ContactChangeResult.applied(c.id, it) } ?: ContactChangeResult.failed(c.id, "error")
+            // The marker is matched whatever account the contact landed in; gone since (the user deleted it): not_found, not "error".
+            else c.clientId?.let { cid -> safely { book.findByClientId(cid) } }?.let { ContactChangeResult.applied(c.id, it.take(ContactNormalizer.MAX_ID)) } ?: ContactChangeResult.failed(c.id, NOT_FOUND)
         ContactChangeResult.State.Failed -> ContactChangeResult.failed(c.id, e.reason ?: "error")
         ContactChangeResult.State.Rejected -> ContactChangeResult.rejected(c.id, e.reason ?: "error")
     }
@@ -130,15 +131,26 @@ class ContactsApplyRunner(
             }
             ChangeOp.Update -> {
                 val key = c.key ?: return ContactChangeResult.failed(c.id, "bad_change")
-                val h = book.find(key)
-                if (h == null || h.rawContacts.isEmpty()) ContactChangeResult.failed(c.id, "not_found")
-                else { book.execute(ContactOpBuilder.update(c, h)); ContactChangeResult.applied(c.id) }
+                when (val r = book.resolve(key)) {
+                    KeyLookup.Gone -> ContactChangeResult.failed(c.id, NOT_FOUND)
+                    KeyLookup.Stale -> ContactChangeResult.failed(c.id, STALE_KEY)         // never a guessed (merged or look-alike) contact
+                    is KeyLookup.Found ->
+                        if (r.handle.rawContacts.isEmpty()) ContactChangeResult.failed(c.id, NOT_FOUND)
+                        else { book.execute(ContactOpBuilder.update(c, r.handle)); ContactChangeResult.applied(c.id) }
+                }
             }
             ChangeOp.Delete -> {
                 val key = c.key ?: return ContactChangeResult.failed(c.id, "bad_change")
-                val h = book.find(key)
-                if (h != null && h.rawContacts.isNotEmpty()) book.execute(ContactOpBuilder.delete(h))
-                ContactChangeResult.applied(c.id)               // already gone counts as applied
+                when (val r = book.resolve(key)) {
+                    KeyLookup.Gone -> ContactChangeResult.applied(c.id)                      // already gone counts as applied
+                    KeyLookup.Stale -> ContactChangeResult.failed(c.id, STALE_KEY)
+                    // A `c<_ID>` key names an aggregate id, which re-aggregation can hand to another contact: never deleted by it.
+                    is KeyLookup.Found -> when {
+                        ContactKeyResolver.isIdForm(key) -> ContactChangeResult.rejected(c.id, UNSTABLE_KEY)
+                        r.handle.rawContacts.isEmpty() -> ContactChangeResult.applied(c.id)
+                        else -> { book.execute(ContactOpBuilder.delete(r.handle)); ContactChangeResult.applied(c.id) }
+                    }
+                }
             }
             ChangeOp.Unknown -> ContactChangeResult.rejected(c.id, "unsupported_op")
         }
@@ -152,6 +164,11 @@ class ContactsApplyRunner(
 
     companion object {
         const val NO_PERMISSION = "no_permission"
+        const val NOT_FOUND = "not_found"
+        /** The key now resolves to a contact whose own key differs (merged, split, re-created): nothing was touched. */
+        const val STALE_KEY = "stale_key"
+        /** A delete by the `c<_ID>` fallback key (a contact without a lookup key) is refused: that id is not stable. */
+        const val UNSTABLE_KEY = "unstable_key"
         /** At most this many changes per run (the rest in a follow-up run): a runaway queue cannot hold the worker for long. */
         const val MAX_CHANGES_PER_RUN = 500
         const val MAX_ATTEMPTS = 5

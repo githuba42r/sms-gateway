@@ -227,7 +227,8 @@ object AppModule {
         MmsUploader(api, store, source, AndroidThumbnails(), settings, st, { pairing.load()?.deviceId })
     @Provides @Singleton fun mmsFiles(@ApplicationContext c: Context) = MmsFiles(java.io.File(c.filesDir, "mms-out"))
     @Provides @Singleton fun mmsBus() = MmsResultBus()
-    @Provides @Singleton fun mmsResultHandler(ledger: JobLedger, files: MmsFiles, bus: MmsResultBus) = MmsResultHandler(ledger, files, bus)
+    @Provides @Singleton fun mmsResultHandler(@ApplicationContext c: Context, ledger: JobLedger, files: MmsFiles, bus: MmsResultBus) =
+        MmsResultHandler(ledger, files, bus) { pdu -> AndroidMmsManagerGateway(c, AndroidSmsManagerGateway(c)).revoke(pdu) }
     @Provides @Singleton fun mmsGateway(@ApplicationContext c: Context): MmsManagerGateway = AndroidMmsManagerGateway(c, AndroidSmsManagerGateway(c))
     @Provides @Singleton fun mmsSendRunner(api: MmsApi, gw: MmsManagerGateway, ledger: JobLedger, limiter: SendLimiter, settings: MmsSettings, files: MmsFiles,
                                            bus: MmsResultBus, state: GatewayState) = MmsSendRunner(api, gw, ledger, limiter, settings, files, bus, state)

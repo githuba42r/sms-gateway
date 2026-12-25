@@ -7,6 +7,7 @@ import com.a42r.smsgateway.fcm.FcmOptions
 import com.a42r.smsgateway.fcm.FirebaseBootstrap
 import com.a42r.smsgateway.data.JobLedger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -14,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.CoroutineContext
 
 /** One pairing per install; pairing again wipes the old key, token and stored state first (only after the user confirmed). */
 class PairingRepository(
@@ -40,6 +42,11 @@ class PairingRepository(
     /** The inbound outbox (message content), its ledger and the history progress belong to the old pairing: cleared on every wipe. */
     private val forgetInbound: suspend () -> Unit = {},
     private val appScope: kotlinx.coroutines.CoroutineScope? = null,
+    /**
+     * Where pairing, unpairing and a server removal run: key generation (StrongBox can take seconds), signing and the encrypted-store
+     * writes never run on the caller's (often the main) thread. Tests pass EmptyCoroutineContext to stay on virtual time.
+     */
+    private val io: CoroutineContext = Dispatchers.IO,
 ) : com.a42r.smsgateway.net.DeviceGoneHandler {
     /** One pairing operation at a time (a double tap on Confirm must not run two wipe/register sequences concurrently). */
     private val mutex = Mutex()
@@ -53,20 +60,25 @@ class PairingRepository(
      * [code] (8-char one-time code) replaces the QR token as the proof when given.
      * Call only after the user confirmed the server host (see [PairingSession]).
      */
-    suspend fun pair(payload: PairingPayload, code: String? = null): Result<Pairing> = mutex.withLock { pairLocked(payload, code) }
+    suspend fun pair(payload: PairingPayload, code: String? = null): Result<Pairing> = withContext(io) { mutex.withLock { pairLocked(payload, code) } }
 
     private suspend fun pairLocked(payload: PairingPayload, code: String?): Result<Pairing> {
+        var wiped = false
         try {
             // Unreadable-for-now storage is not "unpaired": wiping or registering now could orphan a device that is still paired.
-            if (!store.available) throw PairingFailure(PairingError.StorageUnavailable,
-                "Secure storage on this phone is not available right now (it may still be starting up). Wait a minute and try again.")
+            if (!store.available) throw PairingFailure(PairingError.StorageUnavailable, STORAGE_UNAVAILABLE)
             if (payload.expires != null && payload.expires <= nowSeconds()) throw PairingFailure(PairingError.Expired, "Pairing code has expired")
             val proof = code?.trim()?.takeIf { it.isNotEmpty() } ?: payload.token
                 ?: throw PairingFailure(PairingError.InvalidPayload, "No pairing token or code")
             val fcm = effectiveFcm(payload) ?: throw PairingFailure(PairingError.NoFcmOptions, "This server has not set up push (no FCM options in the pairing code)")
             if (!playServices()) throw PairingFailure(PairingError.NoPlayServices, "Google Play services is missing or out of date, so push notifications cannot work on this phone")
+            // The Keystore must be able to make a key BEFORE the old pairing is wiped (an Error such as NoSuchMethodError too).
+            try { signer.preflight() } catch (e: Throwable) {
+                throw PairingFailure(PairingError.KeyFailed, "Could not create the device key", e)
+            }
+            wiped = true
             wipe()
-            val pubPem = try { signer.generate() } catch (e: Exception) {
+            val pubPem = try { signer.generate() } catch (e: Throwable) {
                 throw PairingFailure(PairingError.KeyFailed, "Could not create the device key", e)
             }
             val fcmToken = try {
@@ -78,7 +90,9 @@ class PairingRepository(
             val req = RegisterRequest(
                 token = if (usesCode) null else proof, code = if (usesCode) proof else null,
                 fcmToken = fcmToken, devicePubkey = pubPem,
-                signature = signer.sign("$fcmToken|$proof".toByteArray()),
+                signature = try { signer.sign("$fcmToken|$proof".toByteArray()) } catch (e: Throwable) {
+                    throw PairingFailure(PairingError.KeyFailed, "Could not sign with the device key", e)
+                },
                 name = deviceName, sims = sims.read(), model = model,
                 hardwareId = try { hardwareId.get() } catch (e: Exception) { null },
             )
@@ -92,7 +106,8 @@ class PairingRepository(
             throw e
         } catch (e: Exception) {
             val f = e as? PairingFailure ?: PairingFailure(PairingError.Server, e.message ?: "Pairing failed", e)
-            if (f.error !in NO_WIPE) runCatching { wipe() }       // nothing half-paired stays behind
+            // Nothing half-paired stays behind; a failure before the wipe (checks, the key preflight) leaves the old pairing as it was.
+            if (wiped && f.error !in NO_WIPE) runCatching { wipe() }
             runCatching { store.lastError = f.message }
             return Result.failure(f)
         }
@@ -108,8 +123,17 @@ class PairingRepository(
         }
     }
 
-    /** Local wipe; the server-side unpair happens from the web UI. Finishes even if the caller (a ViewModel scope) is cancelled. */
-    suspend fun unpair() = mutex.withLock { wipe() }
+    /**
+     * Local wipe; the server-side unpair happens from the web UI. Finishes even if the caller (a ViewModel scope) is cancelled.
+     * Refused (nothing touched) while secure storage cannot be opened: the pairing could not be removed, and deleting the device key
+     * alone would leave a saved pairing that can never sign again.
+     */
+    suspend fun unpair(): Result<Unit> = withContext(io) {
+        mutex.withLock {
+            if (!runCatching { store.available }.getOrDefault(false)) return@withLock Result.failure(PairingFailure(PairingError.StorageUnavailable, STORAGE_UNAVAILABLE))
+            wipe(); Result.success(Unit)
+        }
+    }
 
     /**
      * The server removed this phone (unpair push, or 401 device_unknown/device_revoked): wipe like Unpair does (pairing, ledger, work,
@@ -120,7 +144,7 @@ class PairingRepository(
      * NonCancellable and the work cancel comes last. With an [appScope] (the app's) only the local part runs here (milliseconds:
      * the doorbell's FCM thread is never held by network I/O); the FCM token deletion and the work cancel follow in the background.
      */
-    suspend fun removedByServer(deviceId: String): Boolean = mutex.withLock {
+    suspend fun removedByServer(deviceId: String): Boolean = withContext(io) { mutex.withLock {
         withContext(NonCancellable) {
             if (runCatching { store.load()?.deviceId }.getOrNull() != deviceId) return@withContext false
             val old = wipeLocal()
@@ -134,7 +158,7 @@ class PairingRepository(
             }
             true
         }
-    }
+    } }
 
     override suspend fun onDeviceGone(deviceId: String) { removedByServer(deviceId) }
 
@@ -153,8 +177,9 @@ class PairingRepository(
     private suspend fun wipeLocal(): FcmOptions? {
         val fcm = runCatching { store.load()?.fcm }.getOrNull()
         runCatching { state?.pairedDeviceId = null }
-        runCatching { store.clear() }
-        runCatching { signer.delete() }
+        val cleared = runCatching { store.clear() }.getOrDefault(false)
+        // The key goes only with the pairing: a pairing left saved (the write failed) must still be able to sign, or be wiped later.
+        if (cleared || runCatching { store.load() }.getOrNull() == null) runCatching { signer.delete() }
         data.forget()
         return fcm
     }
@@ -173,6 +198,7 @@ class PairingRepository(
 
     private companion object {
         const val FCM_RELEASE_TIMEOUT_MS = 10_000L
+        const val STORAGE_UNAVAILABLE = "Secure storage on this phone is not available right now (it may still be starting up). Wait a minute and try again."
         val NO_WIPE = setOf(PairingError.StorageUnavailable, PairingError.InvalidPayload, PairingError.Expired, PairingError.NoFcmOptions, PairingError.NoPlayServices, PairingError.InvalidServerUrl)
     }
 }

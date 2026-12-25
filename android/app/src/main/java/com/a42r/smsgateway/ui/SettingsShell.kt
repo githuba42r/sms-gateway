@@ -280,6 +280,7 @@ fun ServerPage(e: SettingsEnv, verify: VerifyViewModel = hiltViewModel()) {
     }
     HorizontalDivider()
     OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().testTag("unpair")) { Text(stringResource(R.string.unpair)) }
+    e.state.unpairError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("unpair_error")) }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text(stringResource(R.string.unpair_title)) },

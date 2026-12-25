@@ -10,6 +10,8 @@ interface KeyValueStore {
     fun keys(): Set<String>
     /** False while the backing storage cannot be opened (see [SecureKv]): reads are empty and writes fail, nothing was deleted. */
     val available: Boolean get() = true
+    /** True when the backing storage is already open (never triggers an open). Plain stores are always open. */
+    val opened: Boolean get() = true
 }
 
 class MemoryKv : KeyValueStore {

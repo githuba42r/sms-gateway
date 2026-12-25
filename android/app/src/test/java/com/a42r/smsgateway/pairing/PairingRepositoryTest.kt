@@ -344,7 +344,7 @@ class WipeSurvivesCancellationTest {
     @Test fun storeIsClearedBeforeAnythingElseAndWorkIsCancelledLast() = kotlinx.coroutines.runBlocking {
         val order = mutableListOf<String>()
         val s = object : com.a42r.smsgateway.data.PairingStore by store {
-            override fun clear() { order += "store"; store.clear() }
+            override fun clear(): Boolean { order += "store"; return store.clear() }
         }
         val sig = object : com.a42r.smsgateway.device.DeviceSigner by signer { override fun delete() { order += "signer"; signer.delete() } }
         val r = PairingRepository(FakeApi(), sig, FirebaseBootstrap(gateway), s, FakeSims(), "n", "m", nowSeconds = { 1000 },

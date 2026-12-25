@@ -58,6 +58,13 @@ fun GatewayApp(vm: PairViewModel, hvm: HeartbeatViewModel = androidx.hilt.naviga
     val hb by hvm.ui.collectAsStateWithLifecycle()
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { hvm.refresh() }
     val pairing = state.pairing
+    if (state.loading) {
+        // The first open of the encrypted stores runs off the main thread; until it is done neither screen is shown.
+        Row(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp).testTag("loading"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.height(24.dp)); Text(stringResource(R.string.loading))
+        }
+        return
+    }
     if (pairing != null) { GatewayShell(SettingsEnv(pairing, state, hb, vm, hvm)); return }
     Column(
         Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),

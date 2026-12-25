@@ -34,7 +34,8 @@ interface PairingStore {
     fun load(): Pairing?
     /** Replaces the pairing in ONE write: a concurrent reader sees the old or the new pairing, never none; a failed write keeps the old one. */
     fun save(pairing: Pairing)
-    fun clear()
+    /** True when the pairing is gone for certain (false: the write failed, so the pairing may still be stored). */
+    fun clear(): Boolean
     /** Records the token the server now has, for the pairing of [deviceId] only (false if not paired to it or the write failed). One write. */
     fun updateFcmToken(deviceId: String, token: String): Boolean {
         val p = load()?.takeIf { it.deviceId == deviceId } ?: return false
@@ -53,6 +54,8 @@ interface PairingStore {
     }
     /** False while secure storage cannot be opened (nothing was deleted; the app must not treat this as "unpaired" and re-pair). */
     val available: Boolean get() = true
+    /** True once the backing store was opened in this process (cheap, never opens it): see [PairedDeviceId.resolve]. */
+    val opened: Boolean get() = true
 }
 
 /**
@@ -68,6 +71,7 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
         set(v) { if (v == null) kv.remove(LAST_ERROR) else kv.put(LAST_ERROR, v) }
 
     override val available: Boolean get() = kv.available
+    override val opened: Boolean get() = kv.opened
 
     override fun load(): Pairing? {
         kv.get(BLOB)?.let { b -> return runCatching { json.decodeFromString(Stored.serializer(), b).toPairing() }.getOrNull() }
@@ -107,9 +111,10 @@ class EncryptedPairingStore(private val kv: KeyValueStore) : PairingStore {
     }
 
     /** The blob goes first: one write makes the phone unpaired, whatever happens to the rest. */
-    override fun clear() = synchronized(lock) {
-        kv.remove(BLOB)
+    override fun clear(): Boolean = synchronized(lock) {
+        val blobGone = kv.remove(BLOB)
         kv.keys().forEach { kv.remove(it) }
+        blobGone && kv.get(BLOB) == null && loadLegacy() == null
     }
 
     @Serializable

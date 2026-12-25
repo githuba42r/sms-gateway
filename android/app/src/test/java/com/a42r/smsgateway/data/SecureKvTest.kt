@@ -236,4 +236,11 @@ class SecureKvTest {
         assertNull(s.get("x")); assertTrue(s.put("x", "y")); assertEquals("y", store("gw_pairing").get("x"))
         assertTrue(resets.isEmpty())
     }
+
+    /** Task 69 M5: `opened` never opens the store (the receiver path asks it before deciding whether to open). */
+    @Test fun openedIsFalseUntilFirstUseAndNeverOpens() {
+        val s = store("p", legacy = false)
+        assertFalse(s.opened); assertFalse(s.opened); assertTrue(ks.files.isEmpty())
+        s.put("a", "1"); assertTrue(s.opened)
+    }
 }

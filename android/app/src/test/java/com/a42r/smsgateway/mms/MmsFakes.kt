@@ -72,6 +72,8 @@ class FakeMmsGateway : MmsManagerGateway {
     val sends = mutableListOf<Triple<String, Int?, ByteArray>>()
     var throwOnSend: Throwable? = null
     var onSend: (String, File) -> Unit = { _, _ -> }
+    val revoked = mutableListOf<String>()
+    override fun revoke(pdu: File) { revoked += pdu.name }
     override fun hasSendPermission() = permission
     override fun isValidSubscription(subscriptionId: Int) = validSubs?.contains(subscriptionId) ?: true
     override fun simCountryIso(subscriptionId: Int?) = country
@@ -95,6 +97,8 @@ class FakeMmsApi : MmsApi {
     val attachments = HashMap<String, ByteArray>()
     val downloads = mutableListOf<Pair<String, String>>()
     var downloadOutcome: ((String) -> DownloadOutcome?)? = null
+    /** Runs inside every download before it answers (e.g. suspends forever, so the test can cancel mid-download). */
+    var downloadGate: (suspend () -> Unit)? = null
 
     @Suppress("UNCHECKED_CAST")
     override suspend fun uploadMms(items: List<MmsUploadItem>): MmsMetaOutcome {
@@ -112,6 +116,7 @@ class FakeMmsApi : MmsApi {
     override suspend fun putPartMissing(deviceMsgId: String, ordinal: Int): PartOutcome { missing += deviceMsgId to ordinal; return PartOutcome.Stored }
     override suspend fun downloadAttachment(jobId: String, attachmentId: String, dest: File, maxBytes: Long): DownloadOutcome {
         downloads += jobId to attachmentId
+        downloadGate?.invoke()
         downloadOutcome?.invoke(attachmentId)?.let { return it }
         val b = attachments[attachmentId] ?: return DownloadOutcome.Gone(404)
         dest.writeBytes(b)

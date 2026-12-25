@@ -9,3 +9,13 @@
 # Keep source file names and line numbers in release stack traces (retrace them with build/outputs/mapping/release/mapping.txt).
 -keepattributes SourceFile,LineNumberTable
 -dontwarn org.slf4j.**
+# Secure-storage self-heal (data/SecureKv.kt StoreFailure): library exception classes it recognises keep their names (it matches them
+# by reference too, but `describe()` logs and the name fallback need the real name). Pinned by StoreFailureKeepRulesTest.
+-keepnames class com.google.crypto.tink.shaded.protobuf.InvalidProtocolBufferException
+# Readable exception names in every release log line that prints a class name (cheap: names only, no members kept).
+-keepnames class * extends java.lang.Throwable
+# Release builds drop debug and verbose logging (timing and metadata for logcat readers); info, warn and error stay.
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+}

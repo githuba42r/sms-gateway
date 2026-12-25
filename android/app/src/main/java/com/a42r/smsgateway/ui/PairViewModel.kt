@@ -21,11 +21,14 @@ import com.a42r.smsgateway.pairing.PairingSession
 import com.a42r.smsgateway.pairing.PendingPairing
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class UiState(
@@ -58,6 +61,10 @@ data class UiState(
     /** Task 17: newest received SMS (time + upload state only) and the unacknowledged count dropped by the outbox cap. */
     val lastInbound: com.a42r.smsgateway.sms.LastInbound? = null,
     val inboundDroppedUnseen: Int = 0,
+    /** The first read of the (encrypted) stores has not finished yet: the screen shows a spinner, never the pairing screen. */
+    val loading: Boolean = false,
+    /** Unpair was refused (secure storage unreadable): nothing was changed. Shown under the Unpair button. */
+    val unpairError: String? = null,
 )
 
 @HiltViewModel
@@ -73,10 +80,19 @@ class PairViewModel @Inject constructor(
     private val inbound: com.a42r.smsgateway.sms.InboundStatusStore,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(UiState(pairing = repo.current(), error = store.lastError).withStatus())
+    // The first Keystore / Tink open of the process can block (right after boot): never on the main thread.
+    private val _state = MutableStateFlow(UiState(loading = true))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    init { refreshToken() }
+    init {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val pairing = repo.current(); val error = store.lastError
+                _state.update { it.copy(loading = false, pairing = pairing, error = it.error ?: error).withStatus() }
+            }
+            refreshToken()
+        }
+    }
 
     private fun UiState.withStatus() = copy(
         lastDoorbellMs = gw.lastDoorbellMs, lastJobState = gw.lastJobState, lastJobMs = gw.lastJobMs,
@@ -89,9 +105,13 @@ class PairViewModel @Inject constructor(
     )
 
     /** Call from onResume and after a permission answer. */
-    fun refreshStatus() = _state.update {
-        // A background wipe (unpair push, device removed) leaves nothing stored: follow the store, unless it merely cannot be read now.
-        it.copy(pairing = if (store.available) repo.current() else (it.pairing ?: repo.current())).withStatus()
+    fun refreshStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            // A background wipe (unpair push, device removed) leaves nothing stored: follow the store, unless it merely cannot be read now.
+            val available = store.available
+            val current = repo.current()
+            _state.update { if (it.loading) it else it.copy(pairing = if (available) current else (it.pairing ?: current)).withStatus() }
+        }
     }
 
     fun noticeNoSimPermission() = _state.update { it.copy(notice = "Phone permission denied: this device is registered with no SIM numbers. You can grant it later in system settings and re-pair.") }
@@ -123,17 +143,22 @@ class PairViewModel @Inject constructor(
         if (session.pending == null || _state.value.busy) return
         _state.update { it.copy(busy = true, error = null, pending = null) }
         viewModelScope.launch {
-            val result = try { session.confirm() } catch (e: IllegalStateException) { Result.failure(e) }
-            result.onSuccess { p -> gw.pairingInvalid = false; gw.removedFromServer = false; gw.clearStorageReset("pairing"); startHeartbeats(); _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null, notice = if (p.repaired) REPAIRED_NOTICE else null).withStatus() }; refreshToken() }
-                .onFailure { e -> _state.update { it.copy(busy = false, error = describe(e), pairing = repo.current()) } }
+            val result = try { session.confirm() } catch (e: IllegalStateException) { Result.failure(e) }     // the repository runs on IO
+            withContext(Dispatchers.IO) {
+                result.onSuccess { p -> gw.pairingInvalid = false; gw.removedFromServer = false; gw.clearStorageReset("pairing"); startHeartbeats(); _state.update { it.copy(busy = false, pairing = p, error = null, tokenPresent = null, notice = if (p.repaired) REPAIRED_NOTICE else null).withStatus() } }
+                    .onFailure { e -> val current = repo.current(); _state.update { it.copy(busy = false, error = describe(e), pairing = current) } }
+            }
+            if (result.isSuccess) refreshToken()
         }
     }
 
     fun saveLimits(perHour: Int?, perDay: Int?, premiumDeny: Boolean, simCountryOnly: Boolean) {
-        val c = limiter.config
-        val ok = limiter.saveConfig(LimitConfig(perHour ?: c.perHour, perDay ?: c.perDay, premiumDeny, simCountryOnly))
-        if (ok) gw.clearStorageReset("limits")
-        _state.update { it.copy(notice = if (ok) "Limits saved." else "The limits could not be saved (secure storage is not writable right now). Sending stays blocked until it is.").withStatus() }
+        viewModelScope.launch(Dispatchers.IO) {          // an encrypted-store write
+            val c = limiter.config
+            val ok = limiter.saveConfig(LimitConfig(perHour ?: c.perHour, perDay ?: c.perDay, premiumDeny, simCountryOnly))
+            if (ok) gw.clearStorageReset("limits")
+            _state.update { it.copy(notice = if (ok) "Limits saved." else "The limits could not be saved (secure storage is not writable right now). Sending stays blocked until it is.").withStatus() }
+        }
     }
 
     fun smsPermissionAsked(): Boolean = gw.smsPermissionAsked
@@ -141,12 +166,14 @@ class PairViewModel @Inject constructor(
 
     fun unpair() {
         viewModelScope.launch {
-            // NonCancellable: leaving the screen mid-wipe must not leave a half-unpaired phone.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                repo.unpair()           // also cancels queued work and clears the job ledger (every wipe path does)
-                gw.clear()
+            // NonCancellable: leaving the screen mid-wipe must not leave a half-unpaired phone. Off the main thread (Keystore, encrypted store).
+            _state.update { it.copy(unpairError = null) }
+            withContext(NonCancellable + Dispatchers.IO) {
+                // Also cancels queued work and clears the job ledger (every wipe path does). Refused while secure storage is unreadable.
+                repo.unpair()
+                    .onSuccess { gw.clear(); _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() } }
+                    .onFailure { e -> _state.update { it.copy(unpairError = describe(e)).withStatus() } }
             }
-            _state.update { UiState(notice = "Unpaired on this phone. Remove the device in the web UI too.").withStatus() }
         }
     }
 
@@ -158,8 +185,8 @@ class PairViewModel @Inject constructor(
     }
 
     private fun refreshToken() {
-        val fcm = repo.current()?.fcm ?: return
         viewModelScope.launch {
+            val fcm = withContext(Dispatchers.IO) { repo.current()?.fcm } ?: return@launch
             val ok = try { firebase.ensure(fcm); firebase.token().isNotEmpty() } catch (e: Exception) { false }
             _state.update { it.copy(tokenPresent = ok) }
         }

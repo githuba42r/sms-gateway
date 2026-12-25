@@ -200,4 +200,48 @@ class ContactsApplyRunnerTest {
         t += 5_000; api.fetches += page(upd("c")); runner.run(0)
         assertEquals(ContactsApplyStatus(3, t, t, null), store.status())
     }
+
+    // ---- Task 69 H3 / H4 ----
+
+    @Test fun aStaleKeyIsNeverUpdatedOrDeleted() = runTest {
+        book.contacts["k1"] = contactHandle(1, 10L to DataKinds.NAME); book.contacts["k2"] = contactHandle(2)
+        book.stale += "k1"; book.stale += "k2"
+        api.fetches += page(upd("u", "k1"), del("d", "k2"))
+        runner.run(0)
+        assertEquals(listOf(ContactChangeResult.failed("u", "stale_key"), ContactChangeResult.failed("d", "stale_key")), posted())
+        assertTrue(book.batches.isEmpty()); assertEquals(2, book.contacts.size)
+    }
+
+    @Test fun aDeleteByTheIdFallbackKeyIsRefusedButAnUpdateIsApplied() = runTest {
+        book.contacts["c42"] = contactHandle(42, 10L to DataKinds.NAME)
+        api.fetches += page(del("d", "c42"), upd("u", "c42"))
+        runner.run(0)
+        assertEquals(listOf(ContactChangeResult.rejected("d", "unstable_key"), ContactChangeResult.applied("u")), posted())
+        assertTrue(book.batches.single().none { it is ProviderOp.DeleteRaw }); assertTrue("c42" in book.contacts)
+    }
+
+    @Test fun aDeleteByAGoneIdFallbackKeyIsAlreadyDone() = runTest {
+        api.fetches += page(del("d", "c42"))
+        runner.run(0)
+        assertEquals(listOf(ContactChangeResult.applied("d")), posted()); assertTrue(book.batches.isEmpty())
+    }
+
+    @Test fun aReplayedAppliedAddIsAppliedWithItsKeyAgain() = runTest {
+        api.postAnswers += ContactResultsOutcome.RetryLater(null)          // the results POST is lost: the ledger keeps the answer
+        api.fetches += page(add("a", "cid-1"))
+        runner.run(0)
+        assertEquals(ContactChangeResult.applied("a", "new-key-1"), posted().single())
+        // The server offers the change again (replayed from the ledger). The marker finds the contact (whatever its account): applied.
+        api.fetches += page(add("a", "cid-1"))
+        runner.run(0)
+        assertEquals(ContactChangeResult.applied("a", "new-key-1"), posted().last()); assertEquals(1, book.batches.size)
+    }
+
+    @Test fun aReplayedAddWhoseContactWasDeletedSinceIsNotFound() = runTest {
+        api.postAnswers += ContactResultsOutcome.RetryLater(null)
+        api.fetches += page(add("a", "cid-1")); runner.run(0)
+        book.byClient.clear()
+        api.fetches += page(add("a", "cid-1")); runner.run(0)
+        assertEquals(ContactChangeResult.failed("a", "not_found"), posted().last()); assertEquals(1, book.batches.size)
+    }
 }

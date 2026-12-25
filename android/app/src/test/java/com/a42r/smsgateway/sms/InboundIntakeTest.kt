@@ -76,4 +76,23 @@ class InboundIntakeTest {
         assertEquals("dev", dao.outbox.values.single().deviceId)
         assertEquals(0, st.counter("inbound_unpaired"))
     }
+
+    /** Task 69 M5: a cold receiver does not open the encrypted store when the plain copy answers. */
+    @Test fun aNotYetOpenedStoreIsNotOpenedWhenThePlainCopyExists() {
+        val st = GatewayState(MemoryKv()).apply { pairedDeviceId = "dev" }
+        var opened = 0
+        val cold = object : com.a42r.smsgateway.data.PairingStore by com.a42r.smsgateway.pairing.FakeStore() {
+            override val opened = false
+            override val available: Boolean get() { opened++; return true }
+            override fun load(): com.a42r.smsgateway.data.Pairing? { opened++; return null }
+        }
+        assertEquals("dev", com.a42r.smsgateway.data.PairedDeviceId.resolve(cold, st)); assertEquals(0, opened)
+        // Without a copy the store decides, as before ("readable and unpaired" is unpaired).
+        st.pairedDeviceId = null
+        assertEquals(null, com.a42r.smsgateway.data.PairedDeviceId.resolve(cold, st)); assertTrue(opened > 0)
+        // Once open, a readable store wins over a copy.
+        val warm = object : com.a42r.smsgateway.data.PairingStore by com.a42r.smsgateway.pairing.FakeStore() {}
+        st.pairedDeviceId = "stale"
+        assertEquals(null, com.a42r.smsgateway.data.PairedDeviceId.resolve(warm, st))
+    }
 }

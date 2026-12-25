@@ -42,9 +42,7 @@ internal const val NOTIFICATION_ID = 4201
 /** Minimal, non-sensitive notification: no recipient, no text. Type dataSync (declared in the manifest) on API 29+. */
 internal fun foregroundInfo(context: Context): ForegroundInfo {
     val nm = context.getSystemService(NotificationManager::class.java)
-    if (Build.VERSION.SDK_INT >= 26) {
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Gateway activity", NotificationManager.IMPORTANCE_LOW))
-    }
+    nm.createNotificationChannel(NotificationChannel(CHANNEL, "Gateway activity", NotificationManager.IMPORTANCE_LOW))     // minSdk 26
     val n = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(android.R.drawable.stat_notify_sync)
         .setContentTitle("SMS Gateway")

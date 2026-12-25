@@ -74,7 +74,7 @@ object MmsPduEncoder {
         out.write(H_VERSION); out.write(V_VERSION_1_2)
         out.write(H_FROM); out.write(1); out.write(V_INSERT_ADDRESS_TOKEN)
         out.write(H_TO); textString(out, spec.to + "/TYPE=PLMN")
-        spec.subject?.takeIf { it.isNotBlank() }?.let { s ->
+        spec.subject?.let(::stripControls)?.takeIf { it.isNotBlank() }?.let { s ->
             val b = s.toByteArray(Charsets.UTF_8)
             val q = if (b.isNotEmpty() && (b[0].toInt() and 0xFF) > 0x7F) 1 else 0
             out.write(H_SUBJECT); valueLength(out, 1 + q + b.size + 1); out.write(CHARSET_UTF8)
@@ -119,11 +119,14 @@ object MmsPduEncoder {
         return h.toByteArray()
     }
 
+    /** A NUL or other control byte would end a WSP text-string early and corrupt the PDU (the input is server-signed: robustness only). */
+    internal fun stripControls(s: String): String = s.filterNot { it < ' ' || it == '\u007f' }
+
     private fun isText(contentType: String) = normalizeType(contentType).startsWith("text/")
 
     /** `text/x-vcard` and `text/vcard` are the same thing; types are lower-cased and stripped of parameters. */
     fun normalizeType(t: String): String {
-        val base = t.substringBefore(';').trim().lowercase()
+        val base = stripControls(t).substringBefore(';').trim().lowercase()
         return if (base == "text/vcard") "text/x-vcard" else base
     }
 

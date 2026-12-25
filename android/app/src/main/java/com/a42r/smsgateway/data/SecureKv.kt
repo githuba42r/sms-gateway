@@ -26,11 +26,28 @@ interface SecureBackend {
  * The OUTERMOST exception of either kind in the cause chain decides: Android Keystore reports a GCM tag mismatch as an
  * AEADBadTagException caused by android.security.KeyStoreException (definitive), while a KeyStoreException or ProviderException
  * that wraps a decryption error means the Keystore itself failed (transient). Unknown failures never delete data.
+ *
+ * Release builds are minified: R8 renames LIBRARY classes (Tink's shaded protobuf InvalidProtocolBufferException became `D`), so a
+ * library class is matched by reference ([LIBRARY_TYPES], `is`) AND its name is kept by `-keepnames` in proguard-rules.pro
+ * ([LIBRARY_CLASS_NAMES], pinned by a test). Name matching remains only for framework classes (never renamed: they live in the OS)
+ * and for the hidden ones the app cannot reference (android.security.KeyStoreException, KeyStoreConnectException).
  */
 object StoreFailure {
-    private val DEFINITIVE = setOf("AEADBadTagException", "InvalidProtocolBufferException", "KeyPermanentlyInvalidatedException", "UnrecoverableKeyException")
+    /** Framework (boot classpath) class names: R8 never renames them. */
+    private val DEFINITIVE = setOf("AEADBadTagException", "KeyPermanentlyInvalidatedException", "UnrecoverableKeyException")
     private val TRANSIENT = setOf("KeyStoreException", "ProviderException", "RemoteException", "DeadObjectException", "DeadSystemException",
         "TransactionTooLargeException", "UserNotAuthenticatedException", "KeyStoreConnectException")
+
+    /**
+     * Library classes bundled into the APK (renamed by R8 unless kept). Each must have a `-keepnames class <name>` rule (pinned by
+     * StoreFailureKeepRulesTest). They are matched by class (isInstance; Tink is a runtime-only dependency of security-crypto, so the
+     * class is loaded by its literal name, which R8 also rewrites if it ever renames it) and by simple name.
+     */
+    val LIBRARY_CLASS_NAMES: List<String> = listOf("com.google.crypto.tink.shaded.protobuf.InvalidProtocolBufferException")
+    private val LIBRARY_TYPES: List<Class<*>> = listOfNotNull(
+        runCatching { Class.forName("com.google.crypto.tink.shaded.protobuf.InvalidProtocolBufferException") }.getOrNull(),
+    )
+    private val LIBRARY_SIMPLE = LIBRARY_CLASS_NAMES.map { it.substringAfterLast('.') }.toSet()
 
     fun isDefinitive(e: Throwable): Boolean {
         for (t in chain(e)) {
@@ -47,7 +64,8 @@ object StoreFailure {
     private fun names(t: Throwable) = generateSequence<Class<*>>(t.javaClass) { it.superclass }.map { it.simpleName }.toList()
     private fun isTransient(t: Throwable) = names(t).any { it in TRANSIENT } ||
         (t is IllegalStateException && t.message.orEmpty().lowercase().let { "locked" in it || "unlock" in it })
-    private fun isDefinitiveType(t: Throwable) = names(t).any { it in DEFINITIVE } ||
+    private fun isDefinitiveType(t: Throwable) = LIBRARY_TYPES.any { it.isInstance(t) } ||
+        names(t).any { it in DEFINITIVE || it in LIBRARY_SIMPLE } ||
         (t.javaClass == java.security.GeneralSecurityException::class.java && t.message.orEmpty().let { "invalid keyset" in it || "corrupted" in it })
 }
 
@@ -85,6 +103,7 @@ class SecureKv(
         private set
 
     override val available: Boolean get() = synchronized(lock) { open() != null }
+    override val opened: Boolean get() = synchronized(lock) { delegate != null }
 
     private fun open(): KeyValueStore? {
         delegate?.let { return it }

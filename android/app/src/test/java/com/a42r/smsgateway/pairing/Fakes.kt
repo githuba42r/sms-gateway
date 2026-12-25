@@ -11,7 +11,8 @@ class FakeStore : PairingStore {
     override var lastError: String? = null
     override fun load() = current
     override fun save(pairing: Pairing) { current = pairing }
-    override fun clear() { current = null }
+    var clearFails = false
+    override fun clear(): Boolean { if (clearFails) return false; current = null; return true }
 }
 
 class FakeSigner : DeviceSigner {

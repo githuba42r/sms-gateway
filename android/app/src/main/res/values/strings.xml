@@ -11,12 +11,9 @@
     <string name="network_cellular">Mobile data</string>
     <string name="network_ethernet">Ethernet</string>
     <string name="network_none">No connection</string>
-    <string name="open_setup">Setup checklist</string>
-    <string name="open_settings">Heartbeat settings</string>
     <string name="back">Back</string>
 
     <!-- Heartbeat settings -->
-    <string name="settings_title">Heartbeat settings</string>
     <string name="settings_intro">The phone tells your server it is alive, with its battery, network and SIM list, on this schedule. The server shows it as offline after missing two of them. Android decides the exact time to save battery, so a heartbeat can be a little late.</string>
     <string name="settings_interval_title">How often to check in</string>
     <string name="interval_15m">Every 15 minutes</string>
@@ -28,7 +25,6 @@
     <string name="interval_other">Every %1$d minutes</string>
     <string name="send_heartbeat_now">Send heartbeat now</string>
     <string name="send_heartbeat_queued">Heartbeat requested. The result appears below in a few seconds.</string>
-    <string name="settings_server">Server</string>
     <string name="settings_last_heartbeat">Last heartbeat</string>
     <string name="settings_last_never">never</string>
     <string name="settings_last_line">%1$s: %2$s</string>
@@ -50,7 +46,6 @@
     <string name="settings_sim_default_note">Choose the default SIM on the server\'s Devices page.</string>
 
     <!-- Setup checklist -->
-    <string name="setup_title">Setup checklist</string>
     <string name="setup_all_set">All set. This phone is ready to send messages and check in.</string>
     <string name="setup_todo">A few things still need your attention.</string>
     <string name="status_done">Done</string>
@@ -188,7 +183,6 @@
     <string name="page_limits">Sending limits</string>
     <string name="page_server">Server and pairing</string>
     <string name="page_about">About and diagnostics</string>
-    <string name="page_opened">%1$s page</string>
 
     <!-- Sending limits page -->
     <string name="limits_reset">Your sending limits were reset to the defaults on %1$s because their encrypted storage could not be read. Check them and save again.</string>
@@ -239,6 +233,7 @@
     <string name="unpair_title">Unpair this phone?</string>
     <string name="unpair_body">Removes the pairing, device key and push token from this phone. Also remove the device in the web UI.</string>
     <string name="cancel">Cancel</string>
+    <string name="loading">Opening…</string>
 
     <!-- About and diagnostics page -->
     <string name="about_version">App version</string>

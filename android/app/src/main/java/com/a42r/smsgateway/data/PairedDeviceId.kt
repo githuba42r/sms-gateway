@@ -8,6 +8,10 @@ package com.a42r.smsgateway.data
  */
 object PairedDeviceId {
     fun resolve(store: PairingStore, state: GatewayState): String? {
+        // A cold receiver (right after unlock, telephony redelivering queued SMS) must not spend its 10 s broadcast budget on the FIRST
+        // Keystore/Tink open: while the store is not open yet in this process, a present copy answers. It is written after every
+        // pairing and removed FIRST on every wipe and store reset, so it never names a pairing that was removed; app start re-mirrors.
+        if (!runCatching { store.opened }.getOrDefault(true)) runCatching { state.pairedDeviceId }.getOrNull()?.let { return it }
         runCatching { store.load() }.getOrNull()?.let { return it.deviceId }
         if (runCatching { store.available }.getOrDefault(false)) return null
         return runCatching { state.pairedDeviceId }.getOrNull()

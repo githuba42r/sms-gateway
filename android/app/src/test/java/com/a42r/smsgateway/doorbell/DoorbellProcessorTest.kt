@@ -163,10 +163,10 @@ class DoorbellProcessorTest {
 
     // ---- Task 47: type unpair ----
     @Test fun validUnpairDoorbellWipesOnceAndIsIdempotent() {
-        assertEquals(DoorbellResult.Accepted("unpair"), ring("unpair", "u1"))
+        assertEquals(DoorbellResult.Accepted("unpair"), ring("unpair", "unpair-u1"))
         assertEquals(listOf("unpair:dev"), actions.calls)
-        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u1"))      // the server's retry of the same push
-        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u2"))
+        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "unpair-u1"))      // the server's retry of the same push
+        assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "unpair-u2"))
         assertEquals(listOf("unpair:dev"), actions.calls)
     }
 
@@ -179,14 +179,37 @@ class DoorbellProcessorTest {
     }
 
     @Test fun duplicateUnpairPushIdIsIgnoredWhilePaired() {
-        state.markSeen("dup")
-        assertEquals(DoorbellResult.Ignored("duplicate"), ring("unpair", "dup"))
+        state.markSeen("unpair-dup")
+        assertEquals(DoorbellResult.Ignored("duplicate"), ring("unpair", "unpair-dup"))
         assertEquals(emptyList<String>(), actions.calls)
     }
 
     @Test fun anUnpairWhenNotPairedDoesNothing() {
         store.current = null
         assertEquals(DoorbellResult.Ignored("not_paired"), ring("unpair", "u6")); assertEquals(emptyList<String>(), actions.calls)
+    }
+
+    // ---- Task 69 M3: an unpair ring is accepted only under the server's `unpair-` push id ----
+    @Test fun unpairUnderAJobOrOtherPushIdIsDroppedAndWipesNothing() {
+        // A doorbell forged under a `send` ring's push id (the job id), e.g. after a nonce reuse, must not wipe the pairing.
+        for (id in listOf("j1", "0123456789abcdef", "Unpair-1", "xunpair-1", "unpair", "")) {
+            assertEquals(DoorbellResult.Ignored("unpair_bad_push_id"), ring("unpair", id))
+        }
+        assertEquals(emptyList<String>(), actions.calls); assertEquals("dev", store.current?.deviceId)
+        assertEquals(6, state.counter("doorbell_unpair_bad_push_id"))
+        // The check never relaxes the others: the right prefix for another server is still dropped first.
+        assertEquals(DoorbellResult.Ignored("wrong_server"), ring("unpair", "unpair-9", "https://evil.example.com"))
+        // Other types keep their push ids unchanged (the server's job ids carry no prefix).
+        assertEquals(DoorbellResult.Accepted("send"), ring("send", "j2"))
+    }
+
+    @Test fun theSharedUnpairVectorUsesTheUnpairPrefix() {
+        val f = java.io.File("../../docs/test-vectors-unpair.json").takeIf { it.exists() } ?: java.io.File("docs/test-vectors-unpair.json")
+        val v = kotlinx.serialization.json.Json.parseToJsonElement(f.readText()).let { (it as kotlinx.serialization.json.JsonObject)["doorbell"] as kotlinx.serialization.json.JsonArray }
+        v.forEach { e -> assertTrue(((e as kotlinx.serialization.json.JsonObject)["push_id"] as kotlinx.serialization.json.JsonPrimitive).content.startsWith(DoorbellProcessor.UNPAIR_PUSH_PREFIX)) }
+        // server/smsgw/devices.py notify_unpair: ring(device, "unpair", f"unpair-{uuid.uuid4().hex}")
+        val dev = java.io.File("../../server/smsgw/devices.py").takeIf { it.exists() } ?: java.io.File("server/smsgw/devices.py")
+        if (dev.exists()) assertTrue(dev.readText().contains("\"unpair\", f\"${DoorbellProcessor.UNPAIR_PUSH_PREFIX}"))
     }
 
     @Test fun sharedUnpairVectorOpensAndWipesWithTheVectorKey() {

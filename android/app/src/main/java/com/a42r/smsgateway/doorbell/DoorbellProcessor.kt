@@ -45,6 +45,10 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         if (sameServer(bell.serverUrl, pairing.serverUrl) != true) return drop("wrong_server")
         if (state.hasSeen(bell.pushId)) return drop("duplicate")
         if (bell.type == "unpair") {
+            // Defence in depth: the server rings `unpair` only with a fresh `unpair-<random>` push id (devices.py notify_unpair), never
+            // with a job id. A doorbell forged under another ring's push id (for example after an AES-GCM nonce reuse on a `send`
+            // retry) therefore can never wipe the pairing.
+            if (!bell.pushId.startsWith(UNPAIR_PUSH_PREFIX)) return drop("unpair_bad_push_id")
             // The wipe also clears this de-dup memory and the doorbell time; neither is written again afterwards.
             try { actions.unpair(pairing.deviceId) } catch (e: Exception) { return drop("enqueue_failed") }
             Log.d(TAG, "doorbell accepted type=unpair")
@@ -80,5 +84,9 @@ class DoorbellProcessor(private val store: PairingStore, private val state: Gate
         try { Base64.getUrlDecoder().decode(b64) } catch (e2: IllegalArgumentException) { null }
     }
 
-    private companion object { const val TAG = "GwDoorbell" }
+    companion object {
+        private const val TAG = "GwDoorbell"
+        /** The push id prefix of the server's `unpair` ring (server/smsgw/devices.py; docs/test-vectors-unpair.json). */
+        const val UNPAIR_PUSH_PREFIX = "unpair-"
+    }
 }

@@ -31,6 +31,10 @@ class AndroidMmsManagerGateway(private val context: Context, private val sms: An
         sms.forSub(subscriptionId).sendMultimediaMessage(context, uri, null, null, resultIntent(jobId))
     }
 
+    override fun revoke(pdu: File) {
+        runCatching { context.revokeUriPermission(FileProvider.getUriForFile(context, authority(context), pdu), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+
     /**
      * Explicit (our non-exported receiver), unique per job by a data URI. It must be FLAG_MUTABLE: the platform fills in the result extras
      * (`EXTRA_MMS_DATA`, `EXTRA_MMS_HTTP_STATUS`); an immutable PendingIntent would drop them. The component stays explicit, so nothing else can receive it.

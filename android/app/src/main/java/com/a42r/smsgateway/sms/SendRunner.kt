@@ -66,6 +66,9 @@ class SendRunner(
                 }
             }
             safeFlush()
+            // One MMS hand-off per run: the run waits (up to 2 min) for its callback, and an expedited job's window is short, so a
+            // further MMS goes to a fresh run instead of being stopped mid-way.
+            if (job.kind == "mms" && sent is SendOutcome.Dispatched) return RunResult.MoreWork
         }
         return RunResult.MoreWork
     }

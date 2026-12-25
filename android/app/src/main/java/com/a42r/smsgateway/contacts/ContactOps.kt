@@ -26,12 +26,68 @@ data class DataRowRef(val id: Long, val rawContactId: Long, val mimetype: String
 /** What the lookup key resolves to right now: the aggregate contact's raw contacts and their data rows (ids only, no content). */
 data class ContactHandle(val rawContacts: List<RawRef>, val rows: List<DataRowRef>)
 
+/** What a snapshot key names right now. Only [Found] may be changed or deleted. */
+sealed interface KeyLookup {
+    data class Found(val handle: ContactHandle) : KeyLookup
+    /** No contact by that key: an update is `failed`/`not_found`, a delete is already done. */
+    object Gone : KeyLookup
+    /**
+     * The key resolves, but to a contact whose OWN key is now a different one: Android's lookup falls back to the raw-contact or
+     * display-name segments when the id hint fails, so a contact that was merged, split, or deleted and re-created with the same name
+     * can be returned for a stale key. Never touched (`failed`/`stale_key`): the server gets a fresh snapshot.
+     */
+    object Stale : KeyLookup
+}
+
+/** The provider queries the key check needs (ids and lookup keys only), so [ContactKeyResolver] is JVM-testable with a fake provider. */
+interface ContactIndex {
+    /** `Contacts.lookupContact`: the contact id the platform resolves [lookupKey] to (it may guess), or null. */
+    fun lookup(lookupKey: String): Long?
+    fun exists(contactId: Long): Boolean
+    /** The contact's current LOOKUP_KEY (null if it has none or is gone). */
+    fun lookupKeyOf(contactId: Long): String?
+    /** Every contact's (id, LOOKUP_KEY), for the hashed `h~` key form. */
+    fun all(): Sequence<Pair<Long, String?>>
+}
+
+/** Resolves a snapshot key ([ContactNormalizer.id] form) to a contact id, and accepts it only if that contact's key IS the key. */
+object ContactKeyResolver {
+    sealed interface Result { data class Id(val contactId: Long) : Result; object Gone : Result; object Stale : Result }
+
+    /** The `c<_ID>` fallback form (a contact without a lookup key): aggregate `_ID`s are not stable across re-aggregation. */
+    fun isIdForm(key: String) = key.length in 2..19 && key[0] == 'c' && key.substring(1).all { it in '0'..'9' }
+
+    fun resolve(key: String, index: ContactIndex): Result {
+        val id = when {
+            isIdForm(key) -> key.substring(1).toLongOrNull()?.takeIf { index.exists(it) }
+            key.startsWith("h~") -> index.all().firstOrNull { (id, k) -> ContactNormalizer.id(k, id) == key }?.first
+            else -> index.lookup(key)
+        } ?: return Result.Gone
+        if (!index.exists(id)) return Result.Gone
+        return if (ContactNormalizer.id(index.lookupKeyOf(id), id) == key) Result.Id(id) else Result.Stale
+    }
+}
+
+/** Where a raw contact's account landed, as a coarse non-personal category (never the account NAME, which can be an e-mail). */
+object AccountCategory {
+    fun of(accountType: String?): String = when (accountType) {
+        null, "" -> "none"
+        "vnd.sec.contact.phone" -> "samsung_phone"
+        "com.google" -> "google"
+        "com.android.localphone", "com.android.local" -> "local"
+        else -> "other"
+    }
+}
+
 interface ContactsBook {
     /** WRITE_CONTACTS and READ_CONTACTS are both granted right now (finding a contact needs the read permission). */
     fun canEdit(): Boolean
-    /** The contact the key (a snapshot contact id) names, or null when it is gone. May throw [SecurityException]. */
-    fun find(key: String): ContactHandle?
-    /** The lookup key of the live contact this app created for [clientId], or null (the crash check before an add). */
+    /** The contact the key (a snapshot contact id) names, only if its current key is exactly [key] (see [KeyLookup]). May throw [SecurityException]. */
+    fun resolve(key: String): KeyLookup
+    /**
+     * The lookup key of the live contact this app created for [clientId], or null (the crash check before an add, and the replay of an
+     * applied add). Matched by the `SOURCE_ID` marker whatever account the provider stored the contact under.
+     */
     fun findByClientId(clientId: String): String?
     /** Runs the ops as ONE atomic provider batch. Returns the lookup key of the contact an [ProviderOp.InsertRaw] created, else null. */
     fun execute(ops: List<ProviderOp>): String?

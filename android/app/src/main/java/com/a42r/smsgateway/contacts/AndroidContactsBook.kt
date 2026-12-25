@@ -11,6 +11,7 @@ import android.provider.ContactsContract
 import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
+import android.util.Log
 import androidx.core.content.ContextCompat
 
 /**
@@ -25,8 +26,13 @@ class AndroidContactsBook(private val context: Context) : ContactsBook {
     private fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     override fun canEdit() = has(Manifest.permission.WRITE_CONTACTS) && has(Manifest.permission.READ_CONTACTS)
 
-    override fun find(key: String): ContactHandle? {
-        val contactId = contactId(key) ?: return null
+    override fun resolve(key: String): KeyLookup = when (val r = ContactKeyResolver.resolve(key, index)) {
+        ContactKeyResolver.Result.Gone -> KeyLookup.Gone
+        ContactKeyResolver.Result.Stale -> KeyLookup.Stale
+        is ContactKeyResolver.Result.Id -> KeyLookup.Found(handle(r.contactId))
+    }
+
+    private fun handle(contactId: Long): ContactHandle {
         val raws = ArrayList<RawRef>()
         cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE, RawContacts.ACCOUNT_NAME),
             "${RawContacts.CONTACT_ID}=? AND ${RawContacts.DELETED}=0", arrayOf(contactId.toString()), null)?.use { c ->
@@ -42,36 +48,47 @@ class AndroidContactsBook(private val context: Context) : ContactsBook {
         return ContactHandle(raws, rows)
     }
 
-    /** The snapshot id forms of [ContactNormalizer.id]: a plain lookup key, `h~` + hash of an unusual one, `c<_ID>` when it had none. */
-    private fun contactId(key: String): Long? {
-        if (key.length > 1 && key[0] == 'c' && key.substring(1).all { it.isDigit() } && key.length <= 19) {
-            val id = key.substring(1).toLong()
-            return if (exists(id)) id else null
-        }
-        if (key.startsWith("h~")) {
-            cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY), null, null, null)?.use { c ->
-                while (c.moveToNext()) if (ContactNormalizer.id(c.getString(1), c.getLong(0)) == key) return c.getLong(0)
-            }
-            return null
-        }
-        return try {
-            Contacts.lookupContact(cr, Uri.withAppendedPath(Contacts.CONTENT_LOOKUP_URI, Uri.encode(key)))?.let { ContentUris.parseId(it) }
+    /** The provider side of [ContactKeyResolver]: ids and lookup keys only. */
+    private val index = object : ContactIndex {
+        override fun lookup(lookupKey: String): Long? = try {
+            Contacts.lookupContact(cr, Uri.withAppendedPath(Contacts.CONTENT_LOOKUP_URI, Uri.encode(lookupKey)))?.let { ContentUris.parseId(it) }
         } catch (e: IllegalArgumentException) { null }
+
+        override fun exists(contactId: Long): Boolean =
+            cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID), "${Contacts._ID}=?", arrayOf(contactId.toString()), null)?.use { it.moveToFirst() } ?: false
+
+        override fun lookupKeyOf(contactId: Long): String? =
+            cr.query(Contacts.CONTENT_URI, arrayOf(Contacts.LOOKUP_KEY), "${Contacts._ID}=?", arrayOf(contactId.toString()), null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+        override fun all(): Sequence<Pair<Long, String?>> {
+            val out = ArrayList<Pair<Long, String?>>()
+            cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID, Contacts.LOOKUP_KEY), null, null, null)?.use { c ->
+                while (c.moveToNext()) out += c.getLong(0) to c.getString(1)
+            }
+            return out.asSequence()
+        }
     }
 
-    private fun exists(id: Long): Boolean =
-        cr.query(Contacts.CONTENT_URI, arrayOf(Contacts._ID), "${Contacts._ID}=?", arrayOf(id.toString()), null)?.use { it.moveToFirst() } ?: false
-
+    /**
+     * The SOURCE_ID marker alone, whatever the account: a null-account insert may be stored under a local account (Samsung's
+     * `vnd.sec.contact.phone`, the Android 15+ default account for new contacts). The marker (`a42r:` + a random server id) is ours.
+     */
     override fun findByClientId(clientId: String): String? {
-        val contactId = cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID),
-            "${RawContacts.SOURCE_ID}=? AND ${RawContacts.ACCOUNT_TYPE} IS NULL AND ${RawContacts.ACCOUNT_NAME} IS NULL AND ${RawContacts.DELETED}=0",
-            arrayOf(ContactOpBuilder.sourceId(clientId)), null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null } ?: return null
+        val (contactId, type) = cr.query(RawContacts.CONTENT_URI, arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE),
+            "${RawContacts.SOURCE_ID}=? AND ${RawContacts.DELETED}=0",
+            arrayOf(ContactOpBuilder.sourceId(clientId)), "${RawContacts._ID} ASC")?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) to c.getString(1) else null
+        } ?: return null
+        Log.d(TAG, "contact marker found account=${AccountCategory.of(type)}")       // debug builds only (stripped by R8 in release)
         return keyOf(contactId)
     }
 
     private fun keyOf(contactId: Long): String? =
         cr.query(Contacts.CONTENT_URI, arrayOf(Contacts.LOOKUP_KEY), "${Contacts._ID}=?", arrayOf(contactId.toString()), null)
             ?.use { c -> if (c.moveToFirst()) ContactNormalizer.id(c.getString(0), contactId) else null }
+
+    private companion object { const val TAG = "GwContactsBook" }
 
     override fun execute(ops: List<ProviderOp>): String? {
         if (ops.isEmpty()) return null
@@ -107,8 +124,10 @@ class AndroidContactsBook(private val context: Context) : ContactsBook {
         val results = cr.applyBatch(ContactsContract.AUTHORITY, batch)
         if (rawIndex < 0) return null
         val rawId = ContentUris.parseId(results[rawIndex].uri ?: return null)
-        val contactId = cr.query(ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId), arrayOf(RawContacts.CONTACT_ID), null, null, null)
-            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null } ?: return null
+        val (contactId, type) = cr.query(ContentUris.withAppendedId(RawContacts.CONTENT_URI, rawId), arrayOf(RawContacts.CONTACT_ID, RawContacts.ACCOUNT_TYPE), null, null, null)
+            ?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) to c.getString(1) else null } ?: return null
+        // Where the provider really stored it (S25 check C1/C2); a category, never the account name. Debug builds only.
+        Log.d(TAG, "contact created account=${AccountCategory.of(type)}")
         return keyOf(contactId)
     }
 }

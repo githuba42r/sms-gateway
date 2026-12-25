@@ -10,6 +10,8 @@ import com.a42r.smsgateway.sms.SendOutcome
 import com.a42r.smsgateway.sms.SmsSender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -25,6 +27,8 @@ interface MmsManagerGateway {
     fun carrierMaxBytes(subscriptionId: Int?): Int?
     /** Hands the encoded PDU in [pdu] to the platform; the single result goes to [com.a42r.smsgateway.sms.SmsResultReceiver] tagged with [jobId]. */
     fun send(jobId: String, subscriptionId: Int?, pdu: File)
+    /** Takes back the read grants [send] gave on [pdu]'s Uri (least privilege, once the platform is done with it). Never throws. */
+    fun revoke(pdu: File) {}
 }
 
 /** Files of in-progress MMS sends under one root (`files/mms-out`, the only directory the FileProvider exposes). Named by job id, never by content. */
@@ -77,13 +81,14 @@ object MmsResultCodes {
  * with a Response-Status other than OK is a rejection (`mms_rejected_<status>`); an OK without a readable conf is still sent (the platform
  * only reports OK for an accepted message). Anything else is `mms_error_<name>`. Idempotent; works in a fresh process after a crash.
  */
-class MmsResultHandler(private val ledger: JobLedger, private val files: MmsFiles, private val bus: MmsResultBus) {
+class MmsResultHandler(private val ledger: JobLedger, private val files: MmsFiles, private val bus: MmsResultBus, private val revoke: (File) -> Unit = {}) {
     /** True if a report should be queued (the job now has a result to tell the server). */
     fun onResult(jobId: String, resultCode: Int, data: ByteArray?): Boolean {
         val rec = if (resultCode == MmsResultCodes.RESULT_OK) when (val conf = SendConfParser.parse(data)) {
             is SendConf.Parsed -> if (conf.ok) ledger.applyMmsResult(jobId, true, null, conf.messageId) else ledger.applyMmsResult(jobId, false, "mms_rejected_${conf.status}", null)
             SendConf.Malformed -> ledger.applyMmsResult(jobId, true, null, null)
         } else ledger.applyMmsResult(jobId, false, MmsResultCodes.reason(resultCode), null)
+        if (MmsFiles.JOB_ID.matches(jobId)) runCatching { revoke(files.pduFile(jobId)) }
         files.deleteJob(jobId)
         bus.complete(jobId)
         return rec?.desired != null
@@ -135,7 +140,16 @@ class MmsSendRunner(
 
         // ---- DOWNLOADING: nothing is handed to the radio before the PDU exists and the STARTED marker is on disk ----
         val pdu = try { buildPdu(job, limit) }
-        catch (e: CancellationException) { throw e }          // the DOWNLOADING marker stays: the next run reports interrupted_before_send
+        catch (e: CancellationException) {
+            // Stopped (constraint lost, the expedited window over) while downloading: nothing reached the radio, so this is a safe
+            // `failed` now, in THIS process (a later run of the same process would never pick the marker up, and the lease would lapse
+            // into `unknown` for a message that certainly never left). Under NonCancellable: the coroutine is already cancelled.
+            withContext(NonCancellable) {
+                runCatching { ledger.failInterrupted(job.jobId) }; runCatching { files.deleteJob(job.jobId) }
+                runCatching { state?.count("mms_interrupted_before_send") }
+            }
+            throw e
+        }
         catch (e: PrepareFailed) { return cleanFail(job, e.reason) }
         catch (e: Exception) { return cleanFail(job, if (e is java.io.IOException || e is com.a42r.smsgateway.net.GatewayIoException || e is com.a42r.smsgateway.net.PairingInvalidException) "attachment_download_failed" else "encode_failed") }
 
@@ -143,10 +157,11 @@ class MmsSendRunner(
         val waiting = bus.register(job.jobId)
         try {
             gateway.send(job.jobId, job.simSubscriptionId, pdu)
-        } catch (e: SecurityException) { bus.forget(job.jobId); files.deleteJob(job.jobId); return failed(job, "permission_denied") }
-        catch (e: Exception) { bus.forget(job.jobId); files.deleteJob(job.jobId); return failed(job, "send_exception") }       // never retried: the job id stays marked
+        } catch (e: SecurityException) { bus.forget(job.jobId); gateway.revoke(pdu); files.deleteJob(job.jobId); return failed(job, "permission_denied") }
+        catch (e: Exception) { bus.forget(job.jobId); gateway.revoke(pdu); files.deleteJob(job.jobId); return failed(job, "send_exception") }       // never retried: the job id stays marked
+        // Handed to the platform: from here a stop leaves the job STARTED/DISPATCHED (sent-unknown), never `failed`.
         ledger.markDispatched(job.jobId)
-        withTimeoutOrNull(resultWaitMs) { waiting.await() }
+        try { withTimeoutOrNull(resultWaitMs) { waiting.await() } } finally { bus.forget(job.jobId) }     // no entry left behind on a timeout
         return SendOutcome.Dispatched(1)
     }
 
