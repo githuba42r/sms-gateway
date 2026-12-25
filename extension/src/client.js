@@ -52,13 +52,28 @@
     return "The server refused the request (" + code + ").";
   }
 
+  // Path of a thread request: the newest page first (order=desc); `after` is the previous page's next_cursor.
+  function messagesPath(number, limit, after) {
+    return "/api/v1/messages?conversation=" + encodeURIComponent(number) + "&order=desc&limit=" + (limit || 50) +
+      (after ? "&after=" + encodeURIComponent(after) : "");
+  }
+
+  // Wrap an async function so a call made while the previous one is still pending is ignored (returns undefined).
+  function inflight(fn) {
+    var busy = false;
+    return async function () {
+      if (busy) { return undefined; }
+      busy = true;
+      try { return await fn.apply(this, arguments); } finally { busy = false; }
+    };
+  }
+
   var client = {
+    messagesPath: messagesPath, inflight: inflight, describe: describe, call: call,
     normaliseServer: normaliseServer, load: load, save: save,
     send: function (to, text) { return call("POST", "/api/v1/messages", { to: to, text: text }); },
     conversations: function () { return call("GET", "/api/v1/conversations"); },
-    messages: function (number, limit) {
-      return call("GET", "/api/v1/messages?conversation=" + encodeURIComponent(number) + "&limit=" + (limit || 50));
-    },
+    messages: function (number, limit, after) { return call("GET", messagesPath(number, limit, after)); },
     job: function (id) { return call("GET", "/api/v1/messages/" + encodeURIComponent(id)); },
     hasAccess: function (server) {
       return new Promise(function (ok) { api.permissions.contains({ origins: [server + "/*"] }, ok); });

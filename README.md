@@ -34,17 +34,26 @@ relay (the design's federation idea was dropped; see the amendment at the top of
 | `docs/api.md` | HTTP API, device signing, doorbell and webhook formats (kept in sync by a test) |
 | `docs/acceptance-phase1.md` | Manual acceptance checks for the web UI and the phone |
 | `docs/superpowers/` | Design spec and implementation plan |
-| `android/` | Android app (not yet in the repository) |
+| `android/` | Android app (Kotlin): pairing, SMS and MMS send/receive, contacts sync, see `docs/android.md` |
+| `extension/` | Browser extension (Manifest V3) for Chrome and Firefox: send an SMS and browse conversations from the toolbar; `./build.sh chrome\|firefox` |
+| `website/` | Static project website (home, privacy policy, terms) |
+| `docs/android.md`, `docs/contacts.md`, `docs/device-removal.md` | Android app behaviour, contacts sync, removing a device |
 
 ## Status (phase 1)
 
-- Server: feature complete for phase 1: pairing, send, receive, delivery reports, multi-device and multi-SIM, heartbeat and probe,
-  signed webhooks with an SSRF guard, API tokens, local and Google sign-in, TOTP, invitations and email, admin tools, Docker image.
+- Server and web app: pairing, send, receive, delivery reports, multi-device and multi-SIM, heartbeat and probe, Conversations and
+  Contacts pages, signed webhooks with an SSRF guard, scoped API tokens, local and Google sign-in, TOTP, invitations and email, admin
+  tools, Docker image.
+- Android app: pairs with a server, sends and receives SMS, uploads message history on request, and syncs contacts.
+- Contacts: two-way sync. Contacts you add, edit or delete in the web app are applied to the phone's address book when the optional
+  Edit contacts permission is granted (see `docs/contacts.md`).
+- MMS: receive and send are implemented and are **Beta** (sending is off by default); see `docs/api.md` and `docs/android.md`.
+- Browser extension: Manifest V3 for Chrome and Firefox. It stores the server URL and an API token in the browser's extension storage
+  (plain text) and asks permission only for your server's origin. See `extension/README.md`.
 - Roles are separate: an **admin** account manages the server only (users and their devices as metadata, block/remove, FCM,
   Firebase authentication, email, audit log); a **user** account registers phones, creates API keys and webhooks and sends
   messages. An admin who wants to register a phone needs a second, normal user account. Until `/setup` has created the first
   administrator the server offers nothing but `/setup`.
-- Android app and browser extensions: not built yet; the device protocol they implement is specified in `docs/api.md`.
 - Billing and payment providers from the original design are not part of phase 1.
 
 ## Quick start
