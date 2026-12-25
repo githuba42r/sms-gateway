@@ -344,12 +344,27 @@ stops the checklist saying "All set" and the app never asks again by itself. If 
 - right after pairing, if the permission is already granted, and the moment you grant it later;
 - about every 24 hours (WorkManager periodic work, 2 hour flex, only with a network connection and a battery that is not low);
 - when you press **Sync contacts** on the web Devices page (the server rings the phone with a `contacts` push);
-- a short while (30 s debounce, at most once every 15 minutes) after the phone's address book changes, while the app process is alive,
-  and only if it really changed: the phone keeps a SHA-256 of the last snapshot the server accepted (`ct_hash`, never names or
-  numbers) and skips an identical one (sync adapters touch the address book all day without changing it; Task 51). The daily run,
-  the web button and the app button always upload;
+- **near real time**, a few seconds to about a minute after the phone's address book changes, even when the app is closed or swiped
+  away (see below), and only if it really changed: the phone keeps a SHA-256 of the last snapshot the server accepted (`ct_hash`,
+  never names or numbers) and skips an identical one (sync adapters touch the address book all day without changing it; Task 51).
+  The daily run, the web button and the app button always upload;
 - when you press **Sync contacts now** on the app's Heartbeat and status page, which also shows the last result:
   "Contacts: synced 1,234 · 2 hours ago", "Not allowed" (denied or revoked) or "Off: permission not granted".
+
+**Near-real-time publishing (Task 76).** A WorkManager job, unique `contacts-sync-trigger`, is armed with content-URI triggers on the
+contacts provider (contacts, raw contacts and data, descendants included; 4 s quiet period, at most 30 s of delay under a steady stream
+of changes) and needs a network connection. It is one-shot per fire: when it runs it queues the existing if-changed upload and arms
+itself again (`ContactsTriggerWorker`). It is armed at app start, after pairing and when the permission is granted, and cancelled
+wherever the daily job is (permission revoked, unpaired, device removed, wipe: `contacts-sync-trigger` and `contacts-sync-trailing`
+are in `WorkNames.all`). While the app is open an in-process observer (5 s debounce) does the same job faster; both go through the
+same throttle, so they never double-upload. Throttle: the server accepts 12 new snapshots per device per hour, so event-driven uploads
+are at least 60 s apart and at most 8 per hour; an edit that arrives too early is not dropped, one delayed `contacts-sync-trailing`
+run uploads the book as it is then, so the last edit of a burst always arrives. A 429 still waits for the server's Retry-After.
+The server announces each completed snapshot (`contacts.synced`), so open web pages refresh by themselves.
+*Offline:* the change is noticed when the network returns (the trigger work waits for the connection). *Permission revoked:* the
+trigger is cancelled and nothing is read or uploaded. *Battery:* the trigger is a system job (no foreground service, no wake lock, no
+notification); Android batches content-URI triggers and may delay them in Doze or with battery restrictions, so "about a minute" is
+typical, not guaranteed. The Setup checklist reason for the Contacts row says "changes on this phone reach it within about a minute".
 
 Each upload replaces the previous one on the server (contacts you deleted on the phone disappear after the next sync). The upload is
 signed with the phone's device key like every other call, in pages of at most 500 contacts and 1 MB. A busy server (HTTP 429) is

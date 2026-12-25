@@ -82,7 +82,7 @@
     <string name="step_mms_denied_hint">Android will not ask again. This is optional: MMS are still picked up from the phone\'s messages a little later. To allow it, open App info, then Permissions, and allow SMS.</string>
     <string name="step_readsms_denied_hint">Android will not ask again. If you want to upload existing messages, open App info, then Permissions, and allow SMS.</string>
     <string name="step_contacts_title">Contacts</string>
-    <string name="step_contacts_why">Needed to let you pick recipients in the web app. Your contacts are uploaded ONLY to your own server, never anywhere else. Optional: without it nothing is uploaded. Take the permission away later to stop.</string>
+    <string name="step_contacts_why">Needed to let you pick recipients in the web app. Your contacts are uploaded ONLY to your own server, never anywhere else, and changes on this phone reach it within about a minute. Optional: without it nothing is uploaded. Take the permission away later to stop.</string>
     <string name="step_contacts_action">Allow contacts</string>
     <string name="step_contacts_denied_hint">Android will not ask again. If you want contacts in the web app, open App info, then Permissions, and allow Contacts.</string>
     <string name="step_write_contacts_title">Allow contact editing</string>
