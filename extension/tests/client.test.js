@@ -88,3 +88,35 @@ test("inflight releases after a rejection", async () => {
   await assert.rejects(f());
   assert.strictEqual(n, 2);
 });
+
+test("normaliseServer: scheme only, other schemes and no host give an empty string", () => {
+  for (const bad of ["https://", "http://", "https:", "https:///", "ftp://x.example", "file:///etc/passwd", "://", "   "]) {
+    assert.strictEqual(C.normaliseServer(bad), "", JSON.stringify(bad));
+  }
+  assert.strictEqual(C.normaliseServer("HTTPS://Sms.Example.com/"), "https://sms.example.com");
+});
+
+test("serverProblem: https anywhere, plain http only for localhost and private hosts", () => {
+  for (const ok of ["https://sms.example.com", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "http://192.168.1.5", "http://10.0.0.2", "http://172.16.3.4", "http://nas.local"]) {
+    assert.strictEqual(C.serverProblem(ok), "", ok);
+  }
+  for (const bad of ["http://sms.example.com", "http://8.8.8.8", "http://172.32.0.1", "http://192.169.0.1", "", "garbage"]) {
+    assert.ok(C.serverProblem(bad), bad);
+  }
+  assert.match(C.serverProblem("http://sms.example.com"), /Plain http/);
+});
+
+test("call() refuses a stored plain-http public server before any request", async () => {
+  const saved = Object.assign({}, store); store.server = "http://sms.example.com";
+  let called = false; globalThis.fetch = async () => { called = true; };
+  await assert.rejects(C.conversations(), (e) => e.kind === "setup" && /Plain http/.test(e.message));
+  assert.ok(!called);
+  Object.assign(store, saved);
+});
+
+test("messageText: MMS shows subject and attachment count, SMS its body", () => {
+  assert.strictEqual(C.messageText({ body: "hi" }), "hi");
+  assert.strictEqual(C.messageText({ kind: "mms", body: "", attachments: [{}, {}] }), "[Picture message: 2 attachments]");
+  assert.strictEqual(C.messageText({ kind: "mms", subject: "Beach", body: "look", attachments: [{}] }), "Beach\n[Picture message: 1 attachment]\nlook");
+  assert.strictEqual(C.messageText({ kind: "mms" }), "[Picture message]");
+});

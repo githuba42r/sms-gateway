@@ -76,6 +76,8 @@
       var d = await C.phoneStart(server, ident, label());
       sess = { server: server, id: d.request_id, secret: d.poll_secret, number: d.number_to_match, expiresAt: Date.now() + d.expires_in * 1000, interval: d.poll_interval_ms || 2000 };
       await C.sessionSet("phoneSignin", sess);
+      var prev = await C.load();
+      if (prev.server && prev.server !== server) { await C.clearToken(); }      // never keep server A's token against server B
       api.storage.local.set({ server: server });
       dispatch({ type: "started", number: d.number_to_match, expires_in: d.expires_in });
       poll();

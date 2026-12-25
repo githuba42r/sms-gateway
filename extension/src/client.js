@@ -5,9 +5,28 @@
 
   function normaliseServer(s) {
     s = String(s || "").trim().replace(/\/+$/, "");
-    if (!s) { return ""; }
+    if (!s || /^https?:\/*$/i.test(s)) { return ""; }                    // nothing after the scheme ("https://")
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !/^https?:\/\//i.test(s)) { return ""; }   // ftp://, file:// ...
     if (!/^https?:\/\//i.test(s)) { s = "https://" + s; }
-    try { return new URL(s).origin; } catch (e) { return ""; }
+    try { var u = new URL(s); return u.hostname ? u.origin : ""; } catch (e) { return ""; }
+  }
+
+  // Plain http carries the bearer token in the clear, so it is only accepted for this machine or a private network.
+  function isPrivateHost(h) {
+    h = String(h || "").replace(/^\[|\]$/g, "").toLowerCase();
+    if (h === "localhost" || h.slice(-10) === ".localhost" || h === "::1" || /\.(local|lan|internal)$/.test(h)) { return true; }
+    var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+    if (!m) { return false; }
+    var a = +m[1], b = +m[2];
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+  // "" when the server may be used, else the message to show.
+  function serverProblem(server) {
+    var u;
+    try { u = new URL(server); } catch (e) { return "Enter the server address, for example sms.example.com."; }
+    if (u.protocol === "https:") { return ""; }
+    if (u.protocol === "http:" && isPrivateHost(u.hostname)) { return ""; }
+    return "Plain http:// is only allowed for this computer or a private network (localhost, 192.168.x.x, 10.x.x.x, .local). Use https:// so the token is not sent in the clear.";
   }
 
   function load() {
@@ -16,7 +35,10 @@
   function save(server, token, tokenId) {
     var v = { server: server, token: token };
     if (tokenId) { v.token_id = tokenId; }
-    return new Promise(function (ok) { api.storage.local.set(v, ok); });
+    // a token saved without an id (manual path) must not keep the previous token's id (sign out would revoke the wrong one)
+    return new Promise(function (ok) {
+      api.storage.local.set(v, function () { if (tokenId) { ok(); } else { api.storage.local.remove("token_id", ok); } });
+    });
   }
   // Forget the token (and its id) but keep the server, so sign-in is offered again.
   function clearToken() {
@@ -42,6 +64,8 @@
   async function call(method, path, body) {
     var cfg = await load();
     if (!cfg.server || !cfg.token) { throw { kind: "setup", message: "Open the extension settings first." }; }
+    var bad = serverProblem(cfg.server);
+    if (bad) { throw { kind: "setup", message: bad }; }
     var res;
     try {
       res = await fetch(cfg.server + path, {
@@ -93,18 +117,7 @@
   // ---- Phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md section 3.1, 6) ----
 
   // Phone sign-in only starts against https, or plain http on this machine / a private network.
-  function hostAllowedForSignin(server) {
-    var u;
-    try { u = new URL(server); } catch (e) { return false; }
-    if (u.protocol === "https:") { return true; }
-    if (u.protocol !== "http:") { return false; }
-    var h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    if (h === "localhost" || h.slice(-10) === ".localhost" || h === "::1" || /\.(local|lan|internal)$/.test(h)) { return true; }
-    var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
-    if (!m) { return false; }
-    var a = +m[1], b = +m[2];
-    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
-  }
+  function hostAllowedForSignin(server) { return serverProblem(server) === ""; }
 
   // The label shown on the phone: 1-40 chars from [A-Za-z0-9 ._()-].
   function sanitiseLabel(s) {
@@ -179,7 +192,18 @@
     }
   }
 
+  // MMS entries carry no body text: show the subject and a count instead of an empty bubble.
+  function messageText(m) {
+    if (m.kind !== "mms") { return m.body || ""; }
+    var n = (m.attachments || []).length, parts = [];
+    if (m.subject) { parts.push(m.subject); }
+    parts.push("[Picture message" + (n ? ": " + n + (n === 1 ? " attachment" : " attachments") : "") + "]");
+    if (m.body) { parts.push(m.body); }
+    return parts.join("\n");
+  }
+
   var client = {
+    messageText: messageText,
     hostAllowedForSignin: hostAllowedForSignin, sanitiseLabel: sanitiseLabel, defaultLabel: defaultLabel,
     describePhone: describePhone, publicCall: publicCall, phonePoll: phonePoll, clearToken: clearToken,
     sessionGet: sessionGet, sessionSet: sessionSet, sessionRemove: sessionRemove,
@@ -210,7 +234,7 @@
     },
 
     messagesPath: messagesPath, inflight: inflight, describe: describe, call: call,
-    normaliseServer: normaliseServer, load: load, save: save,
+    normaliseServer: normaliseServer, serverProblem: serverProblem, load: load, save: save,
     send: function (to, text) { return call("POST", "/api/v1/messages", { to: to, text: text }); },
     conversations: function () { return call("GET", "/api/v1/conversations"); },
     messages: function (number, limit, after) { return call("GET", messagesPath(number, limit, after)); },

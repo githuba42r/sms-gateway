@@ -33,8 +33,12 @@ for (const t of ["chrome", "firefox"]) {
     assert.ok(!("web_accessible_resources" in m), "signin.html is opened by the extension itself, not exposed to pages");
     assert.ok(!("content_scripts" in m) && !("host_permissions" in m));
     assert.ok(!("content_security_policy" in m), "default MV3 CSP stays");
-    const optional = t === "chrome" ? m.optional_host_permissions : m.optional_permissions;
-    assert.deepStrictEqual(optional, ["https://*/*", "http://*/*"]);
+    // Host patterns belong in optional_host_permissions in both browsers (Firefox 128+ accepts it; optional_permissions for
+    // hosts is deprecated there and not allowed in Chrome MV3). http://*/* stays so private-network http servers can be
+    // granted; client.js refuses plain http to anything but localhost / private hosts (serverProblem).
+    assert.deepStrictEqual(m.optional_host_permissions, ["https://*/*", "http://*/*"]);
+    assert.ok(!("optional_permissions" in m), "no host patterns in optional_permissions");
+    if (t === "firefox") { assert.ok(parseInt(m.browser_specific_settings.gecko.strict_min_version, 10) >= 128, "optional_host_permissions needs Firefox 128"); }
   });
 }
 
@@ -49,4 +53,14 @@ test("signin.html: local scripts only, no inline script or handler, every file e
   for (const m of html.matchAll(/(?:src|href)="([a-z]+\.(?:js|css|html))"/g)) { assert.ok(fs.existsSync(path.join(src, m[1])), m[1]); }
   for (const b of html.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g)) { assert.ok(/aria-label=/.test(b[1]) || b[2].trim(), "unnamed button: " + b[0]); }
   assert.ok(/aria-live="polite"/.test(html) && /role="status"/.test(html));
+});
+
+test("the extension's sanitize.js is the web app's, byte for byte", () => {
+  const a = fs.readFileSync(path.join(root, "src", "sanitize.js"), "utf8");
+  const b = fs.readFileSync(path.join(root, "..", "server", "smsgw", "web", "static", "sanitize.js"), "utf8");
+  assert.strictEqual(a, b);
+});
+test("popup.html loads sanitize.js before popup.js", () => {
+  const h = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
+  assert.ok(h.indexOf("sanitize.js") > 0 && h.indexOf("sanitize.js") < h.indexOf("popup.js"));
 });

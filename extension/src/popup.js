@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var C = window.SGClient, current = null, cfg = {}, more = null;
+  var C = window.SGClient, clean = window.smsgwSanitize || String, current = null, cfg = {}, more = null;
 
   function say(msg, ok) { var s = $("status"); s.textContent = msg || ""; s.hidden = !msg; s.className = ok ? "ok" : ""; }
   function show(name) {
@@ -44,7 +44,7 @@
       ul.textContent = "";
       d.conversations.forEach(function (c) {
         var li = document.createElement("li"), b = document.createElement("button"), a = document.createElement("span"), t = document.createElement("small");
-        a.textContent = c.address; t.textContent = when(c.last_ts_ms) + " (" + c.count + ")";
+        a.textContent = clean(c.address); t.textContent = when(c.last_ts_ms) + " (" + c.count + ")";
         b.append(a, t); b.onclick = function () { openThread(c.address); };
         li.append(b); ul.append(li);
       });
@@ -54,7 +54,7 @@
 
   function bubble(m) {
     var li = document.createElement("li"), s = document.createElement("small");
-    li.className = m.direction; li.textContent = m.body;
+    li.className = m.direction; li.textContent = clean(C.messageText(m));
     s.textContent = when(m.ts_ms) + (m.state ? " \u00b7 " + m.state : ""); li.append(s);
     return li;
   }
@@ -68,7 +68,7 @@
   function setMore(cursor) { more = cursor || null; $("load-earlier").hidden = !more; }
 
   async function openThread(address) {
-    current = address; show("thread"); $("thread-title").textContent = address; setMore(null);
+    current = address; show("thread"); $("thread-title").textContent = clean(address); setMore(null);
     try {
       var d = await C.messages(address, 50), ol = $("msgs");
       drawPage(d.messages, false); setMore(d.next_cursor);
@@ -105,7 +105,7 @@
   $("use-token").onclick = function (e) { e.preventDefault(); (window.browser || window.chrome).runtime.openOptionsPage(); window.close(); };
   $("open-opts").onclick = function () { (window.browser || window.chrome).runtime.openOptionsPage(); window.close(); };
   $("open-web").onclick = async function () { if (await ready()) { web("/"); } };
-  $("open-thread").onclick = function () { web("/conversation/" + encodeURIComponent(current)); };
+  $("open-thread").onclick = function () { if (!current) { return; } web("/conversation/" + encodeURIComponent(current)); };
   $("back").onclick = loadList;
   var sendNow = guarded($("send"), function () {
     return doSend($("to").value.trim(), $("text").value, function () { $("text").value = ""; });

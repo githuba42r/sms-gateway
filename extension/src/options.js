@@ -11,6 +11,12 @@
   $("save").onclick = async function () {
     var server = C.normaliseServer($("server").value), token = $("token").value.trim();
     if (!server || !/^smsgw_/.test(token)) { $("status").textContent = "Enter the server and a token starting with smsgw_."; return; }
+    var bad = C.serverProblem(server);
+    if (bad) { $("status").textContent = bad; $("status").className = ""; return; }
+    var prev = await C.load();
+    if (prev.server && prev.server !== server && prev.token === token) {
+      $("status").textContent = "The server changed, but the token is still the old one. Paste a token created on the new server."; $("status").className = ""; return;
+    }
     if (!(await C.requestAccess(server))) { $("status").textContent = "Access to the server was not granted."; return; }
     await C.save(server, token);
     try { await C.conversations(); $("status").textContent = "Saved. The token works."; $("status").className = "ok"; }
