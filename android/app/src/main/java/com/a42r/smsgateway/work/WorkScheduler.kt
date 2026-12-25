@@ -112,6 +112,37 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.OBSERVER_NAME, ExistingWorkPolicy.KEEP, req)
     }
 
+    /** The throttle's trailing run (unique `contacts-sync-trailing`, KEEP, delayed): uploads only if the address book changed. */
+    fun enqueueContactsTrailing(context: Context, delayMs: Long) {
+        val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>().setInitialDelay(delayMs, TimeUnit.MILLISECONDS).setConstraints(connected)
+            .setInputData(androidx.work.workDataOf(ContactsSyncWorker.KEY_IF_CHANGED to true))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ContactsWorkSpec.TRAILING_NAME, ExistingWorkPolicy.KEEP, req)
+    }
+
+    /**
+     * Content-URI trigger (unique `contacts-sync-trigger`): fires after a change to the contacts provider even when the app process is
+     * gone, needs network (a change made offline runs when it returns), and is one-shot per fire, so [ContactsTriggerWorker] re-arms it.
+     * [fromWorker] appends behind the running instance (APPEND_OR_REPLACE); an app start uses KEEP so a pending trigger is never reset.
+     * The OS batches these (no foreground service, no wake lock of ours).
+     */
+    fun armContactsTrigger(context: Context, fromWorker: Boolean) {
+        val c = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
+            .addContentUriTrigger(android.provider.ContactsContract.Contacts.CONTENT_URI, true)
+            .addContentUriTrigger(android.provider.ContactsContract.RawContacts.CONTENT_URI, true)
+            .addContentUriTrigger(android.provider.ContactsContract.Data.CONTENT_URI, true)
+            .setTriggerContentUpdateDelay(ContactsWorkSpec.TRIGGER_UPDATE_DELAY_S, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(ContactsWorkSpec.TRIGGER_MAX_DELAY_S, TimeUnit.SECONDS).build()
+        val req = OneTimeWorkRequestBuilder<ContactsTriggerWorker>().setConstraints(c).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            ContactsWorkSpec.TRIGGER_NAME, if (fromWorker) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP, req)
+    }
+
+    fun cancelContactsTrigger(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(ContactsWorkSpec.TRIGGER_NAME); wm.cancelUniqueWork(ContactsWorkSpec.TRAILING_NAME)
+    }
+
     /** After a 429: a delayed (not expedited) run once the server's Retry-After has passed. */
     fun enqueueContactsRetry(context: Context, afterS: Long) {
         val req = OneTimeWorkRequestBuilder<ContactsSyncWorker>().setInitialDelay(afterS, TimeUnit.SECONDS).setConstraints(connected).build()
@@ -122,7 +153,7 @@ object WorkScheduler {
 
     fun cancelContactsOneTime(context: Context) {
         val wm = WorkManager.getInstance(context)
-        wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME); wm.cancelUniqueWork(ContactsWorkSpec.OBSERVER_NAME)
+        wm.cancelUniqueWork(ContactsWorkSpec.NOW_NAME); wm.cancelUniqueWork(ContactsWorkSpec.RETRY_NAME); wm.cancelUniqueWork(ContactsWorkSpec.OBSERVER_NAME); wm.cancelUniqueWork(ContactsWorkSpec.TRAILING_NAME)
     }
 
     // ---- contact edits from the web (Task 59) ----
@@ -280,6 +311,7 @@ object WorkNames {
         WorkScheduler.SEND, WorkScheduler.REPORT, WorkScheduler.TOKEN_SYNC,
         WorkScheduler.HEARTBEAT, WorkScheduler.HEARTBEAT_NOW, WorkScheduler.HEARTBEAT_RETRY,
         ContactsWorkSpec.PERIODIC_NAME, ContactsWorkSpec.NOW_NAME, ContactsWorkSpec.RETRY_NAME, ContactsWorkSpec.OBSERVER_NAME,
+        ContactsWorkSpec.TRIGGER_NAME, ContactsWorkSpec.TRAILING_NAME,
         UPLOAD_INBOUND, UPLOAD_INBOUND_RETRY, HISTORY_SYNC, HISTORY_SYNC_RETRY, CONTACTS_APPLY, CONTACTS_APPLY_RETRY,
         MMS_SCAN, MMS_SCAN_OBSERVER, MMS_SCAN_WAITING, MMS_UPLOAD, MMS_UPLOAD_RETRY, MMS_UPLOAD_WIFI, MMS_HISTORY, MMS_HISTORY_RETRY,
     ) + (0 until MMS_LADDER_RUNGS).map { mmsLadder(it) }

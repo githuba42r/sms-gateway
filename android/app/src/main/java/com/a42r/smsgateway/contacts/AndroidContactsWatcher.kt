@@ -8,7 +8,8 @@ import android.provider.ContactsContract
 
 /**
  * One ContentObserver on the contacts provider while the app process is alive (never a background service). Changes are debounced
- * by 30 s; the 15-minute minimum gap between uploads is enforced by [ContactsCoordinator.onContactsChanged].
+ * by 5 s; the spacing of uploads is enforced by [ContactsThrottle] in [ContactsCoordinator.onContactsChanged]. The WorkManager content
+ * trigger ([com.a42r.smsgateway.work.ContactsTriggerWorker]) covers the time the process is not alive.
  */
 class AndroidContactsWatcher(private val context: Context, private val onSettled: () -> Unit) : ContactsWatching {
     private val handler = Handler(Looper.getMainLooper())

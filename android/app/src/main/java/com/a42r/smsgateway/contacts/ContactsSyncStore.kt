@@ -19,10 +19,18 @@ class ContactsSyncStore(private val kv: KeyValueStore) {
     /** The last run that succeeded (the status line still says "synced N, then" while a later run failed). */
     fun lastOk(): ContactsSyncResult? = read("ct_ok")
 
-    /** When the ContentObserver last started an upload: observer uploads are at least 15 minutes apart. */
-    var lastObserverTriggerMs: Long?
-        get() = kv.get("ct_observer_ms")?.toLongOrNull()
-        set(v) { if (v == null) kv.remove("ct_observer_ms") else kv.put("ct_observer_ms", v.toString()) }
+    /** Start times of recent event-driven uploads (see [ContactsThrottle]); a planned trailing run counts at its planned time. */
+    fun triggerTimes(): List<Long> = kv.get("ct_trig")?.split(",")?.mapNotNull { it.toLongOrNull() } ?: emptyList()
+
+    fun addTrigger(atMs: Long, nowMs: Long) {
+        val l = ContactsThrottle.prune(nowMs, triggerTimes() + atMs)
+        kv.put("ct_trig", l.joinToString(","))
+    }
+
+    /** When the pending trailing run is due (null = none). */
+    var trailingAtMs: Long?
+        get() = kv.get("ct_trail")?.toLongOrNull()
+        set(v) { if (v == null) kv.remove("ct_trail") else kv.put("ct_trail", v.toString()) }
 
     /** The READ_CONTACTS state last acted on: lets a resume tell "just granted" / "just revoked" from "unchanged". */
     var permissionWas: Boolean?
