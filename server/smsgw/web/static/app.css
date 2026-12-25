@@ -425,3 +425,12 @@ body[data-page="conversations"] main { max-width: 80rem; }
   .convs[data-view="list"] .conv-pane, .convs[data-view="thread"] .conv-list { display: none; }
   .conv-back { display: inline-flex; }
 }
+
+/* Task 55: delete-one-message. The trash sits in the meta line of a bubble: shown on hover / keyboard focus of the bubble, always on
+   touch (no hover) and while it is the target of the open confirm panel. */
+.conv-pane .msg .meta { display: flex; align-items: center; gap: .25rem; flex-wrap: wrap; }
+.conv-pane .msg .meta .msg-del { min-width: 32px; min-height: 32px; padding: .2rem; margin-left: auto; opacity: 0; }
+.conv-pane .msg:hover .msg-del, .conv-pane .msg:focus-within .msg-del, .conv-pane .msg.del-target .msg-del, .conv-pane .msg-del:focus-visible { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .conv-pane .msg .meta .msg-del { opacity: 1; min-width: 40px; min-height: 40px; } }
+.msg.del-target { outline: 2px solid var(--danger); outline-offset: 1px; }
+.msgdel-panel { margin: .5rem 1rem; }

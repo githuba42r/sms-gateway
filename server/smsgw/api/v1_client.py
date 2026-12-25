@@ -112,6 +112,22 @@ def make_client_blueprint(services: Services, jobs: JobService,
             return jsonify(error=e.code, detail=e.detail), e.status
         return jsonify(messages=[_pub(m) for m in msgs], next_cursor=nxt)
 
+    @bp.delete("/api/v1/messages/<entry_id>")
+    def delete_message(entry_id):
+        """Task 55: removes one message/job entry from the gateway (never from the phone). Browser session only."""
+        if g.auth_via != "session":
+            abort_json(403, "session_required")
+        rate_limit(services, f"msgdel:acct:{g.account.id}", 60, 60)
+        b = request.get_json(silent=True)
+        if not isinstance(b, dict) or b.get("confirm") != "delete":
+            return jsonify(error="confirmation_required", detail='send {"confirm": "delete"} to confirm'), 422
+        try:
+            info = messages.delete(g.account.id, entry_id)
+        except MessageError as e:
+            return jsonify(error=e.code, detail=e.detail), e.status
+        services.audit.record(g.account.id, "message.delete", info["kind"], info["id"], f"device={info['device_id']}")
+        return jsonify(ok=True)
+
     @bp.get("/api/v1/conversations")
     def conversations():
         restrict = _read_scope()

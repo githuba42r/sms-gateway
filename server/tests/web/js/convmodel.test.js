@@ -78,3 +78,27 @@ test("conversation rows: name + number, count text, list time", () => {
   assert.deepStrictEqual([rows[1].title, rows[1].subtitle, rows[1].time, rows[1].countText], ["+61411111111", "", "Yesterday", "1 message"]);
   assert.match(rows[0].when, /^Fri 25 Dec 2026, 09:07:00$/);
 });
+
+// ---- Task 55: deleting a message ----
+test("delete: request and copy say it is the gateway only", () => {
+  assert.deepStrictEqual(M.deleteRequest("ab/c"), { method: "DELETE", path: "/api/v1/messages/ab%2Fc", body: { confirm: "delete" } });
+  assert.ok(/removed from the gateway and this web app/.test(M.DELETE_COPY) && /copy on your phone is not deleted/.test(M.DELETE_COPY));
+  assert.ok(/phone was not deleted/.test(M.DELETED_FLASH));
+});
+
+test("removeEntry returns a new list without the id, or the same list when absent", () => {
+  const l = [msg("a", 1), msg("b", 2)];
+  assert.deepStrictEqual(M.removeEntry(l, "a").map((e) => e.id), ["b"]);
+  assert.strictEqual(M.removeEntry(l, "zzz"), l);
+  assert.strictEqual(l.length, 2);
+});
+
+test("afterDelete: count down, last time follows the newest left, emptied conversation dropped, older history keeps it", () => {
+  const convs = [{ address: "+1", last_ts_ms: 50, count: 2 }, { address: "+2", last_ts_ms: 40, count: 1 }];
+  const left = [msg("a", 10)];
+  assert.deepStrictEqual(M.afterDelete(convs, "+1", left, false)[0], { address: "+1", last_ts_ms: 10, count: 1 });
+  assert.deepStrictEqual(M.afterDelete(convs, "+1", left, true)[0], { address: "+1", last_ts_ms: 50, count: 1 });
+  assert.deepStrictEqual(M.afterDelete(convs, "+2", [], false).map((c) => c.address), ["+1"]);
+  assert.strictEqual(M.afterDelete(convs, "+2", [], true).length, 2);
+  assert.strictEqual(convs[0].count, 2);                      // input untouched
+});

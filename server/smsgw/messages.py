@@ -60,6 +60,7 @@ class IngestResult:
     stored: int
     duplicates: int
     matched: int = 0          # outbound uploads skipped because they are the gateway's own job (Task 53)
+    deleted: int = 0          # uploads skipped because the user deleted that message from the gateway (Task 55)
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,10 @@ class MessageService:
         key = address if _E164.match(address) else address.lower()
         return self._crypto.blind_index(account_id, key)
 
+    def _body_blind(self, account_id: str, body: str) -> str:
+        """Keyed hash of a message body (a deleted job's tombstone matches the phone's upload by it; no content kept)."""
+        return self._crypto.blind_index(account_id, "body\x00" + body)
+
     def conversation_blind(self, account_id: str, raw: str) -> str:
         return self._blind(account_id, self._canonical(raw, True, 400))
 
@@ -165,13 +170,21 @@ class MessageService:
         if len(items) > MAX_BATCH:
             raise MessageError(422, "too_many_messages", f"max {MAX_BATCH}")
         checked = [self._validate(i, it) for i, it in enumerate(items)]  # all-or-nothing
-        stored = dups = matched = 0
+        stored = dups = matched = tomb = 0
         new_ids: list[str] = []
         for it, (addr, body) in zip(items, checked):
-            if it.direction == "out" and self._r.messages.get_by_device_msg(device.id, it.device_msg_id) is None \
-                    and self._matches_job(device, it, addr, body):
-                matched += 1
+            if self._r.messages.is_tombstoned(device.id, it.device_msg_id):     # Task 55: deleted from the gateway
+                tomb += 1
                 continue
+            if it.direction == "out" and self._r.messages.get_by_device_msg(device.id, it.device_msg_id) is None:
+                if self._matches_job(device, it, addr, body):
+                    matched += 1
+                    continue
+                if self._r.messages.claim_job_tombstone(
+                        device.id, self._blind(device.account_id, addr), self._body_blind(device.account_id, body),
+                        it.ts_ms, OUT_MATCH_WINDOW_MS, it.device_msg_id):
+                    tomb += 1
+                    continue
             mid = uuid.uuid4().hex
             aad = mid.encode()
             new = self._r.messages.insert_if_new(
@@ -189,13 +202,13 @@ class MessageService:
                 self._emit("message.received", {"message_id": mid, "account_id": device.account_id,
                                                 "device_id": device.id,
                                                 "sim_subscription_id": it.sim_subscription_id})
-        log.info("ingest: device=%s stored=%d duplicates=%d matched=%d", device.id, stored, dups, matched)
+        log.info("ingest: device=%s stored=%d duplicates=%d matched=%d deleted=%d", device.id, stored, dups, matched, tomb)
         if stored and self._live is not None:
             from .live import MAX_MESSAGE_IDS
             self._live.publish(device.account_id, "message.new",
                                {"device_id": device.id, "message_ids": new_ids[:MAX_MESSAGE_IDS], "count": stored},
                                device.id)
-        return IngestResult(stored, dups, matched)
+        return IngestResult(stored, dups, matched, tomb)
 
     def _matches_job(self, device: Device, it: InboundItem, addr: str, body: str) -> bool:
         """Task 53: is this uploaded outbound text the gateway's own job? Then it is not stored (the job is the entry).
@@ -245,6 +258,10 @@ class MessageService:
 
     def _hidden_uploads(self, account_id: str, device_id: Optional[str] = None,
                         blind: Optional[str] = None) -> dict[str, Message]:
+        return {mid: m for mid, (_, m) in self._hidden_pairs(account_id, device_id, blind).items()}
+
+    def _hidden_pairs(self, account_id: str, device_id: Optional[str] = None,
+                      blind: Optional[str] = None) -> dict[str, tuple[str, Message]]:
         """Read-time guard (Task 53) for ``out`` uploads stored before ingest matching existed: the stored messages
         that duplicate an unclaimed job, one message per job (nearest first). {message_id: Message}."""
         pairs, rows = [], {}
@@ -264,7 +281,7 @@ class MessageService:
             if plain_m[m.id] == plain_j[j.id]:
                 pairs.append((abs(m.ts_ms - j.created_ts * 1000), j.id, m.id))
                 rows[m.id] = m
-        return {mid: rows[mid] for mid in pair_one_to_one(pairs)}
+        return {mid: (jid, rows[mid]) for mid, jid in pair_one_to_one(pairs).items()}
 
     def list_messages(self, account_id: str, *, conversation: Optional[str] = None,
                       device_id: Optional[str] = None, after: Optional[str] = None,
@@ -290,6 +307,42 @@ class MessageService:
         page = merged[:limit]
         nxt = encode_cursor(page[-1][0], page[-1][1]) if more else None
         return [self.plain_job(x) if isinstance(x, Job) else self.plain(x) for _, _, x in page], nxt
+
+    def delete(self, account_id: str, entry_id: str) -> dict:
+        """Task 55: deletes one entry of the merged stream (a stored phone message or a gateway job) from the gateway only;
+        the phone's own copy is untouched. Leaves tombstones so re-uploads are ignored. Raises MessageError 404
+        ``not_found`` (also for another account's id) or 409 ``not_deletable`` (job still queued/leased).
+        Returns ``{"id","device_id","job_id"?}`` for the live event and the audit entry (no content)."""
+        if self._r.messages.get(entry_id) is not None:
+            m = self._r.messages.delete_message(account_id, entry_id, int(self._now()))
+            if m is None:
+                raise MessageError(404, "not_found")
+            return self._deleted({"id": m.id, "device_id": m.device_id, "kind": "message"}, account_id)
+        j = self._r.jobs.get(entry_id)
+        if j is None or j.account_id != account_id:
+            raise MessageError(404, "not_found")
+        try:
+            body = self._crypto.decrypt(j.text_enc, j.id.encode()).decode()
+        except Exception as e:  # noqa: BLE001
+            log.error("delete: unreadable job id=%s: %s", j.id, e.__class__.__name__)
+            raise MessageError(500, "unreadable") from None
+        hidden = [mid for mid, (jid, _) in self._hidden_pairs(
+            account_id, j.device_id, j.to_blind).items() if jid == j.id]
+        status, _ = self._r.messages.delete_job(account_id, j.id, self._body_blind(account_id, body), hidden,
+                                                int(self._now()))
+        if status == "not_found":
+            raise MessageError(404, "not_found")
+        if status == "not_deletable":
+            raise MessageError(409, "not_deletable", "a message that is still being sent cannot be deleted")
+        return self._deleted({"id": j.id, "device_id": j.device_id, "job_id": j.id, "kind": "job"}, account_id)
+
+    def _deleted(self, info: dict, account_id: str) -> dict:
+        if self._live is not None:
+            payload = {"id": info["id"], "device_id": info["device_id"]}
+            if info.get("job_id"):
+                payload["job_id"] = info["job_id"]
+            self._live.publish(account_id, "message.deleted", payload, info["device_id"])
+        return info
 
     def conversations(self, account_id: str, device_id: Optional[str] = None
                       ) -> tuple[list[dict], bool]:

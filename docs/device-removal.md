@@ -4,7 +4,8 @@ Devices page, trash/unlink button, opens an in-page confirmation (tick "I unders
 `DELETE /api/v1/devices/{id}` with `{"confirm":"remove"}`. Revoke and Delete are the same action; the row is always deleted.
 
 1. The server rings a best-effort `unpair` doorbell (one attempt, 5 s timeout, no retries). The phone wipes its pairing on receipt.
-2. The device row is hard-deleted whatever its status, with SIMs, jobs, messages, synced contacts, bound webhooks and bound API tokens.
+2. The device row is hard-deleted whatever its status, with SIMs, jobs, messages, message tombstones (the dedupe keys kept for messages the user deleted from the gateway, see
+   [api.md](api.md#delete-apiv1messagesentry_id)), synced contacts, bound webhooks and bound API tokens.
    The audit entry `device.remove` (with `phone_notified`) is the only trace.
 3. The answer says whether the phone was notified: `phone_notified: true`, or `false` with `reason` `fcm_unconfigured`, `push_failed`
    (error, timeout or FCM refusal) or `not_pushable` (no FCM token, FCM said unregistered, device blocked).
@@ -16,3 +17,6 @@ app wipes its pairing. Generic 401s (clock skew, bad signature, blocked) never w
 
 Admin "Block" is separate and reversible: the row stays (status `blocked`), the phone gets the generic 401.
 Admin "Remove device" (type the name) also rings `unpair` first and then deletes.
+
+Deleting a single message (`DELETE /api/v1/messages/{entry_id}`) is server-side only; the phone's own SMS copy stays. Its tombstone is
+removed with the device (FK cascade) and with the account, like the messages themselves.

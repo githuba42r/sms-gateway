@@ -104,7 +104,33 @@
   }
   function convRows(convs, lookup, now) { return (convs || []).map(function (c) { return convRow(c, lookup, now); }); }
 
-  var api = { timeOfDay: timeOfDay, fullStamp: fullStamp, dayLabel: dayLabel, dayKey: dayKey, listTime: listTime, groupByDay: groupByDay,
+  // ---- deleting a message (Task 55): from the gateway only; the phone keeps its own copy ----
+  var DELETE_TITLE = "Delete message?";
+  var DELETE_COPY = "Delete this message? It is removed from the gateway and this web app. The copy on your phone is not deleted.";
+  var DELETED_FLASH = "Message deleted from the gateway. The copy on your phone was not deleted.";
+  function deleteRequest(id) { return { method: "DELETE", path: "/api/v1/messages/" + encodeURIComponent(id), body: { confirm: "delete" } }; }
+  // The thread without entry `id` (a new array; the same one when it is not in it).
+  function removeEntry(entries, id) {
+    var out = entries.filter(function (e) { return e.id !== id; });
+    return out.length === entries.length ? entries : out;
+  }
+  // The conversation list after one entry of `address` was deleted. `left` = entries still in the thread (oldest first),
+  // `hasOlder` = more history exists on the server. An emptied conversation (nothing left and nothing older) is dropped; else the
+  // count goes down and, when the newest entry was the one deleted and it is known, the last time follows.
+  function afterDelete(convs, address, left, hasOlder) {
+    var out = [];
+    (convs || []).forEach(function (c) {
+      if (c.address !== address) { out.push(c); return; }
+      if (!left.length && !hasOlder) { return; }
+      var n = Object.assign({}, c, { count: Math.max(0, c.count - 1) });
+      if (left.length && !hasOlder) { n.last_ts_ms = left[left.length - 1].ts_ms; }
+      out.push(n);
+    });
+    return out;
+  }
+
+  var api = { DELETE_TITLE: DELETE_TITLE, DELETE_COPY: DELETE_COPY, DELETED_FLASH: DELETED_FLASH, deleteRequest: deleteRequest,
+              removeEntry: removeEntry, afterDelete: afterDelete, timeOfDay: timeOfDay, fullStamp: fullStamp, dayLabel: dayLabel, dayKey: dayKey, listTime: listTime, groupByDay: groupByDay,
               merge: merge, signature: signature, pathFor: pathFor, numberFromPath: numberFromPath, nameIndex: nameIndex, convRow: convRow,
               convRows: convRows, NARROW_QUERY: NARROW_QUERY, PAGE: PAGE };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGConv = api; }

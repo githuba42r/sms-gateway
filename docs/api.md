@@ -196,6 +196,24 @@ Status of a send job. **session or token** (scope `read` or `send`).
 `200 {"id","state","to_masked","device_id","sim_subscription_id","failure_reason","segments":{"total","sent","delivered","failed"},"created_ts","updated_ts"}`.
 `404 not_found` for jobs of other accounts or outside a device-bound token's device.
 
+### `DELETE /api/v1/messages/{entry_id}`
+
+Task 55. Delete one entry of the merged stream from the gateway **only**: the copy in the phone's SMS app is not touched (Android
+lets only the default SMS app delete, and this app is not one). **session** only (an API token gets `403 session_required`), CSRF
+header required, rate limit 60 per minute per account. Body `{"confirm":"delete"}`, otherwise `422 confirmation_required`.
+`entry_id` is a stored phone message's `id`, or a send job's `id` (= `job_id`). A job is only deletable in a terminal state
+(`sent|delivered|failed|expired|unknown`); a `queued`/`leased` job answers `409 not_deletable`. Another account's id, an unknown id
+or one already deleted: `404 not_found`. `200 {"ok":true}`. Audit entry `message.delete` (target type `message`/`job`, id, device id;
+never text or number). The live event `message.deleted` follows (see Events).
+
+*Tombstones.* The phone re-uploads its history, so a deleted message would come back. Deleting leaves a row in
+`message_tombstones` that holds only a dedupe key and no content: for a phone message its `(device_id, device_msg_id)`; for a
+deleted job the `device_msg_id` of the SENT-box upload that was matched to it, or, if that upload has not arrived yet, the
+recipient blind index, a keyed hash of the body and the time (the next equal upload within 10 minutes claims the tombstone and
+its key). `POST /api/v1/device/messages` skips tombstoned uploads (they are acknowledged in `acked` and counted in neither
+`stored` nor `duplicates`). A stored duplicate of a deleted job's text is deleted with the job. Tombstones go with their device
+(removing it) and with the account.
+
 ### `GET /api/v1/messages`
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
@@ -355,6 +373,7 @@ as down, reconnects, and polls faster meanwhile. Clients should ignore `ping` ot
 | `pairing.expired` | `{"pairing_id"}` | an unused code of this process ran out |
 | `contacts.synced` | `{"device_id","last_complete_ts","count"}` | a contacts snapshot completed (final page) |
 | `message.new` | `{"device_id","message_ids":[...at most 50],"count"}` | the phone uploaded new messages |
+| `message.deleted` | `{"id","device_id","job_id"?}` | an entry was deleted from the gateway (`DELETE /api/v1/messages/{entry_id}`); `job_id` is present when it was a send job. Other tabs drop it from the thread and the list |
 | `job.updated` | `{"job_id","device_id","state"}` | a send job was created or changed state (queued, leased, sent, delivered, failed, expired, unknown) |
 | `resync` | `{}` | the server cannot replay what this client missed: reload everything shown |
 | `ping` | `{}` | at the start and every `SSE_KEEPALIVE_S` while idle (health beat, no id) |

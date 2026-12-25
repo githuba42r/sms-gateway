@@ -56,8 +56,51 @@
       meta.appendChild(document.createTextNode(" - "));
     }
     meta.appendChild(SG.el("time", { datetime: new Date(m.ts_ms).toISOString(), title: M.fullStamp(m.ts_ms), text: M.timeOfDay(m.ts_ms) }));
+    // Task 55: icon-only trash (hover/focus on a pointer device, always shown on touch: app.css)
+    meta.appendChild(SG.iconButton({ icon: "trash", label: "Delete message", kind: "subtle", cls: "msg-del",
+      onclick: function (ev) { askDelete(m.id, ev.currentTarget); } }));
     return SG.el("li", { class: T.cssClass(m), "data-id": m.id }, SG.el("div", { class: "body", text: SG.clean(m.body) }), meta);
   }
+
+  // ---- delete one message (Task 55): confirm panel, then DELETE; the phone's own copy is never touched ----
+  var del = { id: null, btn: null }, panel = $("msgdel-panel"), delOk = $("msgdel-confirm"), delNo = $("msgdel-cancel");
+  function marked() { Array.prototype.forEach.call(threadEl.querySelectorAll("li.msg"), function (li) { li.classList.toggle("del-target", li.getAttribute("data-id") === del.id); }); }
+  function askDelete(id, btn) { del.id = id; del.btn = btn; panel.hidden = false; marked(); panel.focus(); }
+  function closeDelete(focus) {
+    var id = del.id, b = del.btn;
+    del.id = null; del.btn = null; panel.hidden = true; marked();
+    if (!focus) { return; }
+    if (!b || !document.body.contains(b)) {            // the thread was redrawn meanwhile: find the same message's button again
+      b = id ? threadEl.querySelector('li[data-id="' + id + '"] .msg-del') : null;
+    }
+    (b || $("peer")).focus();
+  }
+  function gone(id) {      // one entry left the thread (deleted here, or in another tab): drop it, fix the list, keep the view
+    var had = entries.length;
+    entries = M.removeEntry(entries, id);
+    if (entries.length === had) { return; }
+    convs = M.afterDelete(convs, number, entries, !!older);
+    renderList();
+    render("bottom");
+  }
+  delNo.addEventListener("click", function () { closeDelete(true); });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && del.id) { closeDelete(true); } });
+  delOk.addEventListener("click", function () {
+    var id = del.id, req = id && M.deleteRequest(id);
+    if (!req) { return; }
+    SG.setBusy(delOk, true, "Deleting the message");
+    SG.api(req.method, req.path, req.body).then(function (res) {
+      SG.setBusy(delOk, false);
+      if (!res.ok && res.status !== 404) { if (res.status !== 0) { SG.flash("Could not delete the message: " + SG.errorText(res)); } return; }
+      var here = number;       // the live event (another tab, or this very deletion) may already have closed the panel / dropped the entry
+      if (del.id === id) { closeDelete(false); }
+      gone(id);
+      if (res.ok) { SG.flash(M.DELETED_FLASH, "ok"); SG.announce(M.DELETED_FLASH); }
+      if (number !== here) { return; }
+      if (!entries.length && !older) { show("", true); } else { $("peer").focus(); }
+      loadList();
+    });
+  });
 
   // Redraw only when something drawn changed. keepFrom: "bottom" keeps the view pinned to the newest message when it was there
   // (or on the first draw); "earlier" keeps the same messages in view after older ones were put above them.
@@ -74,6 +117,7 @@
       threadEl.appendChild(SG.el("li", { class: "day-head" }, SG.el("h3", { text: g.label })));
       g.items.forEach(function (m) { threadEl.appendChild(bubble(m)); });
     });
+    marked();
     if (mode === "earlier") { scrollEl.scrollTop += scrollEl.scrollHeight - oldHeight; }
     else if (wasBottom) { scrollEl.scrollTop = scrollEl.scrollHeight; }
   }
@@ -121,6 +165,7 @@
   function show(n, push) {
     gen++; again = false;
     number = n; entries = []; older = null; sig = null;
+    if (del.id) { closeDelete(false); }
     SG.clear(threadEl);
     var open = !!n;
     $("conv-open").hidden = !open;
@@ -165,7 +210,14 @@
   var lastLoad = Date.now();
   function refresh() { lastLoad = Date.now(); loadList(); loadNewest(); }
   var soon = SG.live.debounce(refresh, 300);
-  ["message.new", "job.updated", "resync"].forEach(function (t) { SG.live.on(t, soon); });
+  ["message.new", "job.updated"].forEach(function (t) { SG.live.on(t, soon); });
+  // Task 55: a deletion in another tab. The newest-page merge never removes anything, so drop the entry here; `resync` (events
+  // missed) rebuilds the open thread from the newest page instead, for the same reason.
+  SG.live.on("message.deleted", function (d) { if (d && d.id) { if (del.id === d.id) { closeDelete(false); } gone(d.id); } soon(); });
+  SG.live.on("resync", function () {
+    if (number) { gen++; again = false; loading = null; entries = []; older = null; sig = null; }
+    soon();
+  });
   SG.live.on("contacts.synced", function () { store.reload(); });
   SG.poll(function () { if (SG.live.pollDue(lastLoad)) { refresh(); } }, 5000);      // Task 50: 15 s while the stream is down, 60 s healthy
   SG.poll(function () { if (T.hasActive(entries)) { loadNewest(); } }, 4000);

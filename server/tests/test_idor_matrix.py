@@ -37,6 +37,7 @@ def world(tmp_path):
         {"device_msg_id": "b1", "direction": "in", "address": BOB_TO, "body": BOB_TEXT, "sim_subscription_id": 1,
          "ts_ms": int(w.clock.t * 1000)}]}).status_code == 200
     assert w.upload([c("1", BOB_CONTACT, "0400 777 888")], dev=bob_dev).status_code == 200
+    w.bob_msg = w.ns.repos.messages.get_by_device_msg(w.bob_dev.device_id, "b1").id
     w.alice_tok = w.token(["read", "send"])
     return w
 
@@ -44,6 +45,8 @@ def world(tmp_path):
 def _calls(w):
     d, j, h, t, p = w.bob_dev.device_id, w.bob_job, w.bob_hook, w.bob_token_id, w.bob_pairing
     return [
+        ("DELETE", f"/api/v1/messages/{j}", {"confirm": "delete"}, "/api/v1/messages/<entry_id>"),
+        ("DELETE", f"/api/v1/messages/{w.bob_msg}", {"confirm": "delete"}, "/api/v1/messages/<entry_id>"),
         ("GET", f"/api/v1/messages/{j}", None, "/api/v1/messages/<job_id>"),
         ("POST", f"/api/v1/devices/{d}/resync", {}, "/api/v1/devices/<device_id>/resync"),
         ("POST", f"/api/v1/devices/{d}/probe", {}, "/api/v1/devices/<device_id>/probe"),
@@ -105,6 +108,8 @@ def test_other_accounts_ids_are_refused_and_leak_nothing(world, via):
     assert w.ns.repos.webhooks.get(w.bob_hook).enabled is True
     assert w.ns.repos.tokens.get(w.bob_token_id).revoked is False
     assert w.ns.repos.jobs.get(w.bob_job).state == "queued"
+    assert w.ns.repos.messages.get(w.bob_msg) is not None
+    assert not w.ns.repos.messages.is_tombstoned(w.bob_dev.device_id, "b1")
     assert w.ns.repos.contacts.count_for_device(w.bob_dev.device_id) == 1
     assert w.ns.repos.accounts.get(w.bob.id).default_device_id == w.bob_dev.device_id
     assert w.ns.repos.accounts.get(w.acct.id).default_device_id != w.bob_dev.device_id

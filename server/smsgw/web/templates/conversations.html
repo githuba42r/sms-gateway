@@ -27,6 +27,15 @@
         <ol id="thread" class="thread" aria-live="polite"></ol>
         <p id="thread-empty" class="muted" hidden>No messages yet.</p>
       </div>
+      {# Task 55: confirm panel for deleting one message (same pattern as the device-remove panel; static/conversations.js) #}
+      <div class="reset-panel msgdel-panel" id="msgdel-panel" role="alertdialog" aria-labelledby="msgdel-title" aria-describedby="msgdel-text" tabindex="-1" hidden>
+        <h3 id="msgdel-title">Delete message?</h3>
+        <p id="msgdel-text">Delete this message? It is removed from the gateway and this web app. The copy on your phone is not deleted.</p>
+        <div class="actions">
+          {{ icon_button("msgdel-confirm", "trash", "Yes, delete the message", kind="danger-solid") }}
+          {{ icon_button("msgdel-cancel", "x", "Cancel, keep the message") }}
+        </div>
+      </div>
       {# Task 52: the settings icon sits right of the form title #}
       <div class="page-head"><h2>Reply</h2>{{ settings_button() }}</div>
       {{ settings_status() }}

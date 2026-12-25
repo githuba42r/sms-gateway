@@ -134,6 +134,27 @@ messages = Table(
     Index("ix_messages_account_ts", "account_id", "ts_ms"),
 )
 
+# Task 55: a message deleted from the gateway must not come back when the phone uploads it again. A tombstone keeps only
+# the dedupe key, never content. ``kind='msg'``: (device_id, device_msg_id) of the phone message (or of the SENT-box upload
+# that duplicated a deleted job). ``kind='job'``: a deleted gateway-sent job whose SENT-box upload has not arrived yet,
+# matched by recipient blind index + keyed body hash + time (device_msg_id is filled in when the upload is absorbed).
+# Cascades with the device and the account.
+message_tombstones = Table(
+    "message_tombstones", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), nullable=False),
+    Column("kind", String(8), nullable=False),
+    Column("device_msg_id", String(128)),
+    Column("address_blind", String(64)),
+    Column("body_blind", String(64)),
+    Column("ts_ms", BigInteger),
+    Column("deleted_ts", BigInteger, nullable=False),
+    UniqueConstraint("device_id", "device_msg_id", name="uq_tombstones_device_msg"),
+    Index("ix_tombstones_job", "device_id", "address_blind"),
+    Index("ix_tombstones_account", "account_id"),
+)
+
 # Synced phone contacts (Task 41). PRIVATE user data: name/numbers are EnvelopeCrypto blobs (aad = row id); the blind
 # index list is a JSON array of per-account HMACs of the numbers. ``sync_id`` marks the snapshot a row last belonged to.
 contacts = Table(

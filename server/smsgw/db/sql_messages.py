@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import dataclasses
 
-from sqlalchemy import and_, func, insert, or_, select, tuple_
+from sqlalchemy import and_, delete, func, insert, or_, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
 from .repos import Conflict, Job, Message
-from .sql_common import Base, new_id, to_entity
+from .sql_common import Base, new_id, now_s, to_entity
 
 t = s.messages
+tb = s.message_tombstones
+TERMINAL_JOB_STATES = ("sent", "delivered", "failed", "expired", "unknown")
 
 
 class SqlMessageRepo(Base):
@@ -121,3 +124,78 @@ class SqlMessageRepo(Base):
                 out.append((to_entity(Message, r),
                             Job(**{f.name: m["j_" + f.name] for f in dataclasses.fields(Job)})))
         return out
+
+    # ---- Task 55: deletion with tombstones (dedupe keys only, no content) ----
+    def is_tombstoned(self, device_id, device_msg_id):
+        with self.engine.connect() as c:
+            return c.execute(select(tb.c.id).where(tb.c.device_id == device_id,
+                                                   tb.c.device_msg_id == device_msg_id)).first() is not None
+
+    def claim_job_tombstone(self, device_id, address_blind, body_blind, ts_ms, window_ms, device_msg_id):
+        """An uploaded SENT-box text equal to a deleted job's (same recipient, body hash, time within ``window_ms``):
+        the nearest unclaimed job tombstone is claimed by recording the upload's key (the next upload of the same key is
+        then a plain message tombstone). True = the upload is to be ignored."""
+        cands = []
+        with self.engine.connect() as c:
+            for r in c.execute(select(tb.c.id, tb.c.ts_ms).where(
+                    tb.c.device_id == device_id, tb.c.kind == "job", tb.c.address_blind == address_blind,
+                    tb.c.body_blind == body_blind, tb.c.device_msg_id.is_(None),
+                    tb.c.ts_ms >= ts_ms - window_ms, tb.c.ts_ms <= ts_ms + window_ms)):
+                cands.append((abs(r.ts_ms - ts_ms), r.id))
+        for _, tid in sorted(cands):
+            try:
+                if self._exec(update(tb).where(tb.c.id == tid, tb.c.device_msg_id.is_(None))
+                              .values(device_msg_id=device_msg_id)) == 1:
+                    return True
+            except IntegrityError:
+                return True          # the key is already tombstoned
+        return False
+
+    @staticmethod
+    def _tomb_msg(c, account_id, device_id, device_msg_id, now):
+        if c.execute(select(tb.c.id).where(tb.c.device_id == device_id,
+                                           tb.c.device_msg_id == device_msg_id)).first() is None:
+            c.execute(insert(tb).values(id=new_id(), account_id=account_id, device_id=device_id, kind="msg",
+                                        device_msg_id=device_msg_id, deleted_ts=now))
+
+    def delete_message(self, account_id, message_id, now=None):
+        """Deletes the account's stored message and leaves a tombstone, ONE transaction. Returns the deleted Message or None."""
+        now = now if now is not None else now_s()
+        with self.engine.begin() as c:
+            row = c.execute(select(t).where(t.c.id == message_id, t.c.account_id == account_id)).first()
+            if row is None:
+                return None
+            m = to_entity(Message, row)
+            if c.execute(delete(t).where(t.c.id == message_id)).rowcount != 1:
+                return None
+            self._tomb_msg(c, account_id, m.device_id, m.device_msg_id, now)
+            return m
+
+    def delete_job(self, account_id, job_id, body_blind, hidden_message_ids=(), now=None):
+        """Deletes a terminal job of the account (+ the stored SENT-box duplicates in ``hidden_message_ids``) and leaves
+        tombstones so the phone's upload of the same text is ignored. ONE transaction.
+        Returns (status, job): "deleted" | "not_found" | "not_deletable"."""
+        now = now if now is not None else now_s()
+        j = s.jobs
+        with self.engine.begin() as c:
+            row = c.execute(select(j).where(j.c.id == job_id, j.c.account_id == account_id)).first()
+            if row is None:
+                return "not_found", None
+            job = to_entity(Job, row)
+            if job.state not in TERMINAL_JOB_STATES:
+                return "not_deletable", job
+            if c.execute(delete(j).where(j.c.id == job_id, j.c.state.in_(TERMINAL_JOB_STATES))).rowcount != 1:
+                return "not_deletable", job
+            if job.matched_device_msg_id:
+                self._tomb_msg(c, account_id, job.device_id, job.matched_device_msg_id, now)
+            else:
+                c.execute(insert(tb).values(id=new_id(), account_id=account_id, device_id=job.device_id, kind="job",
+                                            address_blind=job.to_blind, body_blind=body_blind,
+                                            ts_ms=job.created_ts * 1000, deleted_ts=now))
+            for mid in hidden_message_ids:
+                r = c.execute(select(t).where(t.c.id == mid, t.c.account_id == account_id)).first()
+                if r is not None:
+                    m = to_entity(Message, r)
+                    c.execute(delete(t).where(t.c.id == mid))
+                    self._tomb_msg(c, account_id, m.device_id, m.device_msg_id, now)
+            return "deleted", job
