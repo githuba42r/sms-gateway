@@ -316,7 +316,8 @@ arrives mid-run is never missed.
 Menu, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
 Send SMS, Receive SMS (Task 17), Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
 "Unrestricted" (opens App info; go to Battery and choose Unrestricted; the app does not use the one-tap battery prompt), and guidance
-for **restricted settings**; optional rows (never blocking "All set"): Contacts, Read existing messages (also what MMS receive needs) and Early MMS notice (`RECEIVE_MMS`). A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
+for **restricted settings**; the Notifications row also explains that it shows sign-in requests (without it, a request appears when
+you open the app, see "Phone sign-in approval"); optional rows (never blocking "All set"): Contacts, Read existing messages (also what MMS receive needs) and Early MMS notice (`RECEIVE_MMS`). A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
 screen says "All set".
 
 Restricted settings (sideloaded app, Android 13+): App info, three-dot menu (top right), **Allow restricted settings**, then allow the
@@ -669,3 +670,54 @@ MMS sending Beta back off.
 5. If the pair screen says "This phone's pairing was reset", the encrypted pairing could not be read any more: remove the old device
    in the web UI and pair again. If it says secure storage "cannot be opened right now", wait a minute and reopen the app (nothing
    was deleted).
+
+## Phone sign-in approval
+
+Design: `docs/superpowers/specs/2026-12-25-phone-auth-design.md` (§5 is the Android part). When the server administrator turns phone
+sign-in on, signing in to the web app or the browser extension with your email or mobile number sends a request to the phones of your
+account. The browser shows "Sign-in pending" and a 2-digit number; the phone offers three numbers and you tap the matching one.
+
+**Settings** (Menu, **Sign-in approval**):
+- **Approve sign-ins on this phone**, on by default. While it is on the phone reports the capability `phone_auth` in every heartbeat (a
+  change sends a heartbeat at once), so the server rings this phone. Off: the server stops ringing it at the next heartbeat, and a
+  request that still arrives is dropped (`doorbell_auth_disabled`).
+- **Require fingerprint to approve sign-ins**, on by default. When on, tapping a number opens the system prompt (fingerprint, face or
+  the screen lock) before the answer is sent, and the decision says `uv: true`. Turning it **off** asks for the fingerprint or screen
+  lock once (if the phone has one), so someone holding the unlocked phone cannot lower it silently. When off, a tap sends at once with
+  `uv: false`; an account with two-factor sign-in is then asked for the authenticator code in the browser. A phone without a screen lock
+  can approve only with this setting off ("This phone has no screen lock..."). Both settings belong to the phone and survive an unpair.
+
+**The request** (an `auth` doorbell, encrypted end to end like every doorbell): it carries the request id, the time, the account id,
+the correct number, a single-use state, the expiry (2 minutes) and the expected mobile number. The phone checks each field strictly
+(request id and state base64url 22-43 characters, the number 10-99, expiry in the future and at most 5 minutes ahead, the account id
+equal to the paired account, the mobile E.164 or empty) and drops anything else (`doorbell_bad_auth`). A push id seen before, or a state
+the phone already answered, is dropped too, so a replayed or re-sent push never shows a request twice. The account id comes from the
+account row of **Server and pairing** (refreshed after the heartbeat); a request that arrives before it is known is dropped and appears
+when the app is opened instead.
+
+**The notification** (channel **Sign-in requests**, high importance, so it shows as a heads-up): title "Sign-in request", text "Tap to
+review a sign-in to <server host>". The lock screen shows only "Sign-in request" (no number, account, mobile or IP). It has one action,
+**Deny**; there is no approve action. It disappears when another phone or the browser ends the request (`auth_resolved`), after this
+phone answers, and when it expires. Without the notification permission (Android 13+) nothing is shown: open the app and a **Sign-in
+request waiting** card on the main screen opens the same screen (the app asks the server for waiting requests whenever it opens or
+returns to the foreground).
+
+**The approval screen** shows the server, the masked account and mobile (when the sign-in used a number), the request time, a
+countdown, and, when the optional check with the server succeeds, "Web browser · Chrome on Linux · 203.0.113.7". Then "Which number does
+your browser show?" with three large buttons: the correct number and two different random numbers chosen by the phone, in a random
+order that stays the same if you rotate the phone or Android restarts the app. Every number button behaves the same (the fingerprint
+prompt appears for any of them), so the screen never gives away which one is right. A wrong number is sent as a refusal. **Deny** and
+**It wasn't me** send a refusal without the fingerprint prompt. Outcomes: "Approved", "That number did not match", "The sign-in was
+refused", "Already answered" (another phone was first), "This request expired", "This request is no longer valid". Without a connection
+the screen says "No connection" and keeps trying while it is open, until the request expires; an answer is never sent after expiry.
+
+**What is sent**: `POST /api/v1/device/auth/<id>/decision`, signed with the device key like every other device request, body
+`{account_id, chosen_number, decided_ts, decision, mobile, reason?, state, uv}` (compact JSON, sorted keys). A removed phone (401
+`device_unknown`/`device_revoked`) is unpaired through the usual path. Unpairing or a removal erases all waiting requests, the
+single-use record and the notifications.
+
+**Logs** (tag `GwAuth`): the first 6 characters of the request id and the outcome only; never the number, state, mobile, account, IP
+or server host.
+
+**Battery and Doze**: the request is a high-priority push, which wakes the app even in Doze; the app only checks, stores and notifies
+(milliseconds). On Samsung, a phone with the app in "Deep sleeping apps" may not get it: remove the app from that list.
