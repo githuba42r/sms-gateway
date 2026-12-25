@@ -1,0 +1,67 @@
+"use strict";
+// The extension must work entirely inside the server's allow-list for extension tokens (spec 2026-12-26 section 6.3).
+// A static scan of src/ for every API path it can call, plus a dynamic run of every token-authenticated client function.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const { fakeStorage, scriptFetch } = require("./fakes.js");
+
+const ALLOWED = [
+  ["POST", /^\/api\/v1\/messages$/],
+  ["GET", /^\/api\/v1\/messages$/],
+  ["GET", /^\/api\/v1\/messages\/[^/?]+$/],
+  ["GET", /^\/api\/v1\/conversations$/],
+  ["GET", /^\/api\/v1\/contacts$/],
+  ["GET", /^\/api\/v1\/devices$/],
+  ["DELETE", /^\/api\/v1\/tokens\/current$/]
+];
+const allowed = (method, p) => ALLOWED.some(([m, re]) => m === method && re.test(p.split("?")[0]));
+// Public, token-less routes the sign-in tab uses (not subject to the token allow-list).
+const PUBLIC = /^\/(oauth\/(token|authorize)|api\/v1\/auth\/(methods|phone\/|login\/totp\/email-recovery))/;
+
+const src = path.join(__dirname, "..", "src");
+const files = fs.readdirSync(src).filter((f) => f.endsWith(".js"));
+const text = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(src, f), "utf8")]));
+
+test("static: every API path literal in src/ is allow-listed or a public sign-in route", () => {
+  let n = 0;
+  for (const [f, t] of Object.entries(text)) {
+    for (const m of t.matchAll(/"(\/(?:api|oauth)\/[^"]*)"/g)) {
+      n++;
+      const p = m[1];
+      if (PUBLIC.test(p)) { continue; }
+      const base = p.split("?")[0].replace(/\/$/, "/x");   // "/api/v1/messages/" + id
+      assert.ok(ALLOWED.some(([, re]) => re.test(base)), f + ": " + p + " is not in the extension-token allow-list");
+    }
+  }
+  assert.ok(n >= 8, "the scan found the client's paths");
+});
+
+test("static: token calls use only allow-listed method + path pairs, and only client.js talks to the network", () => {
+  const calls = [...text["client.js"].matchAll(/\bcall(?:With)?\((?:\w+, )?"([A-Z]+)", ("[^"]*"|messagesPath)/g)];
+  assert.ok(calls.length >= 7);
+  for (const c of calls) {
+    const p = c[2] === "messagesPath" ? "/api/v1/messages" : c[2].slice(1, -1).replace(/\/$/, "/x");
+    assert.ok(allowed(c[1], p), c[0]);
+  }
+  for (const [f, t] of Object.entries(text)) {
+    if (f !== "client.js") { assert.ok(!/\bfetch\(|XMLHttpRequest|EventSource|WebSocket/.test(t), f + " makes its own requests"); }
+  }
+});
+
+test("dynamic: every token-authenticated client function stays inside the allow-list; send is text only", async () => {
+  const local = { server: "https://sms.example.com", token: "smsgw_t" };
+  globalThis.self = { chrome: { storage: fakeStorage(local, {}) } };
+  const C = require("../src/client.js");
+  const seen = scriptFetch([[200, { messages: [], conversations: [], contacts: [], devices: [], jobs: [], ok: true }]]);
+  await C.send("+61412345678", "hi", { device_id: "d1", sim: 1 });
+  await C.devices(); await C.conversations(); await C.messages("+61412345678", 50, "c"); await C.contacts(); await C.job("j/1");
+  await C.signOut();
+  assert.strictEqual(seen.length, 7);
+  for (const s of seen) {
+    const u = new URL(s.url);
+    assert.ok(allowed(s.init.method, u.pathname), s.init.method + " " + u.pathname);
+  }
+  assert.deepStrictEqual(Object.keys(JSON.parse(seen[0].init.body)).sort(), ["device_id", "sim", "text", "to"], "no attachments");
+});
