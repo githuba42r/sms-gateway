@@ -25,7 +25,7 @@ class DebugDoorbellReceiver : BroadcastReceiver() {
             override var lastError: String? = null
             override fun load() = Pairing("probe", "x", key, url, "", null)
             override fun save(pairing: Pairing) {}
-            override fun clear() {}
+            override fun clear() = true
         }
         val actions = object : DoorbellActions {
             override fun enqueueSend() { Log.i(TAG, "PROBE would enqueue SendWorker (not enqueued, nothing sent)") }
