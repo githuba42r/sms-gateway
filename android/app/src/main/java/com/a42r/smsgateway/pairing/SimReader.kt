@@ -12,7 +12,7 @@ interface SimReader {
     fun read(): List<SimInfo>
 }
 
-class AndroidSimReader(private val context: Context) : SimReader {
+class AndroidSimReader(private val context: Context, private val mmsMaxBytes: (Int) -> Int? = { null }) : SimReader {
     @Suppress("MissingPermission")
     override fun read(): List<SimInfo> {
         val granted = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_PHONE_NUMBERS)
@@ -22,7 +22,7 @@ class AndroidSimReader(private val context: Context) : SimReader {
         return try {
             sm.activeSubscriptionInfoList.orEmpty().map { info ->
                 val number = if (Build.VERSION.SDK_INT >= 33) sm.getPhoneNumber(info.subscriptionId) else info.number
-                SimInfo(info.subscriptionId, number.orEmpty(), info.displayName?.toString())
+                SimInfo(info.subscriptionId, number.orEmpty(), info.displayName?.toString(), mmsMaxBytes(info.subscriptionId))
             }
         } catch (_: SecurityException) { emptyList() }
     }

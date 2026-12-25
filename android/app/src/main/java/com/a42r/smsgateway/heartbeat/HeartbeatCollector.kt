@@ -50,12 +50,18 @@ interface DeviceSources {
 data class HeartbeatPayload(
     val battery: Int?, val network: String, val appVersion: String, val unrestrictedBattery: Boolean,
     val intervalS: Int, val sims: List<SimInfo>?,
+    /** Optional features this phone offers right now (`mms_recv`, `mms_send`); always sent, an empty list means none. */
+    val caps: List<String> = emptyList(),
 )
 
 /** What the Paired screen shows locally; [charging] is never sent (the server has no such field). */
 data class LocalStatus(val battery: Int?, val charging: Boolean?, val network: NetworkKind)
 
-class HeartbeatCollector(private val sources: DeviceSources, private val simReader: SimReader, private val intervalS: () -> Int) {
+class HeartbeatCollector(
+    private val sources: DeviceSources, private val simReader: SimReader,
+    private val caps: () -> List<String> = { emptyList() },
+    private val intervalS: () -> Int,
+) {
 
     fun collect(): HeartbeatPayload = HeartbeatPayload(
         battery = percent(sources.battery()),
@@ -64,6 +70,7 @@ class HeartbeatCollector(private val sources: DeviceSources, private val simRead
         unrestrictedBattery = sources.ignoringBatteryOptimizations() && !sources.backgroundRestricted(),
         intervalS = HeartbeatSettings.clamp(intervalS()),
         sims = if (sources.hasPhonePermissions()) simReader.read().map { it.copy(number = it.number.take(MAX_NUMBER)) } else null,
+        caps = caps(),
     )
 
     fun local(): LocalStatus { val b = sources.battery(); return LocalStatus(percent(b), b?.charging, sources.network()) }

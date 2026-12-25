@@ -10,7 +10,7 @@ import org.junit.Test
 class ChecklistTest {
     private fun perm(granted: Boolean, asked: Boolean = false, canAsk: Boolean = true) = PermissionSnapshot(granted, asked, canAsk)
     private val allGood = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true, contacts = perm(true),
-        receiveSms = perm(true), readSms = perm(true))
+        receiveSms = perm(true), readSms = perm(true), receiveMms = perm(true))
     private fun rows(i: ChecklistInputs) = Checklist.build(i).rows.associate { it.id to it.state }
 
     @Test fun everythingGrantedIsAllSet() {
@@ -55,7 +55,7 @@ class ChecklistTest {
     }
 
     @Test fun rowsAreInTheDocumentedOrderAndExtensible() {
-        assertEquals(listOf(Id.SendSms, Id.ReceiveSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.ReadSms, Id.RestrictedSettings),
+        assertEquals(listOf(Id.SendSms, Id.ReceiveSms, Id.PhoneInfo, Id.Notifications, Id.Battery, Id.Contacts, Id.ReadSms, Id.ReceiveMms, Id.RestrictedSettings),
             Checklist.build(allGood).rows.map { it.id })
         val extra = Checklist.build(allGood.copy(sdk = 31), extraRows = listOf(ChecklistRow(Id.Battery, State.NeedsAction)))
         assertFalse(extra.allSet); assertEquals(State.NeedsAction, extra.rows.last().state)
@@ -109,5 +109,16 @@ class ChecklistTest {
     @Test fun smsRowsDefaultToNotGrantedSoOlderCallersAreNotToldAllIsSet() {
         val i = ChecklistInputs(sdk = 35, sendSms = perm(true), phone = perm(true), notifications = perm(true), batteryUnrestricted = true)
         assertEquals(State.NeedsAction, rows(i)[Id.ReceiveSms]); assertFalse(Checklist.build(i).allSet)
+    }
+
+    // ---- MMS: RECEIVE_MMS is only the early wake-up, so it is optional and never blocks "all set" ----
+    @Test fun receiveMmsIsOptionalAndNeverBlocksAllSet() {
+        fun st(c: PermissionSnapshot) = rows(allGood.copy(receiveMms = c))[Id.ReceiveMms]
+        assertEquals(State.Ok, st(perm(true)))
+        assertEquals(State.Optional, st(perm(false)))
+        assertEquals(State.NotAllowed, st(perm(false, asked = true, canAsk = true)))
+        assertEquals(State.PermanentlyDenied, st(perm(false, asked = true, canAsk = false)))
+        for (c in listOf(perm(false), perm(false, true, true), perm(false, true, false))) assertTrue(Checklist.build(allGood.copy(receiveMms = c)).allSet)
+        assertTrue(Checklist.build(allGood.copy(receiveMms = perm(false, true, false))).highlightRestricted)
     }
 }

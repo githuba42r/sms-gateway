@@ -16,7 +16,8 @@ import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class SimInfo(val subscriptionId: Int, val number: String, val label: String?)
+/** [mmsMaxBytes]: the SIM carrier's MMS size limit (`maxMessageSize` of its carrier config), null = unknown. Sent as `mms_max_bytes`. */
+data class SimInfo(val subscriptionId: Int, val number: String, val label: String?, val mmsMaxBytes: Int? = null)
 
 /** Exactly one of [token] (QR) / [code] (8-char one-time code) is set. */
 data class RegisterRequest(
@@ -24,6 +25,8 @@ data class RegisterRequest(
     val signature: String, val name: String, val sims: List<SimInfo>, val model: String,
     /** See [HardwareId]; null = omit (the server then always inserts a new row). */
     val hardwareId: String? = null,
+    /** Optional features (`mms_recv`, `mms_send`, see MmsCaps); empty = omitted. */
+    val caps: List<String> = emptyList(),
 )
 
 data class RegisterResponse(
@@ -65,11 +68,13 @@ class OkHttpPairingApi(
             put("name", JsonPrimitive(request.name))
             put("model", JsonPrimitive(request.model))
             request.hardwareId?.let { put("hardware_id", JsonPrimitive(it)) }
+            if (request.caps.isNotEmpty()) put("caps", JsonArray(request.caps.map { JsonPrimitive(it) }))
             put("sims", JsonArray(request.sims.map {
                 JsonObject(buildMap {
                     put("subscription_id", JsonPrimitive(it.subscriptionId))
                     put("number", JsonPrimitive(it.number))
                     it.label?.let { l -> put("label", JsonPrimitive(l)) }
+                    it.mmsMaxBytes?.let { n -> put("mms_max_bytes", JsonPrimitive(n)) }
                 })
             }))
         }).toString().toRequestBody("application/json".toMediaType())

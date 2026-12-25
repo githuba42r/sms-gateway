@@ -65,6 +65,9 @@ fun MessagesPage(e: SettingsEnv, vm: InboundViewModel = hiltViewModel()) {
     Text(stringResource(R.string.inbound_not_default), style = MaterialTheme.typography.bodySmall)
 
     HorizontalDivider()
+    MmsSection(vm)
+
+    HorizontalDivider()
     Text(stringResource(R.string.history_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
     Text(stringResource(R.string.history_intro), style = MaterialTheme.typography.bodySmall)
     var days by rememberSaveable { mutableIntStateOf(HistoryRequest.DEFAULT_DAYS) }
@@ -102,4 +105,20 @@ fun MessagesPage(e: SettingsEnv, vm: InboundViewModel = hiltViewModel()) {
 private fun historyError(code: String) = when (code) {
     "no_permission" -> stringResource(R.string.history_err_permission)
     else -> code
+}
+
+/** MMS: receive follows Read SMS; sending is Beta, off by default, per phone; attachments of old messages go on Wi-Fi only by default. */
+@Composable
+private fun MmsSection(vm: InboundViewModel) {
+    val mms by vm.mms.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.mms_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        Text(stringResource(if (mms.receiving) R.string.mms_receive_on else R.string.mms_receive_off), modifier = Modifier.testTag("mms_receive_status"))
+        Text(stringResource(R.string.mms_receive_note), style = MaterialTheme.typography.bodySmall)
+        LabelledSwitch(stringResource(R.string.mms_send_beta), mms.sendBeta, "mms_send_beta") { vm.setMmsSend(it) }
+        Text(stringResource(R.string.mms_send_note), style = MaterialTheme.typography.bodySmall)
+        if (mms.sendBeta && !mms.canSend) Text(stringResource(R.string.mms_send_needs_permission), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        LabelledSwitch(stringResource(R.string.mms_history_wifi), mms.historyWifiOnly, "mms_history_wifi") { vm.setMmsHistoryWifiOnly(it) }
+        Text(stringResource(R.string.mms_limits_note), style = MaterialTheme.typography.bodySmall)
+    }
 }
