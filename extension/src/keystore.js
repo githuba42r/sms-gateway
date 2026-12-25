@@ -2,9 +2,11 @@
 // by WebCrypto with a NON-extractable private key, kept as CryptoKey objects in this extension's IndexedDB
 // (database "smsgw-extension", store "keys", keyed by thumbprint). The private key cannot be read out, even by the extension.
 // A new pair is made for every registration; storage.local only remembers the thumbprint of the key the token is bound to.
+// The same store also keeps one non-extractable AES-256-GCM key (id "aes:contacts", spec section 8.3) that encrypts the contact
+// cache in storage.local (contactcache.js). prune() never touches "aes:" ids; removeCacheKey() deletes it (sign out, token drop).
 (function (root) {
   "use strict";
-  var DB = "smsgw-extension", STORE = "keys", ALG = { name: "ECDSA", namedCurve: "P-256" }, SIG = { name: "ECDSA", hash: "SHA-256" };
+  var DB = "smsgw-extension", STORE = "keys", AES_ID = "aes:contacts", AES = { name: "AES-GCM", length: 256 }, ALG = { name: "ECDSA", namedCurve: "P-256" }, SIG = { name: "ECDSA", hash: "SHA-256" };
 
   function b64url(bytes) {
     var s = "";
@@ -77,22 +79,44 @@
       if (!thumbprint) { return Promise.resolve(); }
       return tx("readwrite", function (s) { return s.delete(thumbprint); });
     }
+    // The contact-cache AES key (a CryptoKey, never exported). create:false gives null when there is none; create:true makes and
+    // stores one first. Calls are serialised so two writers never make two keys (the second would orphan the first's ciphertext).
+    var aesp = Promise.resolve();
+    function cacheKey(create) {
+      var p = aesp.then(async function () {
+        var rec = await tx("readonly", function (s) { return s.get(AES_ID); });
+        if (rec && rec.key) { return rec.key; }
+        if (!create) { return null; }
+        var key = await subtle().generateKey(AES, false, ["encrypt", "decrypt"]);   // extractable:false
+        await tx("readwrite", function (s) { return s.put({ key: key, created: Date.now() }, AES_ID); });
+        return key;
+      });
+      aesp = p.catch(function () {});
+      return p;
+    }
+    function removeCacheKey() {
+      var p = aesp.then(function () { return tx("readwrite", function (s) { return s.delete(AES_ID); }); });
+      aesp = p.catch(function () {});
+      return p;
+    }
+
     // Delete every key except those listed (keys left behind by an abandoned sign-in). minAgeMs: only keys older than that, so a
     // sign-in still running in another tab keeps its key.
     async function prune(keep, minAgeMs) {
       keep = (keep || []).filter(Boolean);
       var all = (await tx("readonly", function (s) { return s.getAllKeys(); })) || [], cutoff = Date.now() - (minAgeMs || 0);
       for (var i = 0; i < all.length; i++) {
-        if (keep.indexOf(all[i]) >= 0) { continue; }
+        if (keep.indexOf(all[i]) >= 0 || String(all[i]).indexOf("aes:") === 0) { continue; }   // the cache key is not a leftover
         var rec = minAgeMs ? await get(all[i]) : null;
         if (!minAgeMs || !rec || !(rec.created > cutoff)) { await remove(all[i]); }
       }
     }
 
-    return { newKey: newKey, get: get, getOrCreateKey: getOrCreateKey, sign: sign, signer: signer, remove: remove, prune: prune, thumbprintOf: thumbprintOf };
+    return { newKey: newKey, get: get, getOrCreateKey: getOrCreateKey, sign: sign, signer: signer, remove: remove, prune: prune, thumbprintOf: thumbprintOf,
+             cacheKey: cacheKey, removeCacheKey: removeCacheKey };
   }
 
   var ks = make();
-  ks.make = make; ks.DB = DB; ks.STORE = STORE;
+  ks.make = make; ks.DB = DB; ks.STORE = STORE; ks.AES_ID = AES_ID;
   if (typeof module !== "undefined" && module.exports) { module.exports = ks; } else { root.SGKeystore = ks; }
 })(typeof self !== "undefined" ? self : this);
