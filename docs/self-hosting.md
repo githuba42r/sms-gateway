@@ -673,7 +673,7 @@ Important:
 - The CLI does **not** migrate by default: against a database whose schema is behind it refuses with a message. `--migrate`
   applies pending migrations from the CLI (`python -m smsgw admin list --migrate`); `admin create --init` also creates the schema
   of a new empty database. Use these deliberately, since they change the database.
-- Downgrading is not supported; restore the pre-upgrade backup.
+- Downgrading migrations is not supported; restore a database backup instead.
 
 ## Key rotation
 
