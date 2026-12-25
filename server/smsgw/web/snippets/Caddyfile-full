@@ -33,9 +33,27 @@ sms.example.com {
 
 	encode zstd gzip
 
-	# The largest thing the app accepts is a small JSON document, so 1 MB is generous.
-	request_body {
-		max_size 1MB
+	# Request bodies: 1 MiB everywhere (the app's own cap for ordinary requests), so oversized
+	# uploads never reach the app. Only the upload routes accept more; each limit is the app's
+	# default cap plus a margin. If you raise MMS_MAX_ATTACHMENT_BYTES or MMS_MAX_PART_BYTES, raise
+	# it here too (the app checks its own exact caps either way).
+	#   /api/v1/attachments: web upload of an MMS attachment (default 2 MiB)
+	#   /api/v1/device/messages: the phone's message upload (a batch of received messages, 8 MiB)
+	#   /api/v1/device/messages/ID/parts/N: one received MMS part (default 8 MiB)
+	@attachment_upload path /api/v1/attachments
+	@device_upload path_regexp ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$
+	@ordinary_body {
+		not path /api/v1/attachments
+		not path_regexp ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$
+	}
+	request_body @ordinary_body {
+		max_size 1MiB
+	}
+	request_body @attachment_upload {
+		max_size 3MiB
+	}
+	request_body @device_upload {
+		max_size 9MiB
 	}
 
 	# Login page only: REPLACE the app's Content-Security-Policy with the same policy plus

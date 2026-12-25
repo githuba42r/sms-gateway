@@ -81,11 +81,47 @@ def test_caddy_full_has_every_required_piece(docs):
     code = _strip_comments(text)
     assert _balanced(code)
     for needle in ("sms.example.com {", "reverse_proxy 127.0.0.1:8080", "handle /login {", "handle {",
-                   "@tokens path /invite/* /verify-email/* /totp/recover/*", "log_skip @tokens", "max_size 1MB"):
+                   "@tokens path /invite/* /verify-email/* /totp/recover/*", "log_skip @tokens", "max_size 1MiB"):
         assert needle in code, needle
     assert f'header_down Content-Security-Policy "{csp_docs.override_policy()}"' in code
     assert code.count("header_down") == 1 and "header_down -" not in text.replace("header_down whose", "")
     assert "TRUST_PROXY=true" in text and "WHAT TO CHANGE" in text
+
+
+def _nginx_location(code, head):
+    start = code.index(head)
+    return code[start:code.index("}", start)]
+
+
+def test_nginx_full_raises_the_body_cap_on_exactly_the_upload_routes(docs):
+    """Task 66 (M3): 1m everywhere, 3m for MMS attachments, 9m for the phone's message upload and MMS parts (the app's
+    default caps 2 MiB / 8 MiB / 8 MiB plus a margin), each block a full proxy location; no CSP line in them."""
+    import re as _re
+    code = _strip_comments(docs.nginx_full())
+    assert code.count("client_max_body_size") == 3
+    att = _nginx_location(code, "location = /api/v1/attachments {")
+    dev = _nginx_location(code, "location ~ ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$ {")
+    assert "client_max_body_size 3m;" in att and "client_max_body_size 9m;" in dev
+    for block in (att, dev):
+        for needle in ("proxy_pass http://127.0.0.1:8080;", "proxy_http_version 1.1;", "proxy_set_header Host              $host;",
+                       "proxy_set_header X-Forwarded-For   $remote_addr;", "proxy_set_header X-Forwarded-Proto $scheme;"):
+            assert needle in block, needle
+        assert "Content-Security-Policy" not in block and "add_header" not in block
+    rx = _re.compile(r"^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$")
+    assert rx.match("/api/v1/device/messages") and rx.match("/api/v1/device/messages/abc123/parts/0")
+    assert not rx.match("/api/v1/device/messages/abc/parts/0/x") and not rx.match("/api/v1/device/messages/sync")
+
+
+def test_caddy_full_raises_the_body_cap_on_exactly_the_upload_routes(docs):
+    code = _strip_comments(docs.caddy_full())
+    assert "the largest thing the app accepts is a small json document" not in docs.caddy_full().lower()
+    rx = "^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$"
+    for needle in ("@attachment_upload path /api/v1/attachments", f"@device_upload path_regexp {rx}",
+                   "not path /api/v1/attachments", f"not path_regexp {rx}",
+                   "request_body @ordinary_body {\n\t\tmax_size 1MiB", "request_body @attachment_upload {\n\t\tmax_size 3MiB",
+                   "request_body @device_upload {\n\t\tmax_size 9MiB"):
+        assert needle in code, needle
+    assert code.count("request_body") == 3 and code.count("max_size") == 3
 
 
 def test_policy_is_substituted_from_the_one_function_never_hand_copied(docs):

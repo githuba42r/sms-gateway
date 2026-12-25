@@ -118,12 +118,20 @@ many users. **MySQL/MariaDB:** the blob column is `LONGBLOB`; `max_allowed_packe
 (`MMS_MAX_PART_BYTES` plus ~100 bytes of encryption overhead). The default of 64 MiB (MySQL 8.0, MariaDB 10.6+) is enough;
 older MariaDB defaults (16 MiB) are fine with the default 8 MiB cap.
 
-**Reverse proxy body size.** The full nginx and Caddy examples below cap request bodies at 1 MB. MMS needs more on exactly
-two routes: `POST /api/v1/attachments` (2 MiB) and `PUT /api/v1/device/messages/<id>/parts/<n>` (8 MiB). Allow them, for
-example in nginx with a `location = /api/v1/attachments { client_max_body_size 3m; ... }` and a
-`location ~ ^/api/v1/device/messages/[^/]+/parts/ { client_max_body_size 9m; ... }` block (each with the same `proxy_pass` and
-`proxy_set_header` lines as `location /`), or in Caddy by limiting `request_body` with a matcher that excludes those paths.
-The app enforces its own exact caps on every route either way.
+**Reverse proxy body size.** The full nginx and Caddy examples below cap request bodies at 1 MB (1 MiB in Caddy) and
+raise the cap on exactly three upload routes: `POST /api/v1/attachments` (MMS attachment, `MMS_MAX_ATTACHMENT_BYTES`,
+2 MiB: the proxy allows 3 MiB), `POST /api/v1/device/messages` (the phone's message upload, 8 MiB) and
+`PUT /api/v1/device/messages/<id>/parts/<n>` (one received MMS part, `MMS_MAX_PART_BYTES`, 8 MiB): the proxy allows 9 MiB on
+both. In nginx these are the `location = /api/v1/attachments` and `location ~ ^/api/v1/device/messages(...)?$` blocks
+(each repeats the proxy lines of `location /`); in Caddy the `request_body` directives with the `@attachment_upload`,
+`@device_upload` and `@ordinary_body` matchers. If you raise the MMS limits, raise these too. A proxy that refuses a body
+answers with its own HTML 413, not the app's JSON. The app enforces its own exact caps on every route either way.
+
+**Server body limit (no proxy, or a proxy without a cap).** The app's server (waitress) refuses any request body larger
+than the largest one a route accepts, plus 64 KiB: `max(8 MiB device upload, MMS_MAX_PART_BYTES, MMS_MAX_ATTACHMENT_BYTES)
++ 64 KiB`, 8 MiB + 64 KiB with the defaults. It answers `413` before reading the body when `Content-Length` is larger, and
+as soon as a chunked body passes the limit, so an unauthenticated client cannot make it receive and spool a huge body to
+disk. The limit follows the MMS settings: raising `MMS_MAX_PART_BYTES` raises it too.
 
 **Invitations and Google sign-in.** Closed signup blocks *anonymous* signups only. An invitation link authorises exactly one
 claim, by a password **or by any Google account**: when Google sign-in is ready the invitation page shows the **Google** button
@@ -311,9 +319,10 @@ server {
 
     access_log /var/log/nginx/sms.example.com.access.log combined if=$smsgw_loggable;   # CHANGE
 
-    # The largest thing this app accepts is a small JSON document (for example a Firebase
-    # service-account key, a few kB), so 1 MB is generous and keeps oversized uploads away from
-    # the app. nginx's default is 1m too; stated here on purpose.
+    # Request bodies: 1 MB everywhere (the app's own cap for ordinary requests; nginx's default is
+    # 1m too, stated here on purpose), so oversized uploads never reach the app. Only the three
+    # upload routes further down (MMS attachments, the phone's message upload and its MMS parts)
+    # raise it, each in its own location block.
     client_max_body_size 1m;
 
     # OPTIONAL: HSTS makes browsers refuse plain HTTP for this host for a year. Enable it only once
@@ -366,6 +375,33 @@ server {
         gzip off;
         proxy_read_timeout 300s;                                   # >= 120 s is enough
         proxy_send_timeout 300s;
+    }
+
+    # Upload routes: the only ones that accept more than 1 MB. Each limit is the app's default cap
+    # plus a margin; if you raise MMS_MAX_ATTACHMENT_BYTES or MMS_MAX_PART_BYTES, raise it here too.
+    # (The app checks its own exact caps either way.) Same proxy lines as `location /` below.
+    # Web upload of an MMS attachment (MMS_MAX_ATTACHMENT_BYTES, default 2 MiB):
+    location = /api/v1/attachments {
+        client_max_body_size 3m;
+        proxy_pass http://127.0.0.1:8080;                          # same address as below
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;           # overwrite, never append
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+    # The phone's message upload (a batch of received messages, up to 8 MiB) and each received
+    # MMS part (MMS_MAX_PART_BYTES, default 8 MiB):
+    location ~ ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$ {
+        client_max_body_size 9m;
+        proxy_pass http://127.0.0.1:8080;                          # same address as below
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;           # overwrite, never append
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
     }
 
     # Everything else: plain proxying, the app's own strict policy stays in force.
@@ -426,9 +462,27 @@ sms.example.com {
 
 	encode zstd gzip
 
-	# The largest thing the app accepts is a small JSON document, so 1 MB is generous.
-	request_body {
-		max_size 1MB
+	# Request bodies: 1 MiB everywhere (the app's own cap for ordinary requests), so oversized
+	# uploads never reach the app. Only the upload routes accept more; each limit is the app's
+	# default cap plus a margin. If you raise MMS_MAX_ATTACHMENT_BYTES or MMS_MAX_PART_BYTES, raise
+	# it here too (the app checks its own exact caps either way).
+	#   /api/v1/attachments: web upload of an MMS attachment (default 2 MiB)
+	#   /api/v1/device/messages: the phone's message upload (a batch of received messages, 8 MiB)
+	#   /api/v1/device/messages/ID/parts/N: one received MMS part (default 8 MiB)
+	@attachment_upload path /api/v1/attachments
+	@device_upload path_regexp ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$
+	@ordinary_body {
+		not path /api/v1/attachments
+		not path_regexp ^/api/v1/device/messages(/[^/]+/parts/[0-9]+)?$
+	}
+	request_body @ordinary_body {
+		max_size 1MiB
+	}
+	request_body @attachment_upload {
+		max_size 3MiB
+	}
+	request_body @device_upload {
+		max_size 9MiB
 	}
 
 	# Login page only: REPLACE the app's Content-Security-Policy with the same policy plus

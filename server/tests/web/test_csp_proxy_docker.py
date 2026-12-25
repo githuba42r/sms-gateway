@@ -119,6 +119,33 @@ def _sse_through(app, url, *curl_args):
         p.kill()
 
 
+def _body_limits_through(url, *curl_args):
+    """Task 66 (M3): the proxy passes each upload route's largest legitimate body to the app (the app answers: JSON) and
+    refuses a body above its own cap itself (413, not the app's JSON)."""
+    mib = 1024 * 1024
+    with tempfile.TemporaryDirectory() as d:
+        def post(method, path, size):
+            f = Path(d, f"b{size}")
+            if not f.exists():
+                f.write_bytes(b"x" * size)
+            out = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{content_type}", "-X", method,
+                                  "-H", "Expect:", "-H", "Content-Type: application/octet-stream", "--data-binary", f"@{f}",
+                                  *curl_args, url + path], capture_output=True, text=True, timeout=60).stdout
+            code, _, ctype = out.partition(" ")
+            return int(code), ctype
+        for method, path, size in (("POST", "/api/v1/attachments", 2 * mib + 4096),
+                                   ("POST", "/api/v1/device/messages", 8 * mib + 4096),
+                                   ("PUT", "/api/v1/device/messages/abc123/parts/0", 8 * mib + 4096),
+                                   ("POST", "/api/v1/auth/login", mib - 4096)):
+            code, ctype = post(method, path, size)
+            assert "application/json" in ctype, (path, size, code, ctype)          # reached the app
+        for method, path, size in (("POST", "/api/v1/auth/login", 2 * mib), ("POST", "/api/v1/attachments", 4 * mib),
+                                   ("POST", "/api/v1/device/messages", 10 * mib),
+                                   ("PUT", "/api/v1/device/messages/abc123/parts/0", 10 * mib)):
+            code, ctype = post(method, path, size)
+            assert code == 413 and "application/json" not in ctype, (path, size, code, ctype)   # the proxy refused it
+
+
 def _log_ok(read_log):
     log = read_log()
     assert "/healthz" in log and "SECRETTOKEN" not in log, log
@@ -154,6 +181,7 @@ def test_full_nginx_config_from_the_docs(live_app):
             other = hdrs("/signup")
             assert len(other) == 1 and "apis.google.com" not in other[0]
             _sse_through(live_app, f"https://127.0.0.1:{NGINX_PORT}")
+            _body_limits_through(f"https://127.0.0.1:{NGINX_PORT}")
             for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
                 hdrs(p)
             _log_ok(lambda: subprocess.run(["docker", "exec", "t28-it-nginx", "cat", "/var/log/nginx/sms.example.com.access.log"],
@@ -186,6 +214,8 @@ def test_full_caddyfile_from_the_docs(live_app):
             assert len(other) == 1 and "apis.google.com" not in other[0]
             _sse_through(live_app, f"https://sms.example.com:{CADDY_PORT + 10}",
                          "--resolve", f"sms.example.com:{CADDY_PORT + 10}:127.0.0.1")
+            _body_limits_through(f"https://sms.example.com:{CADDY_PORT + 10}",
+                                 "--resolve", f"sms.example.com:{CADDY_PORT + 10}:127.0.0.1")
             for p in ("/invite/SECRETTOKEN-1", "/verify-email/SECRETTOKEN-2", "/totp/recover/SECRETTOKEN-3", "/healthz"):
                 hdrs(p)
             _log_ok(lambda: subprocess.run(["docker", "logs", "t28-it-caddy"], capture_output=True, text=True).stderr
