@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const { fakeStorage, scriptFetch } = require("./fakes.js");
+const { fakeIndexedDB, fakeStorage, scriptFetch } = require("./fakes.js");
 
 const ALLOWED = [
   ["POST", /^\/api\/v1\/messages$/],
@@ -17,8 +17,8 @@ const ALLOWED = [
   ["DELETE", /^\/api\/v1\/tokens\/current$/]
 ];
 const allowed = (method, p) => ALLOWED.some(([m, re]) => m === method && re.test(p.split("?")[0]));
-// Public, token-less routes the sign-in tab uses (not subject to the token allow-list).
-const PUBLIC = /^\/(oauth\/(token|authorize)|api\/v1\/auth\/(methods|phone\/|login\/totp\/email-recovery))/;
+// The only token-less routes: the OAuth authorize page (in the identity window) and the token exchange.
+const PUBLIC = /^\/oauth\/(token|authorize)\??$/;
 
 const src = path.join(__dirname, "..", "src");
 const files = fs.readdirSync(src).filter((f) => f.endsWith(".js"));
@@ -36,6 +36,7 @@ test("static: every API path literal in src/ is allow-listed or a public sign-in
     }
   }
   assert.ok(n >= 8, "the scan found the client's paths");
+  assert.ok(!Object.values(text).some((t) => /\/api\/v1\/auth\//.test(t)), "no phone or password sign-in calls remain in the extension");
 });
 
 test("static: token calls use only allow-listed method + path pairs, and only client.js talks to the network", () => {
@@ -51,9 +52,11 @@ test("static: token calls use only allow-listed method + path pairs, and only cl
 });
 
 test("dynamic: every token-authenticated client function stays inside the allow-list; send is text only", async () => {
-  const local = { server: "https://sms.example.com", token: "smsgw_t" };
+  const KS = require("../src/keystore.js").make({ indexedDB: fakeIndexedDB() });
+  const local = { server: "https://sms.example.com", token: "smsgw_t", bound: true, thumbprint: (await KS.newKey()).thumbprint };
   globalThis.self = { chrome: { storage: fakeStorage(local, {}) } };
   const C = require("../src/client.js");
+  C.useKeystore(KS);
   const seen = scriptFetch([[200, { messages: [], conversations: [], contacts: [], devices: [], jobs: [], ok: true }]]);
   await C.send("+61412345678", "hi", { device_id: "d1", sim: 1 });
   await C.devices(); await C.conversations(); await C.messages("+61412345678", 50, "c"); await C.contacts(); await C.job("j/1");

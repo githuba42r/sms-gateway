@@ -1,11 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>SMS Gateway settings</title><link rel="stylesheet" href="popup.css"></head>
 <body class="options"><section>
-<label>Server <input id="server" placeholder="sms.example.com" autocomplete="off"></label>
 <p id="binding" role="status"></p>
-<label>API token (not restricted to the extension) <input id="token" type="password" placeholder="smsgw_..." autocomplete="off"></label>
-<p>Or create a token with the <b>send</b> and <b>read</b> scopes in the web app under API tokens and paste it here. Signing in from the extension is safer: that token works only in this browser.</p>
-<button id="save" class="primary" aria-label="Save settings" title="Save settings">Save</button>
-<button id="signout" aria-label="Sign out and revoke this token" title="Sign out and revoke this token">Sign out</button>
+<button id="signin" class="primary" hidden aria-label="Sign in to your server" title="Sign in to your server">Sign in</button>
+<button id="signout" hidden aria-label="Sign out and revoke this browser's token" title="Sign out and revoke this browser's token">Sign out</button>
 <p id="status" role="status"></p>
 </section><script src="oauth.js"></script><script src="keystore.js"></script><script src="client.js"></script><script src="options.js"></script></body></html>

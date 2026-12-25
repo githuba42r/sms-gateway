@@ -38,11 +38,14 @@ test("a bound config: every request carries a fresh proof over METHOD|path?query
   assert.notStrictEqual(seen[1].init.headers["X-Key-Signature"], seen[2].init.headers["X-Key-Signature"]);
 });
 
-test("an unbound config sends no proof headers", async () => {
-  reset({ server: S, token: "smsgw_u" });
-  const seen = scriptFetch([[200, { conversations: [] }]]);
-  await C.conversations();
-  assert.deepStrictEqual(Object.keys(seen[0].init.headers), ["Authorization"]);
+test("a config without a key binding never makes a request (there are no unbound extension tokens)", async () => {
+  for (const cfg of [{ server: S, token: "smsgw_u" }, { server: S, token: "smsgw_u", bound: true }, { server: S, token: "smsgw_u", thumbprint: "x" }, { server: S }]) {
+    reset(cfg);
+    let called = false; globalThis.fetch = async () => { called = true; };
+    await assert.rejects(C.conversations(), (e) => e.kind === "setup", JSON.stringify(cfg));
+    assert.ok(!called);
+    assert.strictEqual(C.signedIn(cfg), false);
+  }
 });
 
 test("401 key_proof_skew: a clock message, the token is kept", async () => {
@@ -103,7 +106,7 @@ test("oauthToken: exact JSON body, proof over POST|/oauth/token, answer checked"
   scriptFetch([[429, { error: "rate_limited" }, { "Retry-After": "30" }]]);
   await assert.rejects(C.oauthToken(S, { code: "c", verifier: "v", redirectUri: R }, k), (e) => /Too many/.test(e.message));
   scriptFetch([[404, undefined]]);
-  await assert.rejects(C.oauthToken(S, { code: "c", verifier: "v", redirectUri: R }, k), (e) => /does not offer account sign-in/.test(e.message));
+  await assert.rejects(C.oauthToken(S, { code: "c", verifier: "v", redirectUri: R }, k), (e) => /does not offer sign-in for the extension/.test(e.message));
 });
 
 // The fake authorize server: checks the request, answers with ?code&state like the real redirect.
@@ -192,27 +195,10 @@ test("oauthSignIn: no identity API, or no key storage, fails clearly before any 
   C.useKeystore(KS);
 });
 
-test("phone sign-in: start sends public_key; complete carries the proof; a key-bound answer is stored bound", async () => {
-  reset({ server: S, token: "smsgw_old" });
-  const k = await KS.newKey();
-  let seen = scriptFetch([[200, { request_id: "r1", number_to_match: 47, expires_in: 120, poll_secret: "sec" }]]);
-  await C.phoneStart(S, "me@example.com", "Chrome on Linux", k.publicRaw);
-  assert.deepStrictEqual(JSON.parse(seen[0].init.body), { identifier: "me@example.com", client: "extension", label: "Chrome on Linux", public_key: k.publicRaw });
-  seen = scriptFetch([[200, { token: "smsgw_ph", token_id: "t7", token_type: "key-bound" }]]);
-  await C.phoneComplete(S, "r1", "sec", { replaces_token: "smsgw_old" }, k.thumbprint);
-  const s = seen[0];
-  assert.strictEqual(s.url, S + "/api/v1/auth/phone/r1/complete");
-  assert.strictEqual(s.init.headers["X-Login-Secret"], "sec");
-  assert.ok(await verifyProof(k.publicRaw, "POST", "/api/v1/auth/phone/r1/complete", s.init.body, hdr(s.init.headers)));
-  assert.deepStrictEqual(local, { server: S, token: "smsgw_ph", token_id: "t7", bound: true, thumbprint: k.thumbprint });
-});
-
-test("phone sign-in against an older server (unbound answer): stored unbound, the unused key deleted", async () => {
-  reset({ server: S });
-  const k = await KS.newKey();
-  scriptFetch([[200, { token: "smsgw_legacy", token_id: "t8" }]]);
-  await C.phoneComplete(S, "r1", "sec", {}, k.thumbprint);
-  assert.deepStrictEqual(local, { server: S, token: "smsgw_legacy", token_id: "t8" });
+test("forget() after a plain 401: token and key gone, server kept", async () => {
+  const k = await boundCfg();
+  await C.forget();
+  assert.deepStrictEqual(local, { server: S });
   assert.strictEqual(await KS.get(k.thumbprint), null);
 });
 
@@ -222,12 +208,14 @@ test("sign out of a bound token: DELETE with proof, then the token and the key a
   assert.deepStrictEqual(await C.signOut(), { revoked: true });
   assert.strictEqual(seen[0].init.method, "DELETE");
   assert.ok(await verifyProof(k.publicRaw, "DELETE", "/api/v1/tokens/current", "", hdr(seen[0].init.headers)));
-  assert.deepStrictEqual(local, { server: S });
+  assert.deepStrictEqual(local, { server: S }, "the token, its id and binding are forgotten; the server is remembered");
   assert.strictEqual(await KS.get(k.thumbprint), null);
 });
 
-test("manual token after a bound one: save() drops the binding", async () => {
-  await boundCfg();
-  await C.save(S, "smsgw_manual");
-  assert.deepStrictEqual(local, { server: S, token: "smsgw_manual" });
+test("sign out while offline still forgets the token and the key, and keeps the server", async () => {
+  const k = await boundCfg();
+  scriptFetch(["network"]);
+  assert.deepStrictEqual(await C.signOut(), { revoked: false });
+  assert.deepStrictEqual(local, { server: S });
+  assert.strictEqual(await KS.get(k.thumbprint), null);
 });

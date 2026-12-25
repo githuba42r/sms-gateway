@@ -74,12 +74,16 @@ test("every page that loads client.js loads oauth.js and keystore.js before it",
   }
 });
 
-test("sign-in tab offers account sign-in first; options label the manual token as unrestricted", () => {
+test("sign-in tab: one server field and one Sign in button (OAuth only); options have no manual token entry", () => {
   const s = fs.readFileSync(path.join(root, "src", "signin.html"), "utf8");
   const b = /<button id="oauth"([^>]*)>([^<]*)<\/button>/.exec(s);
   assert.ok(b && /aria-label="Sign in with your account"/.test(b[1]) && /title="Sign in with your account"/.test(b[1]));
-  assert.ok(s.indexOf('id="oauth"') < s.indexOf('id="identifier"'), "above the phone approval");
+  assert.deepStrictEqual([...s.matchAll(/<input\b[^>]*id="([^"]+)"/g)].map((m) => m[1]), ["server"]);
+  assert.ok(!/identifier|phone\/|Use an API token/.test(s));
   const o = fs.readFileSync(path.join(root, "src", "options.html"), "utf8");
-  assert.match(o, /API token \(not restricted to the extension\)/);
+  assert.ok(!/<input\b/.test(o), "no server or token field in options");
   assert.match(o, /id="binding" role="status"/);
+  for (const bt of o.matchAll(/<button\b([^>]*)>/g)) { assert.ok(/aria-label=/.test(bt[1]) && /title=/.test(bt[1]), bt[0]); }
+  const p = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
+  assert.ok(!/use-token/.test(p));
 });
