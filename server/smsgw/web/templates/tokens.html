@@ -4,6 +4,10 @@
 {% block page %}tokens{% endblock %}
 {% block content %}
 <h1>API tokens</h1>
+{# Two tabs (spec 2026-12-26-extension-oauth-design.md §6.5), built by tokens.js. Without JavaScript the tablist stays hidden and both
+   panels show one under the other, each with its own heading. #}
+<div role="tablist" aria-label="Token kind" id="token-tabs" class="seg-tabs" hidden></div>
+<div id="panel-tokens-api">
 <section class="card">
 <h2>Create a token</h2>
 <form id="token-form">
@@ -21,7 +25,15 @@
   <div class="secret-erase">{{ icon_button("done-secret", "eye-off", "Done, clear it from this page", kind="danger", text="Done, clear it") }}</div>
 </div>
 </section>
-<section class="card"><h2>Your tokens</h2><div class="scroll"><table id="tokens"><thead><tr><th>Label</th><th>Scopes</th><th>Device</th><th>Created</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div></section>
+<section class="card"><h2>Your API tokens</h2><div class="scroll"><table id="tokens"><thead><tr><th>Label</th><th>Scopes</th><th>Device</th><th>Created</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div></section>
+</div>
+<div id="panel-tokens-extension">
+<section class="card"><h2>Extension tokens</h2>
+<p>Created when you sign in from the browser extension. Each one is tied to one browser and can only send messages, read messages and contact names. Revoke it to sign that browser out.</p>
+<p class="muted" id="ext-empty">No browser is signed in.</p>
+<div class="scroll"><table id="ext-tokens"><thead><tr><th>Label</th><th>Browser</th><th>Created</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div></section>
+</div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='rowlabels.js') }}"></script>
+<script src="{{ url_for('web.static', filename='tokentabs.js') }}"></script>
 <script src="{{ url_for('web.static', filename='tokens.js') }}"></script>{% endblock %}

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Optional, Protocol, Sequence
+from typing import Callable, Optional, Protocol, Sequence
 
 
 class Conflict(Exception):
@@ -270,6 +270,7 @@ class ContactSync:
     updated_ts: int
     last_complete_ts: Optional[int] = None
     count: int = 0
+    refresh_ring_ts: Optional[int] = None    # last `contacts` doorbell ring (periodic refresh, migration 0021)
 
 
 @dataclass(frozen=True)
@@ -310,6 +311,25 @@ class ApiToken:
     label: Optional[str] = None
     revoked: bool = False
     created_ts: int = 0
+    bound_key: Optional[str] = None           # extension OAuth (0020): requests must be signed by this key
+    kind: str = "api"                         # api | extension
+
+
+@dataclass(frozen=True)
+class OAuthCode:
+    """A one-time OAuth authorization code (extension OAuth, 0020). Only the SHA-256 of the code is stored."""
+    id: str
+    code_hash: str
+    account_id: str
+    code_challenge: str
+    key_thumbprint: str
+    redirect_uri: str
+    scopes: str
+    expires_ts: int
+    created_ts: int
+    label: Optional[str] = None
+    used_ts: Optional[int] = None
+    token_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -638,6 +658,12 @@ class ContactRepo(Protocol):
     def count_for_device(self, device_id: str) -> int: ...
     def delete_for_device(self, device_id: str) -> int: ...
     def delete_for_account(self, account_id: str) -> tuple[int, int]: ...  # (devices touched, contacts deleted)
+    # periodic refresh (§8.1): sync states of ACTIVE, pushable devices of ACTIVE accounts that completed a sync at or before
+    # ``completed_before`` and were not rung after ``rung_before`` (oldest sync first)
+    def refresh_candidates(self, completed_before: int, rung_before: int, limit: int) -> list[ContactSync]: ...
+    # compare-and-set claim: True when the ring time was set (it was NULL or <= ``rung_before``)
+    def claim_refresh_ring(self, device_id: str, now: int, rung_before: int) -> bool: ...
+    def note_ring(self, device_id: str, now: int) -> None: ...   # a ring from the web (no row = never synced: nothing)
 
 
 class ContactBookRepo(Protocol):
@@ -688,6 +714,15 @@ class TokenRepo(Protocol):
     def revoke(self, token_id: str) -> None: ...
 
 
+class OAuthCodeRepo(Protocol):
+    def create(self, code: OAuthCode) -> OAuthCode: ...
+    # one transaction: claim the unused, unexpired code; accept(code) returns the token row to insert (or None to refuse);
+    # a second redemption revokes the token the code produced. -> ("issued", code, token) | ("invalid", code|None, None) |
+    # ("reused", code, revoked token id or None)
+    def redeem(self, code_hash: str, now: int, accept: Callable[[OAuthCode], Optional[ApiToken]]) -> tuple: ...
+    def purge_before(self, ts: int) -> int: ...
+
+
 class PairingRepo(Protocol):
     def create(self, token: PairingToken) -> PairingToken: ...
     def by_hash(self, token_hash: str) -> Optional[PairingToken]: ...
@@ -736,3 +771,4 @@ class Repos:
     blobs: BlobStore = None  # type: ignore[assignment]
     login_requests: LoginRequestRepo = None  # type: ignore[assignment]
     number_notices: NumberNoticeRepo = None  # type: ignore[assignment]
+    oauth_codes: OAuthCodeRepo = None  # type: ignore[assignment]

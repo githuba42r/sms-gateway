@@ -62,7 +62,7 @@ class AuthContractTest {
         assertEquals(viewBody["request_id"]!!.jsonPrimitive.content, r.rid)
         assertEquals(viewBody["n"]!!.jsonPrimitive.int, r.n)
         assertEquals(viewBody["m"]!!.jsonPrimitive.content, r.m)
-        assertEquals(AuthRequester("extension", "Firefox on Linux", "203.0.113.7", "Firefox on Linux"), AuthViewText.requester(viewBody))
+        assertEquals(AuthRequester("web", null, "203.0.113.7", "Firefox on Linux"), AuthViewText.requester(viewBody))
         assertEquals(c["server"]!!.jsonPrimitive.content, viewBody["server"]!!.jsonPrimitive.content)
         assertEquals(decisions["path"]!!.jsonPrimitive.content, AuthDecisionBody.path(r.rid))
         // the server's push_id is "auth-<32 hex>": the phone does not validate its format (only rid/st are base64url)

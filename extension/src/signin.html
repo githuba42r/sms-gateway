@@ -2,47 +2,18 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in - SMS Gateway</title><link rel="stylesheet" href="popup.css"><link rel="stylesheet" href="signin.css"></head>
 <body class="page"><main>
-<h1 id="title" tabindex="-1">Sign in with your phone</h1>
+<h1 id="title" tabindex="-1">Sign in</h1>
 <p id="msg" role="status" aria-live="polite" hidden></p>
 
 <form id="view-form" novalidate>
-  <label>Server <input id="server" autocomplete="off" placeholder="sms.example.com" inputmode="url"></label>
-  <label>Email or mobile number <input id="identifier" autocomplete="username" placeholder="you@example.com or +61412345678"></label>
-  <button id="start" type="submit" class="primary" aria-label="Send sign-in request to my phone">Send request to my phone</button>
-  <p><a href="options.html" id="use-token">Use an API token instead</a></p>
+  <label>Server <input id="server" autocomplete="url" placeholder="sms.example.com" inputmode="url" spellcheck="false"></label>
+  <button id="oauth" type="submit" class="primary" aria-label="Sign in with your account" title="Sign in with your account">Sign in</button>
+  <p class="hint">Opens your server's sign-in page in a window (password, Google, phone approval: whatever your server offers). The token this extension gets works only in this browser.</p>
 </form>
-
-<section id="view-wait" hidden>
-  <p id="wait-label">Sign-in pending. Tap this number on your phone:</p>
-  <output id="number" class="number" aria-live="polite" aria-labelledby="wait-label"></output>
-  <p>Time left: <span id="countdown" role="timer" aria-live="off"></span></p>
-  <p class="hint">No notification? Open the SMS Gateway app on your phone. Sign-in approval must be on in the app. Or use an API token.</p>
-  <div class="row">
-    <button id="resend" type="button">Resend</button>
-    <button id="cancel" type="button" aria-label="Cancel sign-in">Cancel</button>
-  </div>
-</section>
-
-<form id="view-code" hidden novalidate>
-  <p>Approved on your phone. Enter your authenticator code to finish.</p>
-  <label><span id="code-label">Authenticator code</span> <input id="code" inputmode="numeric" autocomplete="one-time-code"></label>
-  <label class="chk"><input type="checkbox" id="use-recovery"> Use a recovery code instead</label>
-  <button id="code-submit" type="submit" class="primary" aria-label="Finish signing in">Finish</button>
-  <button id="code-cancel" type="button" aria-label="Cancel sign-in">Cancel</button>
-  <div id="lost" hidden>
-    <p>Lost your authenticator? We can email a one-time recovery link (valid for 30 minutes) to the verified email address on your account. Using it turns off two-factor authentication.</p>
-    <button id="lost-send" type="button" aria-label="Email me a recovery link">Email me a recovery link</button>
-    <p id="lost-sent" role="status" aria-live="polite" hidden>If the account has a verified email address, a recovery link has been sent. Open it on this or any device.</p>
-  </div>
-</form>
-
-<section id="view-failed" hidden>
-  <button id="restart" type="button" class="primary" aria-label="Start again">Start again</button>
-</section>
 
 <section id="view-done" hidden>
-  <button id="close" type="button" class="primary" aria-label="Close this tab">Close</button>
+  <button id="close" type="button" class="primary" aria-label="Close this tab" title="Close this tab">Close</button>
 </section>
 </main>
-<script src="client.js"></script><script src="signinmodel.js"></script><script src="signin.js"></script>
+<script src="oauth.js"></script><script src="keystore.js"></script><script src="contactcache.js"></script><script src="client.js"></script><script src="signinmodel.js"></script><script src="signin.js"></script>
 </body></html>

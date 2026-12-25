@@ -4,7 +4,7 @@
   function byId(id) { return document.getElementById(id); }
   function done(res) {
     var role = res && res.data && res.data.account && res.data.account.role;
-    window.location.href = role === "admin" ? "/admin/users" : "/";
+    window.location.href = window.SGLoginFlow.landing(document.body.dataset.next, role);
   }
 
   var offered = false;

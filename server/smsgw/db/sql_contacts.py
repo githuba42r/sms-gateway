@@ -1,7 +1,7 @@
 """Synced-contacts repository. Rows are opaque (the service encrypts); the snapshot swap lives in ``apply_page``."""
 from __future__ import annotations
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
@@ -93,6 +93,23 @@ class SqlContactRepo(Base):
         if device_id is not None:
             stmt = stmt.where(cs.c.device_id == device_id)
         return self._all(ContactSync, stmt.order_by(cs.c.device_id))
+
+    def refresh_candidates(self, completed_before, rung_before, limit):
+        d, a = s.devices, s.accounts
+        stmt = (select(cs).join(d, d.c.id == cs.c.device_id).join(a, a.c.id == d.c.account_id)
+                .where(d.c.status == "active", d.c.fcm_token.isnot(None), a.c.status == "active",
+                       cs.c.last_complete_ts.isnot(None), cs.c.last_complete_ts <= completed_before,
+                       or_(cs.c.refresh_ring_ts.is_(None), cs.c.refresh_ring_ts <= rung_before))
+                .order_by(cs.c.last_complete_ts, cs.c.device_id).limit(limit))
+        return self._all(ContactSync, stmt)
+
+    def claim_refresh_ring(self, device_id, now, rung_before):
+        return self._exec(update(cs).where(
+            cs.c.device_id == device_id,
+            or_(cs.c.refresh_ring_ts.is_(None), cs.c.refresh_ring_ts <= rung_before)).values(refresh_ring_ts=now)) == 1
+
+    def note_ring(self, device_id, now):
+        self._exec(update(cs).where(cs.c.device_id == device_id).values(refresh_ring_ts=now))
 
     def count_for_device(self, device_id):
         with self.engine.connect() as c:

@@ -30,6 +30,9 @@ log = logging.getLogger(__name__)
 RING_SIZE = 200
 QUEUE_MAX = 256            # per stream; a reader this far behind gets `resync` instead of the backlog
 MAX_MESSAGE_IDS = 50       # ids listed in one message.new event (the count is always exact)
+# The only event types an extension-token stream ever receives (spec 2026-12-26-extension-oauth-design.md §8.2): the filter is
+# applied by the Subscriber itself, at replay (subscribe) and at dispatch (publish), so nothing else can reach such a stream.
+EXTENSION_EVENTS = frozenset({"contacts.synced", "contacts.changed"})
 
 
 class TooManyStreams(Exception):
@@ -55,8 +58,11 @@ class Subscriber:
     resync: bool = False
     closed: bool = False
     ip: Optional[str] = None
+    only_events: Optional[frozenset] = None     # None = every event type; else only these (extension tokens)
 
     def allows(self, ev: _Event) -> bool:
+        if self.only_events is not None and ev.event not in self.only_events:
+            return False
         return self.restrict_device is None or (ev.device_id is not None and ev.device_id == self.restrict_device)
 
     def _push(self, ev: _Event, queue_max: int) -> None:
@@ -177,10 +183,12 @@ class LiveHub:
 
     # ---- subscribe ----
     def subscribe(self, account_id: str, restrict_device: Optional[str] = None,
-                  last_event_id: Optional[str] = None, ip: Optional[str] = None) -> tuple[Subscriber, list[_Event], bool]:
+                  last_event_id: Optional[str] = None, ip: Optional[str] = None,
+                  only_events: Optional[frozenset] = None) -> tuple[Subscriber, list[_Event], bool]:
         """Registers a stream. Returns (subscriber, replay events, resync_needed). Raises TooManyStreams
-        (scope ``server`` | ``account`` | ``ip``)."""
-        sub = Subscriber(account_id, restrict_device, ip=ip)
+        (scope ``server`` | ``account`` | ``ip``). ``only_events``: the stream receives only these event types (replay and
+        live), e.g. EXTENSION_EVENTS; it counts against the same caps as any stream."""
+        sub = Subscriber(account_id, restrict_device, ip=ip, only_events=only_events)
         last = self._parse_id(last_event_id)
         with self._lock:
             if self._total >= self.max_streams:

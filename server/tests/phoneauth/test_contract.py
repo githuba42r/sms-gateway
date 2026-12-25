@@ -1,6 +1,6 @@
 """Phone sign-in wire contract: replays docs/test-vectors-phone-auth.json `contract` against the real app. The same section is asserted
-on the phone side by android/.../auth/AuthContractTest.kt (decision bodies byte for byte, view/pending/answer parsing) and on the
-extension side by extension/tests/contract.test.js (fetch shaping and answer parsing). The random request id, poll secret, number and
+on the phone side by android/.../auth/AuthContractTest.kt (decision bodies byte for byte, view/pending/answer parsing). The browser
+side is the web login page (client=web, with the binding cookie); the extension does not use this flow (OAuth only). The random request id, poll secret, number and
 state are pinned to `contract.fixed`, so every request body and answer here is the exact one the clients are tested with."""
 import json
 import secrets as real_secrets
@@ -90,9 +90,10 @@ def test_methods_and_start_exact(cw):
     r = call(cw, m["request"])
     assert r.status_code == m["response"]["status"] and r.json == m["response"]["body"]
     start(cw)
-    bad = C["start"]["invalid_identifier"]
-    r = call(cw, C["start"]["request"], body=bad["body"])
-    assert r.status_code == bad["response"]["status"] and r.json == bad["response"]["body"]
+    for name in ("invalid_identifier", "extension_refused"):
+        bad = C["start"][name]
+        r = call(cw, C["start"]["request"], body=bad["body"])
+        assert r.status_code == bad["response"]["status"] and r.json == bad["response"]["body"], name
 
 
 def test_ring_view_pending_and_the_approve_body_the_phone_builds(cw):
@@ -121,15 +122,15 @@ def test_ring_view_pending_and_the_approve_body_the_phone_builds(cw):
     assert r.status_code == dec["status"] and r.json["status"] == dec["status_value"] and r.json["st"] is dec["st"]
     assert cw.phone.dev.get(C["device"]["pending"]["request"]["path"]).json == {"requests": []}
     status_is(cw, "approved")
-    # extension complete: an API token with the contract's label and scopes
+    # web complete (the test client carries the binding cookie start set): the session
     k = C["complete"]
     r = call(cw, k["request"], body=k["bodies"]["first"])
-    t = k["token"]
+    t = k["session"]
     assert r.status_code == t["status"] and sorted(r.json) == t["keys"], r.json
-    assert r.json["scopes"] == t["scopes"] and r.json["label"] == t["label"] and r.json["token"].startswith(t["token_prefix"])
+    assert r.json["account"]["username"] == "alice"
     status_is(cw, "completed")
-    r = call(cw, k["request"], body={})
-    assert r.status_code == k["not_approved"]["status"] and r.json == k["not_approved"]["body"]
+    r = call(cw, k["request"], body={})          # the session answer cleared the binding cookie
+    assert r.status_code == k["binding_mismatch"]["status"] and r.json == k["binding_mismatch"]["body"]
 
 
 @pytest.mark.parametrize("name", ["wrong_number", "deny_declined", "deny_not_me"])
@@ -218,27 +219,7 @@ def test_totp_with_uv_false_then_code_and_email_recovery(cw):
     assert r.status_code == k["wrong_code"]["status"] and r.json == k["wrong_code"]["body"]
     at(cw, 40)                     # the next 30 s step: the step the code was confirmed in is spent (replay guard)
     r = call(cw, k["request"], body={"code": totp.code_at(secret, cw.clock.t)})
-    assert r.status_code == 200 and sorted(r.json) == k["token"]["keys"], r.json
-
-
-def test_replaces_token_and_revoke_current(cw):
-    start(cw)
-    cw.phone.last_auth()
-    d = C["device"]["decision"]["approve"]
-    at(cw, d["at"])
-    assert device_post(cw, acct_bytes(cw, d["body"])).status_code == 200
-    k = C["complete"]
-    old = cw.ns.services.tokens.issue_token_ex(cw.acct.id, {"send", "read"}, None, "Browser extension (old)")[0]
-    r = call(cw, k["request"], body={"replaces_token": old})
-    assert r.status_code == 200, r.json
-    new = r.json["token"]
-    rc = C["revoke_current"]
-    assert cw.c.get("/api/v1/messages", headers={"Authorization": "Bearer " + old}).status_code == 401
-    req = rc["request"]
-    r = cw.c.open(req["path"], method=req["method"], headers={"Authorization": "Bearer " + new})
-    assert r.status_code == rc["response"]["status"] and r.json == rc["response"]["body"]
-    r = cw.c.open(req["path"], method=req["method"], headers={"Authorization": "Bearer " + new})
-    assert r.status_code == rc["again"]["status"]
+    assert r.status_code == 200 and sorted(r.json) == k["session"]["keys"], r.json
 
 
 def test_disabled_answers(tmp_path):

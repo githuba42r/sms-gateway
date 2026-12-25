@@ -325,54 +325,21 @@ def test_no_totp_account_with_uv_false_signs_in(pw):
     assert b.complete().json["account"]["username"] == "alice"
 
 
-# ---- extension (§3.1, D18) ----
-def test_extension_token_issuance_replace_and_self_revoke(pw):
+# ---- extension: OAuth only (docs/superpowers/specs/2026-12-26-extension-oauth-design.md §6.2 as amended) ----
+def test_extension_client_is_refused_and_revoke_current_needs_a_token(pw):
     b = pw.browser()
-    assert b.start(client="extension", label="Firefox on Linux").headers.get("Set-Cookie") is None
-    v = pw.phone.dev.get(f"/api/v1/device/auth/{b.rid}").json
-    assert v["client"] == "extension" and v["label"] == "Firefox on Linux"
-    pw.phone.decide()
-    r = b.complete()
-    assert r.status_code == 200
-    assert set(r.json) == {"token", "token_id", "scopes", "label"}
-    assert r.json["token"].startswith("smsgw_") and r.json["scopes"] == ["read", "send"]
-    assert r.json["label"] == "Browser extension (Firefox on Linux)"
-    tok = {"Authorization": "Bearer " + r.json["token"]}
-    c = pw.app.test_client()
-    assert c.get("/api/v1/devices", headers=tok).status_code == 200
-    # a second sign-in replaces the first token
-    b2 = pw.browser()
-    b2.start(client="extension", label="Firefox on Linux")
-    pw.phone.decide()
-    r2 = b2.complete({"replaces_token": r.json["token"]})
-    assert c.get("/api/v1/devices", headers=tok).status_code == 401
-    tok2 = {"Authorization": "Bearer " + r2.json["token"]}
-    assert c.delete("/api/v1/tokens/current", headers=tok2).json == {"ok": True}
-    assert c.get("/api/v1/devices", headers=tok2).status_code == 401
-    assert c.delete("/api/v1/tokens/current", headers=tok2).status_code == 401
-    # session without a token: 401 (and CSRF applies first)
+    r = b.start(client="extension")
+    assert r.status_code == 422 and r.json == {"error": "bad_client"} and r.headers.get("Set-Cookie") is None
+    assert b.start(client="extension", label="Firefox on Linux").json == {"error": "bad_client"}
+    assert pw.ns.repos.login_requests.count_pending(int(pw.clock.t)) == 0
+    # DELETE /api/v1/tokens/current: a session without a token is 401 (and CSRF applies first)
     assert pw.user_client.delete("/api/v1/tokens/current").status_code == 403
     assert pw.user_client.delete("/api/v1/tokens/current", headers=pw.user_csrf).status_code == 401
-
-
-def test_extension_token_cap(pw):
-    tokens = []
-    for i in range(11):
-        b = pw.browser()
-        pw.clock.t += 400                               # past the hourly ring cap window pieces and request expiry
-        assert b.start(client="extension", label=f"Chrome {i}").status_code == 200
-        assert pw.phone.decide().json == {"status": "approved"}
-        tokens.append(b.complete().json)
-    live = [t for t in pw.ns.repos.tokens.list_for_account(pw.acct.id) if not t.revoked]
-    assert len(live) == 10 and tokens[0]["token_id"] not in {t.id for t in live}
-    assert pw.audit("token.revoke.cap")
 
 
 def test_bad_label_and_client(pw):
     b = pw.browser()
     assert b.start(label="x").json == {"error": "bad_label"}                       # web may not put text on the phone
-    assert b.start(client="extension", label="<script>").json == {"error": "bad_label"}
-    assert b.start(client="extension", label="a" * 41).json == {"error": "bad_label"}
     assert b.start(client="cli").json == {"error": "bad_client"}
     assert b.start("not a number").json == {"error": "invalid_identifier"}
     assert b.start("a" * 250 + "@x.io").json == {"error": "invalid_identifier"}

@@ -1,4 +1,4 @@
-"""Webhooks (+deliveries), API tokens and pairing tokens."""
+"""Webhooks (+deliveries), API tokens, OAuth authorization codes and pairing tokens."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -6,8 +6,8 @@ from dataclasses import replace
 from sqlalchemy import delete, insert, select, update
 
 from . import schema as s
-from .repos import ApiToken, PairingToken, Webhook, WebhookDelivery
-from .sql_common import Base, to_values
+from .repos import ApiToken, OAuthCode, PairingToken, Webhook, WebhookDelivery
+from .sql_common import Base, to_entity, to_values
 
 
 def _fix_hook(w: Webhook) -> Webhook:
@@ -120,6 +120,43 @@ class SqlTokenRepo(Base):
 
     def revoke(self, token_id):
         self._exec(update(s.api_tokens).where(s.api_tokens.c.id == token_id).values(revoked=True))
+
+
+class SqlOAuthCodeRepo(Base):
+    """Extension OAuth codes. ``redeem`` is one transaction: the conditional UPDATE claims the code (and its row lock on
+    PostgreSQL / MariaDB, the write lock on SQLite), so two concurrent redemptions are serialised: exactly one issues, the other
+    sees the committed ``token_id`` and revokes that token (RFC 6749 §10.5)."""
+
+    def create(self, code):
+        self._insert(insert(s.oauth_codes).values(**to_values(code, s.oauth_codes)))
+        return code
+
+    def get_by_hash(self, code_hash):
+        return self._one(OAuthCode, select(s.oauth_codes).where(s.oauth_codes.c.code_hash == code_hash))
+
+    def redeem(self, code_hash, now, accept):
+        o, t = s.oauth_codes, s.api_tokens
+        with self.engine.begin() as c:
+            claimed = c.execute(update(o).where(o.c.code_hash == code_hash, o.c.used_ts.is_(None), o.c.expires_ts > now)
+                                .values(used_ts=now)).rowcount == 1
+            row = c.execute(select(o).where(o.c.code_hash == code_hash)).first()
+            code = to_entity(OAuthCode, row) if row is not None else None
+            if not claimed:
+                if code is None or code.used_ts is None:
+                    return "invalid", code, None                 # unknown or expired (never used)
+                if code.token_id:
+                    c.execute(update(t).where(t.c.id == code.token_id).values(revoked=True))
+                return "reused", code, code.token_id
+            token = accept(code)
+            if token is None:
+                return "invalid", code, None                     # the code stays used: it is burnt
+            c.execute(insert(t).values(**to_values(token, t)))
+            c.execute(update(o).where(o.c.id == code.id).values(token_id=token.id))
+            return "issued", code, token
+
+    def purge_before(self, ts):
+        o = s.oauth_codes
+        return self._exec(delete(o).where(o.c.created_ts < ts))
 
 
 class SqlPairingRepo(Base):

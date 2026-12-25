@@ -7,8 +7,9 @@ import pytest
 
 from contacts.conftest import World
 
-# no cookie-session authority: they authenticate by device signature, a credential in the body, or a one-time token
-NO_SESSION = re.compile(r"^/(api/v1/device/|setup$|api/v1/auth/(login|login/firebase|login/totp|signup|invite/accept|"
+# no cookie-session authority: they authenticate by device signature, a credential in the body, or a one-time token (the
+# extension OAuth token endpoint: the code + PKCE verifier + key proof)
+NO_SESSION = re.compile(r"^/(api/v1/device/|setup$|oauth/token$|api/v1/auth/(login|login/firebase|login/totp|signup|invite/accept|"
                         r"invite/claim|verify-email|login/totp/email-recovery|totp/recover)$)")
 
 

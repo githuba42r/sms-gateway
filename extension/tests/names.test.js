@@ -30,19 +30,29 @@ test("label puts the name first and the number second, or just the number", () =
   assert.deepStrictEqual(N.label("", "+61412345678"), { title: "+61412345678", subtitle: "" });
 });
 
-test("contacts() follows the cursor and sends the bearer token", async () => {
-  const store = { server: "https://sms.example.com", token: "tok" };
-  globalThis.self = { chrome: { storage: { local: { get: (k, cb) => cb(Object.assign({}, store)), set: (v, cb) => cb && cb() } } } };
+test("contactsPage(): one page, the cursor, If-None-Match when an ETag is given, a 304 passes through", async () => {
+  const { fakeIndexedDB, fakeStorage } = require("./fakes.js");
+  const KS = require("../src/keystore.js").make({ indexedDB: fakeIndexedDB() });
+  const store = { server: "https://sms.example.com", token: "tok", bound: true, thumbprint: (await KS.newKey()).thumbprint };
+  globalThis.self = { chrome: { storage: fakeStorage(store, {}) } };
   delete require.cache[require.resolve("../src/client.js")];
   const C = require("../src/client.js");
-  const urls = [];
-  globalThis.fetch = async (url) => {
-    urls.push(url);
-    const first = !url.includes("cursor=");
-    return { ok: true, status: 200, json: async () => first ? { contacts: [{ name: "A" }], next_cursor: "c/1" } : { contacts: [{ name: "B" }], next_cursor: null } };
+  C.useKeystore(KS);
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url, init });
+    const inm = init.headers["If-None-Match"];
+    const headers = { get: (h) => (h === "ETag" ? '"e1"' : null) };
+    if (inm === '"e1"') { return { ok: false, status: 304, headers, json: async () => { throw new Error("no body"); } }; }
+    return { ok: true, status: 200, headers, json: async () => ({ contacts: [{ name: "A", numbers: [{ number: "+61400000001" }] }], next_cursor: "c/1" }) };
   };
-  const all = await C.contacts();
-  assert.deepStrictEqual(all.map((c) => c.name), ["A", "B"]);
-  assert.ok(urls[0].includes("/api/v1/contacts?limit=1000"));
-  assert.ok(urls[1].includes("cursor=c%2F1"));
+  const a = await C.contactsPage("", null);
+  assert.strictEqual(a.status, 200); assert.strictEqual(a.etag, '"e1"'); assert.strictEqual(a.data.next_cursor, "c/1");
+  assert.ok(seen[0].url.endsWith("/api/v1/contacts?limit=1000"));
+  assert.ok(!("If-None-Match" in seen[0].init.headers));
+  assert.strictEqual(seen[0].init.cache, "no-store");
+  const b = await C.contactsPage("c/1", '"e1"');
+  assert.deepStrictEqual(b, { status: 304, etag: '"e1"', data: null });
+  assert.ok(seen[1].url.endsWith("/api/v1/contacts?limit=1000&cursor=c%2F1"));
+  assert.ok(seen[1].init.headers["X-Key-Signature"], "conditional requests carry the key proof too");
 });

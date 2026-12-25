@@ -23,6 +23,7 @@ from ..invites import AccountLifecycle
 from ..inviteclaim import InviteClaims
 from ..crypto.envelope import EnvelopeCrypto
 from ..deviceauth import DeviceAuth
+from ..keyproof import KeyProof, request_paths
 from ..pairing import PairingService
 from ..ratelimit import InProcessRateLimiter, RateLimiter, client_key, rate_limit
 from ..tokens import TokenService
@@ -56,6 +57,7 @@ class Services:
     useradmin: UserActions = None  # type: ignore[assignment]
     claims: InviteClaims = None  # type: ignore[assignment]
     conflicts: Any = None          # NumberConflictService (Task 74b), attached by create_app
+    key_proof: KeyProof = None  # type: ignore[assignment]   # extension OAuth: proofs of key-bound tokens
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -76,6 +78,7 @@ class Services:
         lifecycle = AccountLifecycle(repos, accounts, mail, settings.public_url, now, on_event=notifier,
                                      iterations=pbkdf2_iterations,
                                      requires_approval=auth.requires_approval)
+        key_proof = KeyProof()
         pairing = (PairingService(repos, crypto, master_key, settings.public_url,
                                   server_key.public_pem(), now) if server_key else None)
         if pairing is not None:
@@ -90,7 +93,8 @@ class Services:
                                     on_event=notifier),
                    mail, lifecycle, auth, AuditLog(repos.audit, now),
                    UserActions(repos, mail, AuditLog(repos.audit, now)),
-                   InviteClaims(master_key, now, secure=settings.public_url.lower().startswith("https://")))
+                   InviteClaims(master_key, now, secure=settings.public_url.lower().startswith("https://")),
+                   key_proof=key_proof)
 
 
 def start_session(acct: Account) -> str:
@@ -122,6 +126,77 @@ def _bearer() -> Optional[str]:
     return h[7:].strip() if h[:7].lower() == "bearer " else None
 
 
+# Extension tokens (docs/superpowers/specs/2026-12-26-extension-oauth-design.md §6.3): deny by default. Exactly these
+# (method, url rule) pairs are reachable with a token of kind ``extension``; everything else is 403
+# extension_token_route_not_allowed. tests/oauth/test_extension_allowlist.py walks every registered route against this set.
+EXTENSION_ROUTES = frozenset({
+    ("POST", "/api/v1/messages"),               # send an SMS, text only (a body with attachments is refused)
+    ("GET", "/api/v1/messages"),
+    ("GET", "/api/v1/messages/<job_id>"),
+    ("GET", "/api/v1/conversations"),
+    ("GET", "/api/v1/contacts"),                # read-only: names for numbers, recipient suggestions
+    ("GET", "/api/v1/devices"),                 # the Send tab's device / SIM choice
+    ("DELETE", "/api/v1/tokens/current"),       # sign out
+    ("GET", "/api/v1/events"),                  # §8.2: live contacts.synced / contacts.changed ONLY (v1_events filters)
+})
+EXTENSION_ORIGINS = ("chrome-extension://", "moz-extension://")
+
+
+def is_extension_token(tok) -> bool:
+    """A token under the extension rules (§6.3): kind ``extension``, or any key-bound token (only OAuth mints those)."""
+    return tok is not None and (tok.kind == "extension" or bool(tok.bound_key))
+
+
+def _bearer_token(services: Services, raw: str):
+    """The verified token for this request's bearer (looked up once per request)."""
+    cached = g.get("_bearer_tok")
+    if cached is not None and cached[0] == raw:
+        return cached[1]
+    tok = services.tokens.verify_token(raw)
+    g._bearer_tok = (raw, tok)
+    return tok
+
+
+def admit_token(services: Services, tok) -> None:
+    """The single place where a verified token's extra rules apply, before any route runs (aborts on refusal):
+    an extension token without a key never authenticates (401); a key-bound token needs a fresh, unreplayed proof (401 key_proof_required | key_proof_invalid | key_proof_skew, §3.4); an
+    extension token is refused from a web page origin (403 extension_token_origin, §6.4) and outside EXTENSION_ROUTES
+    (403 extension_token_route_not_allowed, §6.3). Idempotent within a request (the proof is checked once)."""
+    if g.get("_tok_admitted") == tok.id:
+        return
+    if tok.kind == "extension" and not tok.bound_key:
+        abort_json(401, "authentication required")        # every extension token is key-bound; nothing else authenticates
+    if tok.bound_key:
+        err = services.key_proof.check(tok.bound_key, request.headers, request.method, request_paths(request),
+                                       request.get_data(), services.now(), tok.id)
+        if err is not None:
+            abort_json(401, err)
+    if is_extension_token(tok):
+        origin = request.headers.get("Origin")
+        if origin is not None and not origin.startswith(EXTENSION_ORIGINS):
+            abort_json(403, "extension_token_origin")
+        method = "GET" if request.method == "HEAD" else request.method
+        rule = request.url_rule.rule if request.url_rule is not None else None
+        if (method, rule) not in EXTENSION_ROUTES:
+            abort_json(403, "extension_token_route_not_allowed")
+        if rule == "/api/v1/messages" and method == "POST":
+            b = request.get_json(silent=True)
+            if isinstance(b, dict) and b.get("attachments"):
+                abort_json(403, "extension_token_route_not_allowed")
+    g._tok_admitted = tok.id
+
+
+def token_gate(services: Services) -> None:
+    """App-wide ``before_request``: any request carrying a valid API token passes ``admit_token`` first, whatever the route
+    (also routes that never read the token), so an extension token is denied everywhere outside its allow-list."""
+    raw = _bearer()
+    if raw is None:
+        return
+    tok = _bearer_token(services, raw)
+    if tok is not None:
+        admit_token(services, tok)
+
+
 def resolve_principal(services: Services) -> None:
     """Sets g.account / g.api_token / g.auth_via ('token' | 'session' | None).
 
@@ -130,7 +205,9 @@ def resolve_principal(services: Services) -> None:
     g.account, g.api_token, g.auth_via = None, None, None
     raw = _bearer()
     if raw is not None:
-        tok = services.tokens.verify_token(raw)
+        tok = _bearer_token(services, raw)
+        if tok is not None:
+            admit_token(services, tok)
         acct = services.repos.accounts.get(tok.account_id) if tok else None
         if tok and acct and acct.status == "active":
             g.account, g.api_token, g.auth_via = acct, tok, "token"
@@ -209,6 +286,10 @@ def make_admin_blueprint(services: Services) -> Blueprint:
 
     for _code in (400, 401, 403, 404, 405, 413):
         bp.app_errorhandler(_code)(_json_error)
+
+    @bp.before_app_request
+    def _token_gate():
+        token_gate(services)
 
     @bp.before_request
     def _auth():

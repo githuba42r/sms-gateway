@@ -1,25 +1,19 @@
 (function () {
   "use strict";
-  var C = window.SGClient, $ = function (id) { return document.getElementById(id); };
-  C.load().then(function (v) { $("server").value = v.server || ""; $("token").value = v.token || ""; });
+  var api = window.browser || window.chrome, C = window.SGClient, $ = function (id) { return document.getElementById(id); };
+  // The token itself is never shown; only the server and the key's thumbprint prefix.
+  function show(v) {
+    var on = C.signedIn(v);
+    $("binding").textContent = on ? "Signed in, tied to this browser (key " + String(v.thumbprint).slice(0, 8) + "). Server: " + v.server + "." : "Not signed in.";
+    $("signin").hidden = on; $("signout").hidden = !on;
+  }
+  C.load().then(show);
+  $("signin").onclick = function () { api.tabs.create({ url: api.runtime.getURL("src/signin.html") }); };
   $("signout").onclick = async function () {
     var r = await C.signOut();
-    $("token").value = "";
-    $("status").textContent = r.revoked ? "Signed out. The token was revoked on the server." : "Signed out on this device. The server could not be reached, so revoke the token in the web app if you still need to.";
+    show(await C.load());
+    $("status").textContent = r.revoked ? "Signed out. The token was revoked on the server." : "Signed out on this device. The server could not be reached, so revoke the token in the web app (Extension tokens) if you still need to.";
     $("status").className = r.revoked ? "ok" : "";
-  };
-  $("save").onclick = async function () {
-    var server = C.normaliseServer($("server").value), token = $("token").value.trim();
-    if (!server || !/^smsgw_/.test(token)) { $("status").textContent = "Enter the server and a token starting with smsgw_."; return; }
-    var bad = C.serverProblem(server);
-    if (bad) { $("status").textContent = bad; $("status").className = ""; return; }
-    var prev = await C.load();
-    if (prev.server && prev.server !== server && prev.token === token) {
-      $("status").textContent = "The server changed, but the token is still the old one. Paste a token created on the new server."; $("status").className = ""; return;
-    }
-    if (!(await C.requestAccess(server))) { $("status").textContent = "Access to the server was not granted."; return; }
-    await C.save(server, token);
-    try { await C.conversations(); $("status").textContent = "Saved. The token works."; $("status").className = "ok"; }
-    catch (e) { $("status").textContent = "Saved, but: " + (e.message || "check failed"); $("status").className = ""; }
+    $("signin").focus();
   };
 })();

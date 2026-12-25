@@ -1,165 +1,57 @@
-// The sign-in tab: phone-approved sign-in (number matching). All state transitions live in signinmodel.js.
+// The sign-in tab: the server address, host access for it, then OAuth 2.0 + PKCE in a browser window (identity.launchWebAuthFlow)
+// for a token bound to a new key of this browser. All state transitions live in signinmodel.js; the flow itself in client.js.
 (function () {
   "use strict";
-  var api = window.browser || window.chrome, C = window.SGClient, M = window.SGSigninModel;
+  var api = window.browser || window.chrome, C = window.SGClient, M = window.SGSigninModel, KS = window.SGKeystore;
   var $ = function (id) { return document.getElementById(id); };
-  var S = M.initial(), sess = null, run = 0, ticker = null, lastPhase = null, saving = false, challenge = null;
-  var TITLES = { form: "Sign in with your phone", starting: "Sign in with your phone", waiting: "Sign-in pending", completing: "Signing in",
-    code: "Enter your code", failed: "Sign-in not completed", done: "Signed in" };
+  var S = M.initial({}), lastFocus = null;
+  var TITLES = { form: "Sign in", authorizing: "Sign in", exchanging: "Signing in", done: "Signed in" };
+  var FOCUS = { server: "server", signin: "oauth", close: "close" };
 
   function dispatch(ev) { S = M.reduce(S, ev); render(); }
 
   function render() {
-    var p = S.phase;
-    $("view-form").hidden = !(p === "form" || p === "starting");
-    $("view-wait").hidden = !(p === "waiting" || p === "completing");
-    $("view-code").hidden = p !== "code";
-    $("view-failed").hidden = p !== "failed";
+    var p = S.phase, busy = M.isBusy(S);
+    $("view-form").hidden = p === "done";
     $("view-done").hidden = p !== "done";
-    $("start").disabled = p === "starting";
-    if (p === "starting") { $("start").setAttribute("aria-busy", "true"); } else { $("start").removeAttribute("aria-busy"); }
+    $("oauth").disabled = busy; $("server").readOnly = busy;
+    if (busy) { $("oauth").setAttribute("aria-busy", "true"); } else { $("oauth").removeAttribute("aria-busy"); }
+    if ($("server").value !== S.server) { $("server").value = S.server; }
     $("title").textContent = TITLES[p];
     var m = $("msg"); m.textContent = p === "done" ? "Signed in. You can close this tab." : S.message;
     m.hidden = !m.textContent; m.className = p === "done" ? "ok" : "";
-    if (p === "waiting" || p === "completing") {
-      if ($("number").textContent !== String(S.number)) { $("number").textContent = S.number; }
-      $("countdown").textContent = M.clock(S.remaining);
-      var r = $("resend"); r.disabled = !M.canResend(S) || p !== "waiting";
-      r.textContent = S.resendIn > 0 ? "Resend (" + S.resendIn + " s)" : "Resend";
-      $("cancel").disabled = false;
-    }
-    $("lost").hidden = !(p === "code" && S.emailRecovery && challenge);
-    $("code-label").textContent = $("use-recovery").checked ? "Recovery code" : "Authenticator code";
-    if (p === "code" && S.codeError) { $("code").setAttribute("aria-invalid", "true"); } else { $("code").removeAttribute("aria-invalid"); }
-    if (p === "code" && S.codeError) { m.textContent = S.codeError; m.hidden = false; }
-    if (p !== lastPhase) {
-      lastPhase = p;
-      if (p === "code") { $("code").focus(); } else if (p === "form") { $("identifier").focus(); } else if (p === "failed") { $("restart").focus(); }
-      else if (p === "done") { $("close").focus(); } else { $("title").focus(); }
-    }
-    if (M.isLive(S) && p === "waiting") { startTicker(); } else { stopTicker(); }
-  }
-  function startTicker() { if (!ticker) { ticker = setInterval(function () { dispatch({ type: "tick" }); if (S.phase !== "waiting") { onEnded(); } }, 1000); } }
-  function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
-  // A countdown that ran out: stop polling and forget the secret.
-  function onEnded() { if (S.phase === "failed") { run++; forget(); } }
-  function forget() { sess = null; challenge = null; return C.sessionRemove("phoneSignin"); }
-
-  async function emailRecovery() {
-    if (!sess || !challenge) { return; }
-    $("lost-send").disabled = true;
-    try {
-      await C.phoneEmailRecovery(sess.server, challenge);
-      $("lost-sent").hidden = false;
-    } catch (e) {
-      var msg = e && (e.status === 401) ? "This sign-in step expired. Start again." :
-        e && (e.status === 429) ? "Too many recovery emails requested. Try again later, or use a recovery code." :
-        "Could not request a recovery link. Start again.";
-      dispatch({ type: "codeRejected", message: msg });
-    } finally { $("lost-send").disabled = false; }
+    var f = p + ":" + S.focus + ":" + S.message;
+    if (f !== lastFocus) { lastFocus = f; if (!busy && $(FOCUS[S.focus])) { $(FOCUS[S.focus]).focus(); } }
   }
 
   function label() { return C.defaultLabel(navigator.userAgent); }
 
-  async function submit() {
-    var server = C.normaliseServer($("server").value), ident = $("identifier").value.trim();
-    if (!server || !ident) { dispatch({ type: "startFailed", message: "Enter the server and your email or mobile number." }); return; }
-    if (!C.hostAllowedForSignin(server)) {
-      dispatch({ type: "startFailed", message: "Phone sign-in needs an https server (plain http is only allowed for this computer or a private network). Use an API token instead." }); return;
-    }
-    dispatch({ type: "start" });
+  async function signIn() {
+    if (M.isBusy(S)) { return; }
+    var typed = $("server").value, server = C.normaliseServer(typed), bad = C.serverProblem(server);
+    dispatch({ type: "edit", server: typed });
+    if (bad) { dispatch({ type: "invalid", message: bad }); return; }
+    dispatch({ type: "start" });                // the field keeps what was typed, through any failure
     try {
       // First await in the click handler, so the browser still sees the user gesture.
-      if (!(await C.requestAccess(server))) { dispatch({ type: "startFailed", message: "Access to the server was not granted." }); return; }
-      var methods = await C.phoneMethods(server);
-      if (!methods || !methods.phone) { dispatch({ type: "startFailed", message: "This server does not offer phone sign-in. Use an API token." }); return; }
-      var d = await C.phoneStart(server, ident, label());
-      sess = { server: server, id: d.request_id, secret: d.poll_secret, number: d.number_to_match, expiresAt: Date.now() + d.expires_in * 1000, interval: d.poll_interval_ms || 2000 };
-      await C.sessionSet("phoneSignin", sess);
-      var prev = await C.load();
-      if (prev.server && prev.server !== server) { await C.clearToken(); }      // never keep server A's token against server B
-      api.storage.local.set({ server: server });
-      dispatch({ type: "started", number: d.number_to_match, expires_in: d.expires_in });
-      poll();
-    } catch (e) { dispatch({ type: "startFailed", message: e && e.message ? e.message : M.MESSAGES.unknown }); }
-  }
-
-  async function poll() {
-    var my = ++run, s = sess;
-    try {
-      var d = await C.phonePoll(s.server, s.id, s.secret, { intervalMs: s.interval, shouldStop: function () { return my !== run; } });
-      if (my !== run) { return; }
-      var ev = M.statusEvent(d.status);
-      if (ev.type === "failed") { await forget(); dispatch(ev); return; }
-      if (d.status === "completed") { await forget(); dispatch({ type: "failed", reason: "unknown" }); return; }
-      dispatch({ type: "approved" });
-      await finish({});
-    } catch (e) {
-      if (my !== run) { return; }
-      await forget();
-      dispatch({ type: "failed", reason: e && e.kind === "network" ? "network" : "expired", message: e && e.status === 404 ? undefined : (e && e.kind === "network" ? M.MESSAGES.network : undefined) });
-    }
-  }
-
-  async function finish(extra) {
-    if (saving || !sess) { return; }
-    saving = true;
-    try {
-      var cfg = await C.load();
-      if (cfg.token && cfg.server === sess.server && !extra.replaces_token) { extra = Object.assign({ replaces_token: cfg.token }, extra); }
-      var d = await C.phoneComplete(sess.server, sess.id, sess.secret, extra);
-      if (d.totp_required) {
-        // the half-login challenge for "Lost your authenticator?" (memory only; a reload asks complete again and gets a fresh one)
-        challenge = typeof d.challenge === "string" ? d.challenge : null;
-        $("lost-sent").hidden = true;
-        dispatch({ type: "totpRequired", emailRecovery: !!d.email_recovery }); return;
-      }
-      await forget(); dispatch({ type: "completed" });
+      if (!(await C.requestAccess(server))) { dispatch({ type: "failed", message: "Access to the server was not granted." }); return; }
+      await C.oauthSignIn(server, { label: label(), onAuthorized: function () { dispatch({ type: "authorized" }); } });
+      dispatch({ type: "completed" });
       setTimeout(closeTab, 2500);
-    } catch (e) {
-      if (S.phase === "code" && e && e.status === 401) { dispatch({ type: "codeRejected", message: e.message }); return; }
-      await forget(); run++;
-      dispatch({ type: "failed", reason: e && e.status === 410 ? "expired" : "unknown", message: e && e.status !== 410 ? e.message : undefined });
-    } finally { saving = false; }
-  }
-
-  async function cancel() {
-    var s = sess; run++; dispatch({ type: "cancel" });
-    await forget();
-    if (s) { try { await C.phoneCancel(s.server, s.id, s.secret); } catch (e) { /* the request expires on its own */ } }
-  }
-
-  async function resend() {
-    if (!M.canResend(S) || !sess) { return; }
-    try { var d = await C.phoneResend(sess.server, sess.id, sess.secret); dispatch({ type: "resendOk", resend_in: d.resend_in }); }
-    catch (e) { dispatch({ type: "resendOk", resend_in: e && e.retryAfter ? e.retryAfter : M.RESEND_COOLDOWN }); }
+    } catch (e) { dispatch({ type: "failed", message: e && e.message ? e.message : M.MESSAGES.unknown }); }
   }
 
   function closeTab() { try { api.tabs.getCurrent(function (t) { if (t && t.id != null) { api.tabs.remove(t.id); } else { window.close(); } }); } catch (e) { window.close(); } }
 
-  $("view-form").onsubmit = function (e) { e.preventDefault(); submit(); };
-  $("view-code").onsubmit = function (e) {
-    e.preventDefault();
-    var v = $("code").value.trim();
-    if (!v) { dispatch({ type: "codeRejected", message: "Enter the code." }); return; }
-    finish($("use-recovery").checked ? { recovery_code: v } : { code: v });
-  };
-  $("use-recovery").onchange = render;
-  $("lost-send").onclick = emailRecovery;
-  $("cancel").onclick = cancel; $("code-cancel").onclick = cancel; $("resend").onclick = resend;
-  $("restart").onclick = function () { dispatch({ type: "reset" }); };
+  $("view-form").onsubmit = function (e) { e.preventDefault(); signIn(); };
+  $("server").addEventListener("input", function () { dispatch({ type: "edit", server: $("server").value }); });
   $("close").onclick = closeTab;
 
   async function boot() {
     var cfg = await C.load();
-    $("server").value = cfg.server || "";
-    render();
-    var saved = await C.sessionGet("phoneSignin"), left = saved ? Math.ceil((saved.expiresAt - Date.now()) / 1000) : 0;
-    if (saved && left > 0) {
-      sess = saved; $("server").value = saved.server;
-      dispatch({ type: "resume", number: saved.number, remaining: left, resend_in: 0 });
-      poll();
-    } else if (saved) { await forget(); }
+    S = M.initial(cfg); render();       // the last server, remembered after sign out, prefills the field
+    // keys left by abandoned sign-ins (older than 10 minutes, so another tab's sign-in in progress keeps its key)
+    try { await KS.prune([cfg.thumbprint], 600000); } catch (e) { /* no key storage */ }
   }
   boot();
 })();

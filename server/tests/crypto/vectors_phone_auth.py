@@ -85,7 +85,7 @@ def _decision(decision, number, uv, ts, state=STATE, reason=None) -> str:
 def contract() -> dict:
     p = f"/api/v1/auth/phone/{RID}"
     pub = {"Content-Type": "application/json", "X-Login-Secret": C_POLL}
-    view = {"account_id": ACCOUNT_ID, "client": "extension", "exp": TS + 120, "label": C_LABEL, "m": C_SIM, "n": NUMBER,
+    view = {"account_id": ACCOUNT_ID, "client": "web", "exp": TS + 120, "label": None, "m": C_SIM, "n": NUMBER,
             "request_id": RID, "requester": {"ip": C_IP, "ua": C_LABEL}, "server": SERVER_URL, "st": STATE,
             "status": "pending", "ts": TS}
     dpath = f"/api/v1/device/auth/{RID}/decision"
@@ -94,8 +94,10 @@ def contract() -> dict:
                   "secret, number and state to `fixed`, sets the clock to `now` (+ the offsets given) and replaces "
                   "`account_id` with the real account id; everything else is compared byte for byte / by JSON equality. "
                   "Android builds the `device.decision.*.body` strings from `device.view.response.body` and parses the "
-                  "views and answers; the extension shapes the `start`/`status`/`resend`/`cancel`/`complete`/"
-                  "`email_recovery`/`revoke_current` requests and parses their answers. A suspended account (3 refusals "
+                  "views and answers; the web login page shapes the `start`/`status`/`resend`/`cancel`/`complete`/"
+                  "`email_recovery` requests (with the binding cookie `start` sets) and parses their answers. The browser "
+                  "extension does not use this flow (its token comes only from OAuth, docs/api.md#extension-oauth; "
+                  "`client=extension` is `422 bad_client`). A suspended account (3 refusals "
                   "in an hour) is answered exactly like a phantom: start 200, status pending until it expires; there is "
                   "no `suspended` status."),
         "now": TS,
@@ -107,12 +109,14 @@ def contract() -> dict:
                     "response": {"status": 200, "body": {"google": False, "password": True, "phone": True}},
                     "disabled": {"status": 200, "body": {"google": False, "password": True, "phone": False}}},
         "start": {"request": {"method": "POST", "path": "/api/v1/auth/phone/start", "headers": {"Content-Type": "application/json"},
-                              "body": {"client": "extension", "identifier": "alice@example.com", "label": C_LABEL}},
+                              "body": {"client": "web", "identifier": "alice@example.com"}},
                   "response": {"status": 200, "body": {"expires_in": 120, "number_to_match": NUMBER, "poll_interval_ms": 2000,
                                                        "poll_secret": C_POLL, "request_id": RID}},
                   "disabled": {"status": 404, "body": {"error": "phone_signin_disabled"}},
-                  "invalid_identifier": {"body": {"client": "extension", "identifier": "nobody", "label": C_LABEL},
-                                         "response": {"status": 422, "body": {"error": "invalid_identifier"}}}},
+                  "invalid_identifier": {"body": {"client": "web", "identifier": "nobody"},
+                                         "response": {"status": 422, "body": {"error": "invalid_identifier"}}},
+                  "extension_refused": {"body": {"client": "extension", "identifier": "alice@example.com"},
+                                        "response": {"status": 422, "body": {"error": "bad_client"}}}},
         "status": {"request": {"method": "GET", "path": f"{p}/status", "headers": {"X-Login-Secret": C_POLL}},
                    "statuses": ["pending", "approved", "awaiting_code", "denied", "expired", "cancelled", "superseded",
                                 "completed"],
@@ -133,21 +137,17 @@ def contract() -> dict:
         "cancel": {"request": {"method": "POST", "path": f"{p}/cancel", "headers": pub, "body": {}},
                    "response": {"status": 200, "body": {"ok": True}}},
         "complete": {"request": {"method": "POST", "path": f"{p}/complete", "headers": pub},
-                     "bodies": {"first": {}, "replaces": {"replaces_token": "<the stored token>"},
-                                "code": {"code": "<6 digits>"}, "recovery": {"recovery_code": "<recovery code>"}},
-                     "token": {"status": 200, "keys": ["label", "scopes", "token", "token_id"], "scopes": ["read", "send"],
-                               "label": f"Browser extension ({C_LABEL})", "token_prefix": "smsgw_"},
+                     "bodies": {"first": {}, "code": {"code": "<6 digits>"}, "recovery": {"recovery_code": "<recovery code>"}},
+                     "session": {"status": 200, "keys": ["account", "csrf_token"]},
                      "totp": {"status": 200, "keys": ["challenge", "email_recovery", "totp_required"],
                               "totp_required": True, "email_recovery": False},
                      "wrong_code": {"status": 401, "body": {"error": "invalid credentials"}},
                      "not_approved": {"status": 409, "body": {"error": "not_approved"}},
+                     "binding_mismatch": {"status": 403, "body": {"error": "binding_mismatch"}},
                      "expired": {"status": 410, "body": {"error": "expired"}}},
         "email_recovery": {"request": {"method": "POST", "path": "/api/v1/auth/login/totp/email-recovery",
                                        "headers": {"Content-Type": "application/json"}, "body_keys": ["challenge"]},
                            "response": {"status": 202, "keys": ["message", "ok"]}},
-        "revoke_current": {"request": {"method": "DELETE", "path": "/api/v1/tokens/current",
-                                       "headers": {"Authorization": "Bearer <token>"}},
-                           "response": {"status": 200, "body": {"ok": True}}, "again": {"status": 401}},
         "device": {
             "pending": {"request": {"method": "GET", "path": "/api/v1/device/auth/pending"},
                         "response": {"status": 200, "body": {"requests": [view]}},
@@ -236,18 +236,16 @@ def build() -> dict:
             "notes": "key = HKDF-SHA256(ikm=master_key, salt=none, info='smsgw|login-bidx', L=32); bidx = HMAC-SHA256(key, e164) hex",
         },
         "samples": {
-            "start_request": {"identifier": "alice@example.com", "client": "extension", "label": "Firefox on Linux"},
+            "start_request": {"identifier": "alice@example.com", "client": "web"},
             "start_response": {"request_id": RID, "number_to_match": NUMBER, "expires_in": 120,
                                "poll_secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E", "poll_interval_ms": 2000},
             "status_response": {"status": "pending", "expires_in": 107, "resend_in": 17},
-            "device_view": {"request_id": RID, "status": "pending", "client": "extension", "label": "Firefox on Linux",
+            "device_view": {"request_id": RID, "status": "pending", "client": "web", "label": None,
                             "requester": {"ip": "203.0.113.7", "ua": "Firefox on Linux"}, "ts": TS, "exp": TS + 120,
                             "account_id": ACCOUNT_ID, "n": NUMBER, "st": STATE, "m": MOBILE, "server": SERVER_URL},
             "decision_response": {"status": "approved"},
             "complete_web_response": {"account": {"id": ACCOUNT_ID, "username": "alice", "role": "user", "status": "active",
                                                   "created_ts": 1000}, "csrf_token": "<csrf>"},
-            "complete_extension_response": {"token": "smsgw_<shown once>", "token_id": "<id>", "scopes": ["read", "send"],
-                                            "label": "Browser extension (Firefox on Linux)"},
             "complete_totp_response": {"totp_required": True, "email_recovery": False, "challenge": "<half-login challenge>"},
         },
     }

@@ -15,7 +15,7 @@ this file (and if a heading names a route that no longer exists). Keep the headi
 
 Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | [Messages](#messages) | [Devices](#devices) | [Contacts](#contacts) |
 [Webhooks](#webhooks) | [API tokens](#api-tokens) | [Account security](#account-security) | [Admin](#admin) |
-[Phone sign-in](#phone-sign-in) | [Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) |
+[Phone sign-in](#phone-sign-in) | [Extension OAuth](#extension-oauth) | [Device protocol](#device-protocol) | [Doorbell](#doorbell-fcm-push) |
 [Webhook format](#webhook-format-and-verification)
 
 ## Conventions
@@ -42,6 +42,7 @@ Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | 
 | **public** | none | none |
 | **session** | cookie set by `POST /api/v1/auth/login` (HttpOnly, SameSite=Lax, Secure when `PUBLIC_URL` is https, 7 days; revocable, see below) | `X-CSRF-Token` header on every POST/PUT/PATCH/DELETE |
 | **token** | `Authorization: Bearer smsgw_...` (an [API token](#api-tokens)) | not needed |
+| **extension token** | a token of kind `extension` (from [Extension OAuth](#extension-oauth) only): Bearer **plus** the [key proof](#key-bound-tokens) headers; only the [allow-listed routes](#extension-token-allow-list) | not needed |
 | **device** | signed request, see [Device protocol](#device-protocol) | not applicable |
 | **link token** | one-time token in the JSON body (from an emailed link) | not needed (the token is the credential) |
 
@@ -447,7 +448,8 @@ defaults and never has none while a promotable device exists. Re-pairing the sam
 ### `GET /api/v1/events`
 
 Server-Sent Events stream of changes for the signed-in user (Task 48). **session or token** (scope `read`; a device-bound
-token only receives events of its device; a token without `read` gets `403`). Administrators get `403
+token only receives events of its device; a token without `read` gets `403`; an extension token receives only the contacts
+events, see [Extension-token streams](#extension-token-streams)). Administrators get `403
 admin_cannot_use_user_features` (there are no admin events). Anonymous: `401`.
 
 Response `200`, `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-store, no-transform`,
@@ -489,6 +491,19 @@ disconnected), and on server shutdown. Every open and close is logged at INFO (`
 ua=<browser family> resumed=yes|no ...`, `live stream closed: ... duration=<s> events=<n>
 reason=client_disconnect|server_cap|account_blocked|token_revoked|shutdown`).
 Events are in-process only (see *Live updates* in docs/self-hosting.md for proxies and multi-process deployments).
+
+#### Extension-token streams
+
+An [extension token](#extension-token-allow-list) may open this stream (the key proof is checked at connect like on any request,
+over the request target as sent, including `?last_event_id=`; `EventSource` cannot send headers, so the extension reads it with
+`fetch` and a `ReadableStream`). Such a stream receives **only** `contacts.synced` and `contacts.changed`: the filter is applied
+by the server where the stream subscribes (replayed events) and where events are dispatched to it (live events), so no other
+event type (`message.*`, `job.*`, `device.*`, `conversation.*`, `pairing.*`, or any type added later) ever reaches it, whatever is
+published. Its framing differs in two ways so that nothing else appears on the wire: the greeting and the keepalive are comments
+only (no `ping` event), and when a `resync` would be due it is sent as `contacts.changed` `{"reason":"resync"}` (re-read the
+contacts conditionally with `If-None-Match`; only `{"reason":"forgotten"}` means the cached copy must be wiped). The same caps
+(per account, per IP, server), the 15 s re-check (a revoked token or an inactive account ends the stream), `SSE_MAX_STREAM_S` and
+the open/close log lines (`via=extension`) apply. Tests: `server/tests/oauth/test_extension_events.py`.
 
 ## Contacts
 
@@ -546,7 +561,8 @@ sent), `web_only` (not written to any phone). `id` is an opaque server id. Only 
 `include_invalid=1` (then each number also has `"valid": bool`); contacts left without a number are omitted.
 Pages are sorted by name (case- and accent-insensitive, then id); the cursor is a keyset on that order, so it never repeats a
 contact and never skips one that still exists. Every response carries `Cache-Control: no-store` and an `ETag` (a hash of the
-response body); `If-None-Match` with it gets `304`. With `q` (max 100 chars) the server searches instead and returns at most 50
+response body); `If-None-Match` with it gets `304` (also through an [extension token](#key-bound-tokens): the header is not
+part of the signing string, the proof is still required). With `q` (max 100 chars) the server searches instead and returns at most 50
 contacts (no cursor), best first: every query word a prefix of a name word, then the query inside the name, then the query's
 digits inside a number (a leading national `0` is ignored); case- and accent-insensitive. `404 not_found` (a device that is
 not yours), `400` (`bad_cursor`, bad `limit`, empty `q`).
@@ -610,7 +626,9 @@ is recorded). The phone's **next completed snapshot is the truth**: applied chan
 
 Ask the phone to upload its contacts (FCM doorbell type `contacts`). **session or token** (scope `send`). `202 {"status":"ringing"}`;
 `409 device_not_pushable`, `502 push_failed`, `503 push_unavailable` (FCM not configured), `404 not_found`,
-`429 rate_limited` (6 per hour per device). The phone uploads only if its owner enabled Contacts sync.
+`429 rate_limited` (6 per hour per device). The phone uploads only if its owner enabled Contacts sync. The server also rings
+this doorbell by itself when a phone's last completed sync is older than `CONTACTS_REFRESH_S` (default 6 h, `0` = off; at
+most once per interval per phone, none while a ring is outstanding; a successful ring here counts as one; docs/contacts.md).
 
 ### `DELETE /api/v1/devices/{device_id}/contacts`
 
@@ -669,17 +687,25 @@ Rate limit 10 per minute per account (`429 rate_limited`).
 
 ## API tokens
 
-Tokens are for scripts and integrations. Scopes: `send`, `read`. A token may be bound to one device.
+Tokens are for scripts and integrations. Scopes: `send`, `read`. A token may be bound to one device. Every token has a `kind`:
+`api` (created here, unrestricted within its scopes) or `extension` (created only by the browser extension's
+[OAuth sign-in](#extension-oauth): key-bound and limited to the [extension allow-list](#extension-token-allow-list)). The web
+page (Account > API tokens) has two tabs, **API tokens** and **Extension tokens** (revoke only, "Tied to a browser" badge);
+revoked tokens are not listed there.
 
 ### `POST /api/v1/tokens`
 
-**session** only. Body `{"label": "<=100 chars", "scopes": ["send","read"], "device_id": null}`.
-`201 {"id","label","scopes","device_id","revoked","created_ts","token":"smsgw_..."}`; the token is **shown only here**.
-`422 bad_label | bad_request | invalid` (unknown scope, device not yours).
+**session** only. Body `{"label": "<=100 chars", "scopes": ["send","read"], "device_id": null}`. Always mints `kind` `api`
+(`"kind"` other than `"api"` in the body is `422 bad_kind`).
+`201 {"id","label","scopes","device_id","revoked","created_ts","kind":"api","bound":false,"token":"smsgw_..."}`; the token is
+**shown only here**. `422 bad_label | bad_request | invalid | bad_kind` (unknown scope, device not yours).
 
 ### `GET /api/v1/tokens`
 
-**session** only. `200 {"tokens": [{id,label,scopes,device_id,revoked,created_ts}]}`.
+**session** only. Optional `?kind=api|extension` (anything else `422 bad_kind`).
+`200 {"tokens": [{id,label,scopes,device_id,revoked,created_ts,kind,bound,key_thumbprint?}]}`. `bound` is true for a key-bound
+(extension) token, which also carries `key_thumbprint` (base64url SHA-256 of its public key; the page shows the first 8
+characters). The public key itself is never returned.
 
 ### `DELETE /api/v1/tokens/{token_id}`
 
@@ -928,12 +954,12 @@ Phone-approved sign-in with number matching for **user** accounts (administrator
 (`phone_signin_enabled`, Settings > Authentication, step 6) **and** push messaging (FCM) is configured; otherwise every
 public route below answers `404 {"error":"phone_signin_disabled"}` (the status/complete routes `404`), and the device routes
 answer an empty list / `404`. Local username/password and Google sign-in are unchanged. Every endpoint is
-`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`. Its `contract` section lists the exact request and response bodies of every public and device route; it is replayed against the real app by `server/tests/phoneauth/test_contract.py` and checked by the Android `AuthContractTest` and `extension/tests/contract.test.js`.
+`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`. Its `contract` section lists the exact request and response bodies of every public and device route; it is replayed against the real app by `server/tests/phoneauth/test_contract.py` and checked by the Android `AuthContractTest`. Phone sign-in is for the **web** login page only: the browser extension signs in by [Extension OAuth](#extension-oauth), whose `/login` step may itself be a phone approval (the Phone tab).
 
 Flow: the browser `start`s with an email or mobile number and shows "Sign-in pending" with a 2-digit number. The account's
 phones that advertise the heartbeat capability `phone_auth` get an encrypted [`auth` doorbell](#the-auth-doorbell); the phone
 shows that number and two decoys, and posts a signed [decision](#post-apiv1deviceauthrequest_iddecision). The browser polls
-`status` every 2 s and calls `complete`, which creates the session (web) or an API token (extension), or first asks for
+`status` every 2 s and calls `complete`, which creates the session, or first asks for
 the TOTP code (an approval with `uv=false` on a two-factor account).
 
 **Identifier.** One string: containing `@` it is an email (matched case-insensitively against the account email);
@@ -972,8 +998,8 @@ correct code inside the code window is accepted however long ago the request sta
 
 ### `POST /api/v1/auth/phone/start`
 
-**public**, no CSRF. Body `{"identifier", "client": "web"|"extension", "label"?}`. `label` is for the extension only: 1-40
-characters from `[A-Za-z0-9 ._()-]` (shown on the phone); with `client=web` any label is `422 bad_label`.
+**public**, no CSRF. Body `{"identifier", "client": "web"}`. Any other `client` (including `extension`) is `422 bad_client`;
+any `label` is `422 bad_label`.
 `200 {"request_id": "<22 base64url>", "number_to_match": 10-99, "expires_in": 120, "poll_secret": "<43 base64url>",
 "poll_interval_ms": 2000}`, identical for phantoms (which get a random number too), plus the binding cookie for web.
 `404 phone_signin_disabled`, `409 setup_required`, `422 invalid_identifier | bad_client | bad_label`,
@@ -1001,12 +1027,9 @@ answer the same.
 
 **public** + `X-Login-Secret`; `Content-Type: application/json` is required (`415` otherwise: a cross-site form cannot send
 it, and a script needs a CORS preflight), and for web the binding cookie (`403 binding_mismatch`). Body (optional)
-`{"code"}` | `{"recovery_code"}` (the TOTP step), and for the extension `{"replaces_token"}`.
-- web: `200 {"account", "csrf_token"}` and the session cookie (as `POST /api/v1/auth/login`; the session records
+`{"code"}` | `{"recovery_code"}` (the TOTP step).
+- `200 {"account", "csrf_token"}` and the session cookie (as `POST /api/v1/auth/login`; the session records
   `amr=phone`); `recovery_codes_remaining` is added after a recovery code.
-- extension: `200 {"token": "smsgw_...", "token_id", "scopes": ["read","send"], "label": "Browser extension (<label>)"}`,
-  shown once and listed under [API tokens](#api-tokens). A valid `replaces_token` of the same account is revoked. At most
-  10 live extension tokens per account: the oldest is revoked (audited `token.revoke.cap`).
 - An approval with `uv=false` on an account with two-factor: `200 {"totp_required": true, "email_recovery": <SMTP
   configured>, "challenge"}` and the request becomes `awaiting_code` (5 min). Send `complete` again with the code. A wrong
   code is `401 {"error":"invalid credentials"}` and counts in the account's shared lockout. `challenge` is a normal
@@ -1016,8 +1039,9 @@ it, and a script needs a CORS preflight), and for web the binding cookie (`403 b
 
 ### `DELETE /api/v1/tokens/current`
 
-**token** (any scope; a session gets `401`, an administrator `403 admin_cannot_use_user_features`). Revokes the bearer token
-itself (the extension's Sign out). `200 {"ok": true}`.
+**token** or **extension token** (any scope; a session gets `401`, an administrator `403 admin_cannot_use_user_features`).
+Revokes the bearer token itself (the extension's Sign out; an extension token needs its key proof like every request).
+`200 {"ok": true}`.
 
 ### `GET /api/v1/device/auth/pending`
 
@@ -1027,7 +1051,7 @@ answered. Call it when the app opens or resumes (covers a missed notification).
 ### `GET /api/v1/device/auth/{request_id}`
 
 **device.** `200 <view>`, else `404` (not this account's request, not a target of it, or a phantom). The view is
-`{"request_id", "status", "client": "web"|"extension", "label", "requester": {"ip", "ua"}, "ts", "exp", "account_id", "n",
+`{"request_id", "status", "client": "web", "label": null, "requester": {"ip", "ua"}, "ts", "exp", "account_id", "n",
 "st", "m", "server"}`; `ua` is a family + OS summary ("Chrome on Linux"), `server` the `PUBLIC_URL`, and `st` is `null`
 unless the request is pending and this phone has not answered. Optional for the app: the decision is the authoritative check.
 
@@ -1079,6 +1103,112 @@ numbers are fine. The same answer whoever holds it; the refusal is audited for t
 
 **session**, user. `{"password", "code"?|"recovery_code"?}`. Clears the number. `200` (as GET). Audited
 `account.mobile.clear`.
+
+## Extension OAuth
+
+The browser extension registers with the server by **OAuth 2.0 authorization code + PKCE** (RFC 7636, `S256` only; RFC 8252
+browser flow through `identity.launchWebAuthFlow`) and receives an **extension token**: kind `extension`, scopes `read` +
+`send` (or the requested subset), never `admin`, label `Browser extension (<label>)`, and **bound to a key pair the browser
+created** (non-extractable ECDSA P-256, like RFC 9449 DPoP). This is the only way an extension token is created. Design:
+`docs/superpowers/specs/2026-12-26-extension-oauth-design.md`. Test vectors (a published **test-only** key, PKCE pairs including
+RFC 7636 Appendix B, request -> signing string -> signature cases, redirect URI shapes): `docs/test-vectors-extension-oauth.json`,
+checked by `server/tests/oauth/test_vectors.py` and the extension tests.
+
+| Constant | Value |
+|---|---|
+| `client_id` | `smsgw-extension` (one public client, no secret) |
+| `redirect_uri` | `https://<32 chars a-p>.chromiumapp.org/<path>` (Chrome, Edge) or `https://<16-64 lowercase hex>.extensions.allizom.org/<path>` (Firefox); `<path>` is `[A-Za-z0-9_/-]*`, no query, fragment, port or user info, at most 255 characters |
+| PKCE | `code_challenge_method=S256` only; `code_verifier` 43-128 chars `[A-Za-z0-9._~-]`; `code_challenge = base64url(SHA-256(verifier))` |
+| Code | 32 random bytes base64url (43 chars), stored as SHA-256 only, single use, valid 60 s; rows are purged after a day |
+| Key | the 65-byte uncompressed P-256 point `04‖X‖Y` (`exportKey("raw")`), base64url without padding; `key_thumbprint = base64url(SHA-256(those 65 bytes))`; signatures are raw `r‖s` (64 bytes) base64url |
+| Skew | proof timestamps within ±300 s |
+| Cap | at most 10 live extension tokens per account (the oldest is revoked, audited `token.revoke.cap`) |
+
+### `GET /oauth/authorize`
+
+**web page, session.** Query `response_type=code`, `client_id`, `redirect_uri`, `state` (1-256 printable ASCII characters,
+echoed back), `code_challenge`, `code_challenge_method=S256`, `key_thumbprint` (43 chars), `scope` (optional, a space-separated
+subset of `read send`, default both), `label` (optional, 1-40 chars `[A-Za-z0-9 ._()-]`, shown on the consent page and used in
+the token label).
+- A bad `client_id` or `redirect_uri`: `400` error page (`invalid_client`), **never a redirect**.
+- Any other bad parameter: `302 <redirect_uri>?error=invalid_request&state=<state>` (without `state` when the state itself is
+  invalid).
+- Not signed in: `302 /login?next=<this URL, percent-encoded>`; the login page goes back there after any sign-in (password,
+  Google, TOTP, or a phone approval on the Phone tab).
+- An administrator: `403` page `admin_cannot_use_user_features`.
+- Otherwise the consent page ("Allow *Browser extension (label)* to send and read your messages? It is tied to this browser. You
+  can revoke it under Account > API tokens.") with **Allow** and **Deny**. It is a plain form (no script) carrying the session's
+  CSRF token and a server-signed (HMAC with a key derived from the master key), 5-minute, account-bound copy of the validated
+  request: nothing the browser could edit is trusted again. Headers: the app's strict CSP (`script-src 'self'`,
+  `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Cache-Control: no-store`.
+
+The login page's `next` is honoured only for a same-origin path (and query): it must start with a single `/`, contain only
+printable ASCII without spaces or backslashes and be at most 2048 characters; `//host`, `/\host`, `https://...`,
+`javascript:` and the like are ignored (the user lands on the normal home page).
+
+### `POST /oauth/authorize`
+
+**session** + the form's `csrf_token` field (`403` page otherwise; a signed-out browser gets a `401` page). Form fields
+`request` (the signed copy), `csrf_token`, `decision` = `allow` | `deny`. An edited, expired (5 min) or another account's
+`request` is a `400` page. Allow: `302 <redirect_uri>?code=<code>&state=<state>`; Deny (any other `decision`):
+`302 <redirect_uri>?error=access_denied&state=<state>`. 20 per minute per account (`429`). Audited `oauth.authorize` (account,
+label; never the code).
+
+### `POST /oauth/token`
+
+**public** (no session, no CSRF). JSON body
+`{"grant_type":"authorization_code","code","code_verifier","redirect_uri","client_id":"smsgw-extension","public_key"}` and the
+[proof headers](#key-bound-tokens) over `POST|/oauth/token|sha256hex(raw body)|<ts>` signed by the private key of `public_key`
+(proof of possession at redemption). In one transaction the server claims the code (exists, unexpired, unused: marked used
+atomically, even if a later check fails), then checks `redirect_uri` equals the authorize one exactly,
+`base64url(SHA-256(code_verifier)) == code_challenge` (constant time), `thumbprint(public_key) == key_thumbprint`, and that the
+proof verifies, is within ±300 s and not replayed; then it issues the token with that key.
+- `200 {"access_token":"smsgw_...","token_type":"key-bound","scope":"read send","token_id","label","key_thumbprint"}`,
+  `Cache-Control: no-store`. Audited `oauth.token.issue` and `token.bound` (token id, thumbprint prefix 8).
+- `400 {"error":"invalid_grant"}` for **every** code / verifier / redirect / key / proof mismatch (never saying which).
+  **Code reuse**: a second redemption of a used code revokes the token that code produced and answers `invalid_grant`
+  (RFC 6749 §10.5; audited `oauth.code.reuse`).
+- `400 invalid_request` (not a JSON object, a missing or non-string field), `400 unsupported_grant_type`,
+  `401 invalid_client` (wrong `client_id`), `429 rate_limited` (30 per minute per client IP, `Retry-After`).
+
+### Key-bound tokens
+
+A token with a key (every extension token) is accepted **only** with `Authorization: Bearer <token>` and
+
+- `X-Key-Timestamp: <unix seconds>`
+- `X-Key-Signature: <base64url raw r‖s>` over `METHOD|<path>[?<query>]|sha256hex(body)|<ts>`
+
+`<path>[?<query>]` is the request target **exactly as sent on the wire, still percent-encoded** (what `fetch` sends:
+`/api/v1/messages?conversation=%2B61412345678`), without a trailing bare `?`. The server reads it from `REQUEST_URI` /
+`RAW_URI` (waitress, gunicorn); behind a server that gives no raw target it accepts the decoded path re-encoded the way
+`encodeURIComponent` encodes it. The body is the raw bytes; an empty body hashes as SHA-256 of nothing
+(`e3b0c442...b855`). Failures, checked only **after** the bearer matched a live token (so they reveal nothing without one):
+`401 {"error":"key_proof_required"}` (a proof header missing), `401 {"error":"key_proof_invalid"}` (bad or malformed
+signature, wrong key, or an exact repeat of a signature already accepted inside the window), `401 {"error":"key_proof_skew"}`
+(timestamp outside ±300 s). A token of kind `extension` without a key never authenticates (`401 authentication required`).
+A key-bound token is never a session, cannot be unbound or re-bound, and `DELETE /api/v1/tokens/current` needs the proof too.
+
+### Extension token allow-list
+
+Deny by default, enforced in one place (the token check every request passes, before any route runs). An extension token may
+call exactly:
+
+| Method + route | Why |
+|---|---|
+| `POST /api/v1/messages` | send an SMS, **text only** (a body with `attachments` is refused) |
+| `GET /api/v1/messages`, `GET /api/v1/messages/{job_id}` | read a conversation, check a job |
+| `GET /api/v1/conversations` | the messages list |
+| `GET /api/v1/contacts` (with `q`, `cursor`, `limit`) | read-only: names for numbers, recipient suggestions |
+| `GET /api/v1/devices` | the device / SIM choice when sending |
+| `DELETE /api/v1/tokens/current` | sign out |
+| `GET /api/v1/events` | live contacts updates: **only** `contacts.synced` and `contacts.changed` (see [the extension stream](#extension-token-streams)) |
+
+Everything else (every other `/api/v1` route, the web pages, `/oauth/*`, `/healthz`) answers
+`403 {"error":"extension_token_route_not_allowed"}`. When the request carries an `Origin` header whose scheme is not
+`chrome-extension://` or `moz-extension://` (a web page's script), it is `403 {"error":"extension_token_origin"}`; a missing
+`Origin` is not refused. That check is defence in depth, not a security boundary (a non-browser client sets or omits any header):
+the key binding is what stops a copied token. `server/tests/oauth/test_extension_allowlist.py` walks every registered `/api/v1`
+route and method and fails unless the allowed set is exactly this table.
 
 ## Device protocol
 
@@ -1489,7 +1619,7 @@ travels through Google.
   IV never seals two different plaintexts. Clients must not rely on its value.
   `send`: pull jobs (`push_id` is the job id). `sync`: upload unsynced messages. `ping`: send a heartbeat now
   (probe). `contacts`: upload the contacts snapshot with `POST /api/v1/device/contacts` (only if the user enabled
-  Contacts sync; `push_id` is a random id). `contacts_apply`: fetch and apply the contact changes made in the web app
+  Contacts sync; `push_id` is a random id; also rung periodically by the server, `CONTACTS_REFRESH_S`). `contacts_apply`: fetch and apply the contact changes made in the web app
   (`GET /api/v1/device/contacts/changes`, then report with `POST .../changes/result`; `push_id` is a random id). `unpair`: the owner removed this phone from the server; wipe the local
   pairing (no server call is needed or possible: the row is gone). `auth`: a [phone sign-in](#phone-sign-in) request; it
   also carries `rid`, `ts`, `aid`, `n`, `st`, `exp`, `m` (see [The `auth` doorbell](#the-auth-doorbell)). `auth_resolved`

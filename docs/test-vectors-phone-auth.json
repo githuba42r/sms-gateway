@@ -1,6 +1,6 @@
 {
   "contract": {
-    "about": "Exact wire shapes of phone sign-in (spec \u00a73.1, \u00a73.2). The server test pins the random request id, poll secret, number and state to `fixed`, sets the clock to `now` (+ the offsets given) and replaces `account_id` with the real account id; everything else is compared byte for byte / by JSON equality. Android builds the `device.decision.*.body` strings from `device.view.response.body` and parses the views and answers; the extension shapes the `start`/`status`/`resend`/`cancel`/`complete`/`email_recovery`/`revoke_current` requests and parses their answers. A suspended account (3 refusals in an hour) is answered exactly like a phantom: start 200, status pending until it expires; there is no `suspended` status.",
+    "about": "Exact wire shapes of phone sign-in (spec \u00a73.1, \u00a73.2). The server test pins the random request id, poll secret, number and state to `fixed`, sets the clock to `now` (+ the offsets given) and replaces `account_id` with the real account id; everything else is compared byte for byte / by JSON equality. Android builds the `device.decision.*.body` strings from `device.view.response.body` and parses the views and answers; the web login page shapes the `start`/`status`/`resend`/`cancel`/`complete`/`email_recovery` requests (with the binding cookie `start` sets) and parses their answers. The browser extension does not use this flow (its token comes only from OAuth, docs/api.md#extension-oauth; `client=extension` is `422 bad_client`). A suspended account (3 refusals in an hour) is answered exactly like a phantom: start 200, status pending until it expires; there is no `suspended` status.",
     "account_id": "0123456789abcdef0123456789abcdef",
     "cancel": {
       "request": {
@@ -20,6 +20,12 @@
       }
     },
     "complete": {
+      "binding_mismatch": {
+        "body": {
+          "error": "binding_mismatch"
+        },
+        "status": 403
+      },
       "bodies": {
         "code": {
           "code": "<6 digits>"
@@ -27,9 +33,6 @@
         "first": {},
         "recovery": {
           "recovery_code": "<recovery code>"
-        },
-        "replaces": {
-          "replaces_token": "<the stored token>"
         }
       },
       "expired": {
@@ -52,20 +55,12 @@
         "method": "POST",
         "path": "/api/v1/auth/phone/R2xvd2luZ1JlcXVlc3QwMQ/complete"
       },
-      "token": {
+      "session": {
         "keys": [
-          "label",
-          "scopes",
-          "token",
-          "token_id"
+          "account",
+          "csrf_token"
         ],
-        "label": "Browser extension (Firefox on Linux)",
-        "scopes": [
-          "read",
-          "send"
-        ],
-        "status": 200,
-        "token_prefix": "smsgw_"
+        "status": 200
       },
       "totp": {
         "email_recovery": false,
@@ -219,9 +214,9 @@
             "requests": [
               {
                 "account_id": "0123456789abcdef0123456789abcdef",
-                "client": "extension",
+                "client": "web",
                 "exp": 1767225720,
-                "label": "Firefox on Linux",
+                "label": null,
                 "m": "+61400000009",
                 "n": 47,
                 "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
@@ -258,9 +253,9 @@
         "response": {
           "body": {
             "account_id": "0123456789abcdef0123456789abcdef",
-            "client": "extension",
+            "client": "web",
             "exp": 1767225720,
-            "label": "Firefox on Linux",
+            "label": null,
             "m": "+61400000009",
             "n": 47,
             "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
@@ -354,24 +349,6 @@
         "status": 429
       }
     },
-    "revoke_current": {
-      "again": {
-        "status": 401
-      },
-      "request": {
-        "headers": {
-          "Authorization": "Bearer <token>"
-        },
-        "method": "DELETE",
-        "path": "/api/v1/tokens/current"
-      },
-      "response": {
-        "body": {
-          "ok": true
-        },
-        "status": 200
-      }
-    },
     "server": "https://sms.example.com",
     "start": {
       "disabled": {
@@ -380,11 +357,22 @@
         },
         "status": 404
       },
-      "invalid_identifier": {
+      "extension_refused": {
         "body": {
           "client": "extension",
-          "identifier": "nobody",
-          "label": "Firefox on Linux"
+          "identifier": "alice@example.com"
+        },
+        "response": {
+          "body": {
+            "error": "bad_client"
+          },
+          "status": 422
+        }
+      },
+      "invalid_identifier": {
+        "body": {
+          "client": "web",
+          "identifier": "nobody"
         },
         "response": {
           "body": {
@@ -395,9 +383,8 @@
       },
       "request": {
         "body": {
-          "client": "extension",
-          "identifier": "alice@example.com",
-          "label": "Firefox on Linux"
+          "client": "web",
+          "identifier": "alice@example.com"
         },
         "headers": {
           "Content-Type": "application/json"
@@ -595,15 +582,6 @@
   },
   "notes": "Phone sign-in contract. Doorbells: same sealing as docs/test-vectors.json (512-byte padded plaintext, IV = HMAC-SHA256(push_key, push_id)[:12], AES-256-GCM); plaintext JSON has sorted keys, compact separators. push_id is fresh per ring; challenge_key = base64(HMAC-SHA256(push_key, 'smsgw/doorbell/challenge_key/v1\\0' || push_id)[:16]) (the Task 66 helper). Decision: the standard device signature over METHOD|PATH|SHA256_HEX(body)|TIMESTAMP with the device key; the vector signature is deterministic (RFC 6979) so the file is reproducible, the app's randomised ECDSA signatures verify the same way.",
   "samples": {
-    "complete_extension_response": {
-      "label": "Browser extension (Firefox on Linux)",
-      "scopes": [
-        "read",
-        "send"
-      ],
-      "token": "smsgw_<shown once>",
-      "token_id": "<id>"
-    },
     "complete_totp_response": {
       "challenge": "<half-login challenge>",
       "email_recovery": false,
@@ -624,9 +602,9 @@
     },
     "device_view": {
       "account_id": "0123456789abcdef0123456789abcdef",
-      "client": "extension",
+      "client": "web",
       "exp": 1767225720,
-      "label": "Firefox on Linux",
+      "label": null,
       "m": "+61412345678",
       "n": 47,
       "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
@@ -640,9 +618,8 @@
       "ts": 1767225600
     },
     "start_request": {
-      "client": "extension",
-      "identifier": "alice@example.com",
-      "label": "Firefox on Linux"
+      "client": "web",
+      "identifier": "alice@example.com"
     },
     "start_response": {
       "expires_in": 120,

@@ -85,6 +85,9 @@ class Settings:
     mms_staged_ttl_s: int = 86400
     lease_mms_s: int = 600
     mms_send_rate_per_hour: int = 30
+    # §8.1 (extension-oauth spec): ring a phone's `contacts` doorbell when its last completed sync is older than this
+    # (seconds); 0 = never. At most once per interval per device, jittered (contactrefresh.py).
+    contacts_refresh_s: int = 21600
 
     def __post_init__(self):
         if self.sse_max_streams < 0 or self.sse_max_streams_per_account < 1:
@@ -100,6 +103,8 @@ class Settings:
                      "mms_send_rate_per_hour"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name.upper()} must be >= 1")
+        if self.contacts_refresh_s != 0 and self.contacts_refresh_s < CONTACTS_REFRESH_MIN_S:
+            raise ValueError(f"CONTACTS_REFRESH_S must be 0 (off) or at least {CONTACTS_REFRESH_MIN_S}")
         if self.waitress_threads < self.sse_max_streams + SSE_SPARE_THREADS:
             raise ValueError(f"WAITRESS_THREADS ({self.waitress_threads}) must be at least SSE_MAX_STREAMS "
                              f"({self.sse_max_streams}) + {SSE_SPARE_THREADS}: live-update streams each hold a "
@@ -108,6 +113,7 @@ class Settings:
 
 _SMTP_SECURITIES = ("starttls", "ssl", "none")
 SSE_SPARE_THREADS = 8
+CONTACTS_REFRESH_MIN_S = 600
 
 
 def load_settings(env: Mapping[str, str]) -> Settings:
@@ -166,4 +172,5 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         mms_staged_ttl_s=_int(env, "MMS_STAGED_TTL_S", 86400),
         lease_mms_s=_int(env, "LEASE_MMS_S", 600),
         mms_send_rate_per_hour=_int(env, "MMS_SEND_RATE_PER_HOUR", 30),
+        contacts_refresh_s=_int(env, "CONTACTS_REFRESH_S", 21600),
     )

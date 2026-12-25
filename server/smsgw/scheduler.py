@@ -1,4 +1,4 @@
-"""Background maintenance: doorbell retries, expiry, probe/offline sweeps, webhook delivery.
+"""Background maintenance: doorbell retries, expiry, probe/offline sweeps, webhook delivery, the periodic contacts refresh.
 
 Only one scheduler acts at a time across processes: a lease row in the settings table
 (``holder|expiry``, expiry a float) is taken with compare-and-set, TTL 45 s. The lease is renewed
@@ -21,6 +21,7 @@ LEASE_SAFETY_S = 10          # a step must finish this long before the lease wou
 TICK_S = 15
 PRUNE_EVERY_S = 3600
 MMS_SWEEP_EVERY_S = 600      # expired staged MMS uploads + orphan blobs (spec §3.1, §3.6)
+CONTACTS_REFRESH_EVERY_S = 60  # periodic contacts doorbell (contactrefresh.py; its own interval is CONTACTS_REFRESH_S)
 DOORBELL_BUDGET_S = 20
 DOORBELL_MAX_JOBS = 100
 ATTEMPT_ALLOWANCE_S = 15     # one webhook attempt may overrun the batch budget by this much
@@ -42,8 +43,10 @@ class LeaseLost(Exception):
 
 class Scheduler:
     def __init__(self, jobs, devices, webhooks, settings_repo, clock: Callable[[], float] = time.time,
-                 *, holder: Optional[str] = None, mail=None, housekeeping=None, mms=None, phoneauth=None):
+                 *, holder: Optional[str] = None, mail=None, housekeeping=None, mms=None, phoneauth=None,
+                 contacts_refresh=None):
         self._jobs, self._devices, self._hooks = jobs, devices, webhooks
+        self._refresh, self._last_refresh = contacts_refresh, None
         self._phoneauth = phoneauth
         self._mail, self._housekeeping = mail, housekeeping
         self._mms, self._last_mms_sweep = mms, None
@@ -106,6 +109,10 @@ class Scheduler:
             step("webhooks", lambda: self._deliver(cur))
             if self._mail is not None:
                 step("outbox", lambda: self._send_outbox(cur))
+            if (self._refresh is not None and self._refresh.enabled
+                    and (self._last_refresh is None or cur() - self._last_refresh >= CONTACTS_REFRESH_EVERY_S)):
+                self._last_refresh = cur()
+                step("contacts_refresh", lambda: self._refresh.run(cur()))
             if self._mms is not None and (self._last_mms_sweep is None
                                           or cur() - self._last_mms_sweep >= MMS_SWEEP_EVERY_S):
                 self._last_mms_sweep = cur()

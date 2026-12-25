@@ -1,12 +1,13 @@
 """Phone-approved sign-in with number matching (docs/superpowers/specs/2026-12-25-phone-auth-design.md).
 
-A browser (or the browser extension's sign-in tab) starts a request with an email or mobile number. The identifier must
+A browser (the web login page) starts a request with an email or mobile number. The identifier must
 resolve to exactly one active local user account with at least one *ringable* phone (D3); every other case stores a
 *phantom* request that answers exactly like a real one and can only expire (D6). The registered phones get an encrypted
 ``auth`` doorbell (on a background executor, never inside the HTTP request) carrying the request, the correct number and a
 single-use per-device ``state``; the phone shows three numbers and posts a signed decision. The first decision wins (CAS),
 the other phones get ``auth_resolved``. The browser polls ``status`` with its poll secret and finally calls ``complete``,
-which creates the session (web) or an API token (extension), or asks for the TOTP code first (approval with ``uv=false``).
+which creates the session, or asks for the TOTP code first (approval with ``uv=false``). The browser extension never uses this
+flow directly: its token comes only from OAuth (``smsgw/oauth.py``), whose /login step may itself be a phone approval.
 
 Logging rule: request ids are truncated to 8 characters; the identifier, number, state, mobile, IP, user agent and tokens
 are never logged. The audit log holds metadata only.
@@ -45,10 +46,8 @@ MAX_TARGETS = 5                  # D3
 MAX_PENDING = 500                # D10, server-wide
 PURGE_AFTER_S = 86400            # §2.5
 DECISION_SKEW_S = 300            # §3.2 step 5
-MAX_EXTENSION_TOKENS = 10        # §3.1
 POLL_INTERVAL_MS = 2000
 CAP = "phone_auth"               # heartbeat capability: "Approve sign-ins on this phone" is on
-EXTENSION_LABEL = "Browser extension"
 LABEL_RE = re.compile(r"^[A-Za-z0-9 ._()-]{1,40}$")
 _B64URL = re.compile(r"^[A-Za-z0-9_-]+$")
 TERMINAL = ("completed", "denied", "expired", "cancelled", "superseded")
@@ -69,7 +68,7 @@ class Identifier:
 
 @dataclass(frozen=True)
 class Completion:
-    kind: str                         # session | token | totp
+    kind: str                         # session | totp
     account: Optional[Account] = None
     body: Optional[dict] = None
 
@@ -405,30 +404,8 @@ class PhoneAuthService:
                 remaining = res.remaining
         self._audit.record(acct.id, "auth.phone.complete", "login_request", rid[:8], f"client={req.client}")
         log.info("phoneauth: rid=%s completed client=%s", rid[:8], req.client)
-        if req.client == "extension":
-            out = self._issue_extension_token(acct, req, body.get("replaces_token"))
-            return Completion("token", acct, out)
         extra = {"recovery_codes_remaining": remaining} if remaining is not None else {}
         return Completion("session", acct, extra)
-
-    def _issue_extension_token(self, acct: Account, req: LoginRequest, replaces: Any) -> dict:
-        label = f"{EXTENSION_LABEL} ({req.label})" if req.label else EXTENSION_LABEL
-        raw, row = self._tokens.issue_token_ex(acct.id, {"send", "read"}, None, label)
-        if isinstance(replaces, str) and replaces:
-            old = self._tokens.verify_token(replaces)
-            if old is not None and old.account_id == acct.id and old.id != row.id:
-                self._r.tokens.revoke(old.id)
-                self._audit.record(acct.id, "token.revoke.replaced", "token", old.id)
-        live = sorted((t for t in self._r.tokens.list_for_account(acct.id)
-                       if not t.revoked and (t.label or "").startswith(EXTENSION_LABEL)),
-                      key=lambda t: (t.created_ts, t.id != row.id))
-        while len(live) > MAX_EXTENSION_TOKENS:
-            old = live.pop(0)
-            if old.id == row.id:
-                continue
-            self._r.tokens.revoke(old.id)
-            self._audit.record(acct.id, "token.revoke.cap", "token", old.id)
-        return {"token": raw, "token_id": row.id, "scopes": sorted(row.scopes), "label": label}
 
     # ---- device side (§3.2) ----
     def _target_for(self, device: Device, rid: str) -> tuple[LoginRequest, LoginTarget]:
