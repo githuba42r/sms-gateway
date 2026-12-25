@@ -157,7 +157,12 @@ jobs:
           set -euo pipefail
           src=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           [ -n "$src" ] || { echo "::error::No APK produced"; exit 1; }
-          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose "$src"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose "$src"
+          # The signer certificate must be the one in the keystore secret, never the debug key: show its fingerprint with the release.
+          cert=$("$APKSIGNER" verify --print-certs "$src" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          case "$("$APKSIGNER" verify --print-certs "$src")" in *"Android Debug"*) echo "::error::APK is signed with the debug key"; exit 1 ;; esac
+          echo "- APK signing certificate SHA-256: \`$cert\`" >>"$GITHUB_STEP_SUMMARY"
           mkdir -p dist
           cp "$src" "dist/sms-gateway-${VERSION}-${VERSION_CODE}.apk"
           ls -l dist/

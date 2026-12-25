@@ -33,7 +33,7 @@ The host-side files are in `deploy/oracle/` (units, sudoers, nginx vhosts, env e
 
 | Name | Used by | Purpose |
 |---|---|---|
-| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | release | the release signing key; **back the keystore up**, losing it means users must uninstall to update |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | release | the release signing key, created by `scripts/create-android-keystore.sh --github --local` into `/home/philg/tank/Android/Keystores/SMS-Gateway` (`sms-gateway-release.jks` + `keystore.properties`, like the other projects). **Back the directory up**: losing it means users must uninstall to update. The release job refuses an APK signed with the debug key and prints the signing certificate's SHA-256 in its summary |
 | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | release (deploy) | forced-command key for the server deploy |
 | `WEBSITE_DEPLOY_HOST`, `_USER`, `_SSH_KEY`, `_KNOWN_HOSTS` | deploy-website | rrsync-restricted key for the static site |
 | `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN` | deploy-website (optional) | cache purge |
