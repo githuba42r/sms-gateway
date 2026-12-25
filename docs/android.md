@@ -87,10 +87,24 @@ pairing and a failed save keeps the old one.
   sending is refused (limits cannot be read).
 - Upgrade from older builds: the old files `gw_pairing` / `gw_limits` (shared default master key) are read once and copied into the
   new stores; the old file is deleted only after the copy is complete, and the old shared key is never deleted by the migration.
+- Release builds (Task 69): the corruption check recognises Tink's `InvalidProtocolBufferException` by class, and
+  `proguard-rules.pro` keeps that name (and every exception class name) through R8. Before this, R8 renamed it and a corrupted
+  keyset in a release build left the store "unavailable" forever instead of resetting it. A unit test pins the keep rule.
+- Nothing slow on the main thread (Task 69): the first open of the encrypted stores, pairing (key generation, signing, the store
+  write), unpairing and the work look-ups behind "Send heartbeat now", the MMS switch and pairing run in the background. The app
+  shows "Opening…" for a moment at start while the stores open.
 
 Why this changed: older builds used ONE shared master key for both stores and deleted it on any error. Resetting one store therefore
 made the other unreadable on the next cold start, which reset it and deleted the key again: after one corruption **every** app start
 (for example every `adb install -r`) unpaired the phone. See `.superpowers/sdd/2026-12-24-sms-gateway-phase1/task-40-report.md`.
+
+## The device key (StrongBox) and a phone that cannot make one
+
+The device key is an EC P-256 key in the Android Keystore, in StrongBox (Knox Vault on Samsung) when the phone has one (Android 9 and
+newer), otherwise in the TEE. A StrongBox that is absent, busy or fails falls back to the TEE. On Android 8.0/8.1 StrongBox is never
+asked for (the API does not exist there; asking crashed pairing before Task 69). Before the old pairing is wiped, a throwaway test
+key is made and deleted: if the Keystore cannot make keys at all, pairing fails with "Could not create the device key" and the old
+pairing is left exactly as it was.
 
 ## If registration succeeded but the phone could not save it
 
@@ -109,7 +123,8 @@ and deleting it; Tink's `AndroidKeysetManager` is the alternative. Nothing else 
 `./gradlew assembleRelease` and `./gradlew bundleRelease` run `checkReleaseHasNoDebugCode` (also part of `./gradlew check`), which
 fails the build if a release APK or AAB mentions the debug-only probes (`DebugDoorbellReceiver`, `DebugFcmProbe*`,
 `DebugHeartbeatReceiver`, `GwProbe`). R8 minification is enabled for release with keep rules in
-`android/app/proguard-rules.pro`.
+`android/app/proguard-rules.pro`. Release builds strip `Log.d` and `Log.v` calls (info, warning and error lines stay; none carries
+message content). Debug-only diagnostics such as `contact created account=<category>` are therefore visible in debug builds only.
 
 ## Navigation: main screen and settings pages (Task 44)
 
@@ -194,6 +209,10 @@ newer; if the menu item is missing, nothing is blocked.
 
 ### Unpair
 
+Unpair is refused while secure storage cannot be opened (the same "Secure storage on this phone is not available right now" message
+pairing uses, shown under the Unpair button): nothing is changed, so the phone never ends up with a saved pairing but no device key.
+The device key is deleted only once the pairing is gone. Try again in a minute.
+
 #### Hardware id: pairing again updates the same device (Task 47)
 
 At registration the phone sends `hardware_id` = SHA-256 (64 lowercase hex) of `"smsgw-hw-v1:" + ANDROID_ID`. The server uses it to
@@ -219,7 +238,8 @@ that sends neither keeps the text "Not shared with the phone by the server".
 #### The server removes the phone: unpair push and "device removed"
 
 * **Unpair push.** Removing a device in the web UI first rings a doorbell of type `unpair` (same sealing, `server_url` and de-dup
-  checks as any doorbell; another server's or an unauthenticated one is ignored). A valid one wipes the local pairing (pairing, job
+  checks as any doorbell; another server's or an unauthenticated one is ignored). It is accepted only with the push id the server
+  uses for it, `unpair-<random>` (Task 69): a ring under any other push id, such as a job id, never wipes the pairing. A valid one wipes the local pairing (pairing, job
   ledger, queued work, FCM token state; the sending limits are kept) and the unpaired screen says
   "This phone was removed from the server". A retry finds nothing paired and is ignored.
 * **Device gone.** One shared handler covers every signed call (heartbeat, job pull, report, FCM token update, and later the contacts
@@ -375,11 +395,18 @@ A request while a run is active appends exactly one follow-up. A run handles at 
 
 **How edits are applied** (`ContactsApplyRunner`, `ContactOpBuilder`, `AndroidContactsBook`; one atomic ContentProviderOperation batch
 per change):
-- **add**: a new raw contact in the **local, unsynced "Phone" account** (null account type and name), so a contact made in the web is
+- **add**: a new raw contact in the **local, unsynced "Phone" account** (inserted with null account type and name; Samsung's provider
+  or Android 15+ may store it under their local "Phone" account instead), so a contact made in the web is
   never pushed into your Google account. It gets the name, every number with its label (unknown labels become custom labels) and
   the note, plus a marker (`SOURCE_ID = a42r:<server client id>`) and automatic aggregation switched off for it, so it never merges
   with, and a later delete never takes, one of your own contacts. The answer carries `new_lookup_key`, the lookup key of the created
-  contact (the id the next snapshot uses).
+  contact (the id the next snapshot uses). The marker is matched whatever account the provider stored the contact under, so a replayed
+  add answers `applied` with the same key (or `failed` / `not_found` if you deleted that contact since) and never creates a second one.
+- **Exact key only (Task 69).** Android's own lookup may return a *different* contact for a stale key (it falls back to name and
+  raw-contact segments: a contact deleted and re-created with the same name, or merged with another). Before any update or delete the
+  phone re-reads the found contact's own key and requires it to equal the requested key exactly; otherwise nothing is touched and the
+  answer is `failed` / `stale_key` (the next snapshot gives the web page the current key). A delete by the `c<_ID>` fallback key
+  (a contact without a lookup key) is refused, `rejected` / `unstable_key`, because that id can pass to another contact.
 - **update**: the contact is found by its lookup key. Its name, **all** phone numbers and its note are replaced by the given values (an
   empty name or note removes the row); e-mail addresses, photos, addresses and everything else are left alone. Where the aggregate has
   several raw contacts, existing name and note rows are updated in place, and the new numbers go to the raw contact that holds the name.
@@ -397,10 +424,10 @@ with the rest of the contacts state; the shared device-removed handling is uncha
 since pairing), `Off: permission not granted`, `Off: also allow Contacts in the Setup page`, `allowed, none yet` or the last error code.
 Logs carry counts and codes only, never a name or number.
 
-**Caveats.** If Android's own aggregation had already merged something into the contact, deleting it by lookup key deletes every raw
-contact the key resolves to (that is the protocol's rule); contacts created by the app are protected from merging as above. A contact
-whose lookup key changed because the user merged or split it in the Contacts app is followed by Android's own lookup (the key is
-re-resolved), and one that cannot be found is `not_found`.
+**Caveats.** If Android's own aggregation had already merged something into the contact before the snapshot, deleting it by that
+lookup key deletes every raw contact the key names (that is the protocol's rule); contacts created by the app are protected from
+merging as above. A contact whose lookup key changed since the snapshot (merged or split in the Contacts app) is `stale_key`, not
+followed, and one that cannot be found is `not_found`.
 
 **Manual check on a phone (use a throwaway contact only).**
 1. Setup: allow Contacts and "Allow contact editing"; the row turns to done and "All set" is unchanged.
@@ -441,8 +468,10 @@ chats) is covered in its own section below ("MMS (picture messages)").
 **When secure storage is busy (Task 51).** Right after the first unlock (telephony then redelivers texts that arrived while the phone
 was locked) the Keystore is often busy and the encrypted pairing store cannot be read for a moment. The message is still kept: the
 non-secret paired device id is also stored in plain `gw_state` (written after every pairing, removed first on every wipe; an
-existing pairing gets it at the next app start), and the receiver uses it whenever the pairing store is unreadable. A readable store
-always wins, so "readable and not paired" still stores nothing. The upload itself waits until the store is readable again.
+existing pairing gets it at the next app start), and the receiver uses it whenever the pairing store is unreadable. Since Task 69
+the receiver also uses the copy while the encrypted store has not been opened yet in this process, so a cold start after unlock does
+not spend the broadcast's 10-second budget opening the Keystore. Once the store is open, a readable store always wins, so "readable and
+not paired" still stores nothing. The upload itself waits until the store is readable again.
 
 **Identical texts and multipart time (Task 51, decided).** The key contains the SMS timestamp, which has whole-second resolution.
 Two texts with the same body from the same sender on the same subscription in the same second therefore have the same key and are
@@ -598,9 +627,13 @@ platform's MMS service, which talks to the carrier. The result is `sent` (the ca
   the radio: it is reported `failed` with `interrupted_before_send`. From the moment the phone writes its durable "started" mark just
   before calling the platform, a restart means the message may or may not have left: the phone never sends it again and reports
   nothing, and the server turns the lapsed lease into `unknown`. A callback that still arrives later reports the real result. At most
-  one MMS is in flight at a time: the next one waits (up to two minutes) for the result of the previous one.
+  one MMS is in flight at a time: the next one waits (up to two minutes) for the result of the previous one. A send run hands at most
+  one MMS to the platform and then queues a fresh run for the next job (Android stops long expedited runs). If Android stops the run
+  while the pictures are still being fetched, the job is marked `failed` / `interrupted_before_send` at once and its files deleted
+  (Task 69; before, it stayed half-started until the process died and the server could show `unknown` for a message that never left).
 - *Files.* The encoded message is a short-lived file under the app's private `files/mms-out/`, shared with the platform through a
-  non-exported FileProvider that exposes only that folder, and deleted when the result arrives (a start-up sweep removes leftovers older
+  non-exported FileProvider that exposes only that folder; the read grant given to the phone packages is revoked and the file deleted
+  when the result arrives (a start-up sweep removes leftovers older
   than an hour).
 
 *Where it is stored on the phone.* The MMS outbox is a table (`mms_outbox`) in the same private database as the SMS outbox, with the same
