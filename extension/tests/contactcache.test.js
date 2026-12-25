@@ -321,8 +321,6 @@ test("a plain 401 (forget) and a key-mismatch drop wipe the cache", async () => 
 
 test("a new sign-in (same or another server) wipes the old cache before storing the token", async () => {
   const KS = await signedInWithCache();
-  const R = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
-  self.chrome.identity = { getRedirectURL: () => R, launchWebAuthFlow: async (d) => { const st = new URL(d.url).searchParams.get("state"); return R + "?code=c1&state=" + st; } };
   globalThis.fetch = async (url, init) => {
     if (url.endsWith("/oauth/token")) {
       const pk = JSON.parse(init.body).public_key, th = await KS.thumbprintOf(Buffer.from(pk.replace(/-/g, "+").replace(/_/g, "/"), "base64"));
@@ -330,7 +328,8 @@ test("a new sign-in (same or another server) wipes the old cache before storing 
     }
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   };
-  await C.oauthSignIn("https://other.example.com", { label: "x" });
+  const key = await KS.newKey();
+  await C.redeemPhoneCode("https://other.example.com", "c1", "v".repeat(43), key.thumbprint);
   assert.ok(!("contacts_cache" in local));
   assert.strictEqual(local.server, "https://other.example.com");
   assert.strictEqual(await KS.cacheKey(false), null);

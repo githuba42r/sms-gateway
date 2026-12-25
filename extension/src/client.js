@@ -1,12 +1,15 @@
 // Tiny API client shared by the popup, the options page and the sign-in tab. Settings live in extension storage only.
-// The extension signs in only with OAuth 2.0 + PKCE (docs/superpowers/specs/2026-12-26-extension-oauth-design.md), and every
-// token it holds is bound to a non-extractable key of this browser: no request is ever made without that key's proof.
+// The extension signs in only with OAuth 2.0 + PKCE, the code granted by approval on the registered phone
+// (docs/superpowers/specs/2026-12-26-extension-oauth-design.md section 9), and every token it holds is bound to a
+// non-extractable key of this browser: no request is ever made without that key's proof.
 (function (root) {
   "use strict";
   var api = root.browser || root.chrome;
   // oauth.js and keystore.js load before this file (script tags); under node they are required.
   var O = root.SGOAuth || (typeof require === "function" ? require("./oauth.js") : null);
   var KS = root.SGKeystore || (typeof require === "function" ? require("./keystore.js") : null);
+  // phoneoauth.js (the server's phone-approval routes) loads before this file too.
+  var PO = root.SGPhoneOAuth || (typeof require === "function" ? require("./phoneoauth.js") : null);
   // contactcache.js loads before this file too: the encrypted contact cache is wiped with the token (spec 8.3).
   var CC = root.SGContactCache || (typeof require === "function" ? require("./contactcache.js") : null);
   function noop() {}
@@ -157,7 +160,12 @@
     return sanitiseLabel(o ? b + " on " + o : b);
   }
 
-  // ---- Sign in with your account: OAuth 2.0 authorization code + PKCE, key-bound token (spec sections 3.3, 4) ----
+  // ---- Sign in with your phone: OAuth 2.0 + PKCE, the authorization code granted by approval on the registered phone and
+  // redeemed at /oauth/token with the key proof (spec sections 3.3, 9). Every server-shape assumption is in phoneoauth.js. ----
+
+  var MSG_KEYSTORE = "This browser cannot keep a private key for the extension (site data may be blocked).";
+  var MSG_BAD_ANSWER = "The server's answer was not usable. Start again.";
+  function badAnswer() { return { kind: "api", status: 200, code: "invalid_response", message: MSG_BAD_ANSWER }; }
 
   function describeOAuth(status, code) {
     if (code === "invalid_grant") { return "The sign-in was not accepted (it may have taken too long). Start again."; }
@@ -166,19 +174,90 @@
     if (status >= 500) { return "The server had a problem. Try again later."; }
     return "The server refused the sign-in (" + code + "). Start again.";
   }
-  var FLOW = {
-    closed: "The sign-in window was closed before signing in finished.",
-    unreachable: "Could not open the server's sign-in page. Check the server address and the connection.",
-    access_denied: "Access was not allowed on the server's sign-in page.",
-    state_mismatch: "The sign-in answer did not belong to this request. Start again.",
-    invalid_response: "The server's answer was not usable. Start again.",
-    no_identity: "This browser cannot open a sign-in window for extensions.",
-    no_keystore: "This browser cannot keep a private key for the extension (site data may be blocked).",
-    server_error: "The server had a problem. Try again later.",
-    temporarily_unavailable: "The server had a problem. Try again later."
-  };
-  function describeFlow(code) { return FLOW[code] || "The server refused the sign-in (" + code + "). Start again."; }
-  function flowFail(code) { return { kind: "oauth", code: code, message: describeFlow(code) }; }
+
+  // storage.session is memory only: the phone request id, poll secret and PKCE verifier live there, never in storage.local or a URL.
+  function sessionGet(key) {
+    return new Promise(function (ok) {
+      if (!api.storage.session) { ok(undefined); return; }
+      api.storage.session.get(key, function (v) { ok(v ? v[key] : undefined); });
+    });
+  }
+  function sessionSet(key, value) {
+    return new Promise(function (ok) {
+      if (!api.storage.session) { ok(); return; }
+      var o = {}; o[key] = value; api.storage.session.set(o, ok);
+    });
+  }
+  function sessionRemove(key) {
+    return new Promise(function (ok) { if (!api.storage.session) { ok(); return; } api.storage.session.remove(key, ok); });
+  }
+
+  // A token-less request to `server`. `secret` goes in the X-Login-Secret header, never in the URL or the body.
+  async function publicCall(server, method, path, body, secret) {
+    var headers = {}, bodyStr = body ? JSON.stringify(body) : undefined;
+    if (body) { headers["Content-Type"] = "application/json"; }
+    if (secret) { headers[PO.SECRET_HEADER] = secret; }
+    var res;
+    try { res = await fetch(server + path, { method: method, headers: headers, body: bodyStr, credentials: "omit", cache: "no-store" }); }
+    catch (e) { throw { kind: "network", message: MSG_NETWORK }; }
+    var data = null;
+    try { data = await res.json(); } catch (e) { /* no body */ }
+    if (!res.ok) {
+      var code = (data && data.error) || String(res.status);
+      var ra = res.headers && typeof res.headers.get === "function" ? Number(res.headers.get("Retry-After")) : NaN;
+      throw { kind: "api", status: res.status, code: code, retryAfter: isFinite(ra) && ra > 0 ? ra : 0, message: PO.describe(res.status, code) };
+    }
+    return data || {};
+  }
+
+  // A new key for this registration (never an old one). Rejects {kind:"keystore", code:"no_keystore"}.
+  async function newSignInKey() {
+    try { return await KS.newKey(); } catch (e) { throw { kind: "keystore", status: 0, code: "no_keystore", message: MSG_KEYSTORE }; }
+  }
+
+  // p: {identifier, challenge, thumbprint, label} -> {id, secret, number, expiresIn, intervalMs}
+  async function phoneStart(server, p) {
+    var d = await publicCall(server, "POST", PO.START, PO.startBody({ clientId: O.CLIENT_ID, identifier: p.identifier,
+      challenge: p.challenge, thumbprint: p.thumbprint, label: sanitiseLabel(p.label) }));
+    var r = PO.parseStart(d);
+    if (!r) { throw badAnswer(); }
+    return r;
+  }
+  function phoneStatus(server, id, secret) { return publicCall(server, "GET", PO.statusPath(id), null, secret); }
+
+  // Poll status until it leaves "pending". onStatus(data) sees every answer. Transient failures (network, 5xx, 429 with
+  // Retry-After) back off and retry; after maxFailures in a row the error is thrown. A 404 (unknown request or wrong secret) ends
+  // the poll at once. opts: intervalMs, maxFailures, sleep(ms), shouldStop(), onStatus(d).
+  async function phonePoll(server, id, secret, opts) {
+    opts = opts || {};
+    var interval = opts.intervalMs || PO.POLL_DEFAULT_MS, max = opts.maxFailures || 5, fails = 0;
+    var sleep = opts.sleep || function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+    for (;;) {
+      if (opts.shouldStop && opts.shouldStop()) { return { status: "stopped" }; }
+      var d;
+      try { d = await phoneStatus(server, id, secret); }
+      catch (e) {
+        if (e.kind === "api" && e.status === 404) { throw e; }
+        if (++fails >= max) { throw e; }
+        await sleep(e.retryAfter ? e.retryAfter * 1000 : Math.min(interval * Math.pow(2, fails), 30000));
+        continue;
+      }
+      fails = 0;
+      if (opts.shouldStop && opts.shouldStop()) { return { status: "stopped" }; }
+      if (opts.onStatus) { opts.onStatus(d); }
+      if (PO.isTerminal(d.status)) { return d; }
+      await sleep(interval);
+    }
+  }
+
+  // extra: {} | {code} | {recovery_code} -> {code} (the authorization code) | {totp, emailRecovery, challenge}. Stores nothing.
+  async function phoneComplete(server, id, secret, extra) {
+    var r = PO.parseComplete(await publicCall(server, "POST", PO.completePath(id), PO.completeBody(extra), secret));
+    if (!r) { throw badAnswer(); }
+    return r;
+  }
+  // "Lost your authenticator?": the half-login challenge of the totp answer asks for an email recovery link (202 whatever the account).
+  function phoneEmailRecovery(server, challenge) { return publicCall(server, "POST", PO.EMAIL_RECOVERY, { challenge: challenge }); }
 
   // POST /oauth/token: JSON body, proof over POST|/oauth/token|sha256hex(body)|ts with the new key. key: a keystore record.
   async function oauthToken(server, p, key) {
@@ -199,7 +278,7 @@
       throw { kind: "api", status: res.status, code: code, message: describeOAuth(res.status, code) };
     }
     if (!d || typeof d.access_token !== "string" || !/^smsgw_/.test(d.access_token) || d.token_type !== "key-bound" || d.key_thumbprint !== key.thumbprint) {
-      throw flowFail("invalid_response");
+      throw badAnswer();
     }
     return d;
   }
@@ -212,36 +291,22 @@
     if (prev) { await dropKey(prev.thumbprint); }
   }
 
-  // The whole flow; the caller has checked the server (serverProblem) and obtained host access. opts: {label, onAuthorized()}.
-  // Stores {server, token, token_id, bound:true, thumbprint}. Rejects with {kind:"oauth"|"api"|"network"|"keystore", message}.
-  async function oauthSignIn(server, opts) {
-    opts = opts || {};
-    var ident = api.identity;
-    if (!ident || typeof ident.launchWebAuthFlow !== "function" || typeof ident.getRedirectURL !== "function") { throw flowFail("no_identity"); }
-    var key;
-    try { key = await KS.newKey(); } catch (e) { throw flowFail("no_keystore"); }   // a new key for every registration
-    var stored = false;
-    try {
-      var verifier = O.newVerifier(), state = O.newState(), redirectUri = ident.getRedirectURL();
-      var url = O.authorizeUrl(server, { redirectUri: redirectUri, state: state, challenge: await O.challengeFor(verifier),
-        thumbprint: key.thumbprint, label: sanitiseLabel(opts.label) });
-      var answer;
-      try { answer = await ident.launchWebAuthFlow({ url: url, interactive: true }); } catch (e) { throw flowFail(O.flowError(e)); }
-      if (!answer) { throw flowFail("closed"); }
-      var r = O.parseRedirect(answer, state);
-      if (r.error) { throw flowFail(r.error); }
-      if (opts.onAuthorized) { opts.onAuthorized(); }
-      var d = await oauthToken(server, { code: r.code, verifier: verifier, redirectUri: redirectUri }, key);
-      var prev = await load();
-      await CC.wipe();   // a new registration (maybe another server): the old cache could not be opened any more anyway
-      await save(server, d.access_token, d.token_id, key.thumbprint);
-      stored = true;
-      if (prev.token && prev.token !== d.access_token) { await retire(prev); } else if (prev.thumbprint && prev.thumbprint !== key.thumbprint) { await dropKey(prev.thumbprint); }
-      return { token_id: d.token_id, label: d.label, thumbprint: key.thumbprint };
-    } catch (e) {
-      if (!stored) { await dropKey(key.thumbprint); }
-      throw e;
-    }
+  // Store a new registration: {server, token, token_id, bound:true, thumbprint}; the old contact cache is wiped first and a
+  // previous token is revoked (best effort) with its key deleted.
+  async function storeSignIn(server, d, key) {
+    var prev = await load();
+    await CC.wipe();   // a new registration (maybe another server): the old cache could not be opened any more anyway
+    await save(server, d.access_token, d.token_id, key.thumbprint);
+    if (prev.token && prev.token !== d.access_token) { await retire(prev); } else if (prev.thumbprint && prev.thumbprint !== key.thumbprint) { await dropKey(prev.thumbprint); }
+    return { token_id: d.token_id, label: d.label, thumbprint: key.thumbprint };
+  }
+
+  // The code granted by the phone approval -> the token, stored. thumbprint: the key made for this sign-in (sent at start).
+  async function redeemPhoneCode(server, code, verifier, thumbprint) {
+    var key = await KS.get(thumbprint).catch(function () { return null; });
+    if (!key) { throw { kind: "keystore", status: 0, code: "key_missing", message: "This browser's key for this sign-in is gone. Start again." }; }
+    var d = await oauthToken(server, { code: code, verifier: verifier, redirectUri: PO.REDIRECT_URI }, key);
+    return storeSignIn(server, d, key);
   }
 
   // MMS entries carry no body text: show the subject and a count instead of an empty bubble.
@@ -258,7 +323,9 @@
     messageText: messageText, sanitiseLabel: sanitiseLabel, defaultLabel: defaultLabel, clearToken: clearToken, signedIn: signedIn,
     // The server refused the token (a plain 401): forget the token and its key locally; the server is remembered.
     forget: async function () { var cfg = await load(); await clearToken(); await dropKey(cfg.thumbprint); },
-    oauthToken: oauthToken, oauthSignIn: oauthSignIn, describeOAuth: describeOAuth, describeFlow: describeFlow, retire: retire,
+    oauthToken: oauthToken, describeOAuth: describeOAuth, retire: retire, storeSignIn: storeSignIn, redeemPhoneCode: redeemPhoneCode,
+    newSignInKey: newSignInKey, publicCall: publicCall, phoneStart: phoneStart, phoneStatus: phoneStatus, phonePoll: phonePoll,
+    phoneComplete: phoneComplete, phoneEmailRecovery: phoneEmailRecovery, sessionGet: sessionGet, sessionSet: sessionSet, sessionRemove: sessionRemove,
     useKeystore: function (ks) { KS = ks; CC.useKeystore(ks); }, keystore: function () { return KS; }, cache: CC,
     // Sign out: revoke with the key's proof (best effort), then forget the token, its id and the key. The server is remembered.
     signOut: async function () {

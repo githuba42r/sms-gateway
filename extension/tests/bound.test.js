@@ -1,19 +1,16 @@
 "use strict";
-// client.js with a browser-bound token: proofs on every request, the key_proof_* 401s, the 403 allow-list answers, the OAuth flow
-// (fake identity, real WebCrypto, fake IndexedDB), phone sign-in binding and sign out.
+// client.js with a browser-bound token: proofs on every request, the key_proof_* 401s, the 403 allow-list answers, the token
+// exchange (real WebCrypto, fake IndexedDB) and sign out. The phone-approval flow itself is in phone.test.js.
 const test = require("node:test");
 const assert = require("node:assert");
 const { fakeIndexedDB, fakeStorage, scriptFetch, verifyProof } = require("./fakes.js");
 
 const local = {}, session = {};
-const R = "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/";
-let flow = async () => { throw new Error("no flow"); }, launched = [];
-globalThis.self = { chrome: { storage: fakeStorage(local, session),
-  identity: { getRedirectURL: () => R, launchWebAuthFlow: async (d) => { launched.push(d); return flow(d); } } } };
+const R = "urn:smsgw:phone";
+globalThis.self = { chrome: { storage: fakeStorage(local, session) } };
 const C = require("../src/client.js");
 const IDB = fakeIndexedDB();
 const KS = require("../src/keystore.js").make({ indexedDB: IDB });
-const keyCount = () => IDB.dbs.get("smsgw-extension").stores.get("keys").size;
 C.useKeystore(KS);
 const S = "https://sms.example.com";
 const reset = (v) => { for (const k of Object.keys(local)) { delete local[k]; } Object.assign(local, v || {}); };
@@ -107,92 +104,6 @@ test("oauthToken: exact JSON body, proof over POST|/oauth/token, answer checked"
   await assert.rejects(C.oauthToken(S, { code: "c", verifier: "v", redirectUri: R }, k), (e) => /Too many/.test(e.message));
   scriptFetch([[404, undefined]]);
   await assert.rejects(C.oauthToken(S, { code: "c", verifier: "v", redirectUri: R }, k), (e) => /does not offer sign-in for the extension/.test(e.message));
-});
-
-// The fake authorize server: checks the request, answers with ?code&state like the real redirect.
-function authorizeOk(check) {
-  return async (d) => {
-    const u = new URL(d.url), q = u.searchParams;
-    assert.strictEqual(d.interactive, true);
-    if (check) { check(q); }
-    return q.get("redirect_uri") + "?code=THECODE&state=" + encodeURIComponent(q.get("state"));
-  };
-}
-
-test("oauthSignIn: happy path stores {server, token, token_id, bound, thumbprint}; the previous token is revoked with its own proof", async () => {
-  const old = await boundCfg();
-  let q0;
-  flow = authorizeOk((q) => { q0 = q; });
-  let authorized = 0;
-  const seen = scriptFetch([[200, null], [200, { ok: true }]]);
-  globalThis.fetch = (inner => async (url, init) => {
-    if (url === S + "/oauth/token") {
-      const b = JSON.parse(init.body);
-      // the server's PKCE and thumbprint checks
-      const chal = Buffer.from(require("node:crypto").createHash("sha256").update(b.code_verifier).digest()).toString("base64url");
-      assert.strictEqual(chal, q0.get("code_challenge"));
-      const tp = Buffer.from(require("node:crypto").createHash("sha256").update(Buffer.from(b.public_key, "base64url")).digest()).toString("base64url");
-      assert.strictEqual(tp, q0.get("key_thumbprint"));
-      assert.strictEqual(b.redirect_uri, q0.get("redirect_uri")); assert.strictEqual(b.code, "THECODE");
-      assert.ok(await verifyProof(b.public_key, "POST", "/oauth/token", init.body, hdr(init.headers)));
-      seen.push({ url, init });
-      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ access_token: "smsgw_fresh", token_type: "key-bound", scope: "read send", token_id: "t3", label: "Browser extension (Chrome on Linux)", key_thumbprint: tp }) };
-    }
-    return inner(url, init);
-  })(globalThis.fetch);
-  const r = await C.oauthSignIn(S, { label: "Chrome on Linux", onAuthorized: () => authorized++ });
-  assert.strictEqual(authorized, 1);
-  assert.strictEqual(q0.get("redirect_uri"), R);
-  assert.strictEqual(q0.get("code_challenge_method"), "S256");
-  assert.strictEqual(q0.get("label"), "Chrome on Linux");
-  assert.deepStrictEqual(local, { server: S, token: "smsgw_fresh", token_id: "t3", bound: true, thumbprint: r.thumbprint });
-  assert.notStrictEqual(r.thumbprint, old.thumbprint, "a new key for every registration");
-  const del = seen.find((s) => s.init && s.init.method === "DELETE");
-  assert.ok(del, "previous token revoked");
-  assert.strictEqual(del.init.headers.Authorization, "Bearer smsgw_b");
-  assert.ok(await verifyProof(old.publicRaw, "DELETE", "/api/v1/tokens/current", "", hdr(del.init.headers)), "signed with the OLD key");
-  assert.strictEqual(await KS.get(old.thumbprint), null, "the old key is deleted");
-  assert.ok(await KS.get(r.thumbprint));
-  assert.ok(!JSON.stringify(local).includes("THECODE"));
-});
-
-test("oauthSignIn failures: window closed, access denied, state mismatch, token refused; nothing stored, the new key deleted", async () => {
-  const cases = [
-    [async () => { throw new Error("The user did not approve access."); }, "closed", /window was closed/],
-    [async () => { throw new Error("User cancelled or denied access."); }, "closed", /window was closed/],
-    [async () => { throw new Error("Authorization page could not be loaded."); }, "unreachable", /Could not open/],
-    [async () => undefined, "closed", /window was closed/],
-    [async (d) => new URL(d.url).searchParams.get("redirect_uri") + "?error=access_denied&state=" + new URL(d.url).searchParams.get("state"), "access_denied", /not allowed/],
-    [async (d) => new URL(d.url).searchParams.get("redirect_uri") + "?code=X&state=forged", "state_mismatch", /did not belong/],
-    [async (d) => new URL(d.url).searchParams.get("redirect_uri") + "?error=server_error&state=" + new URL(d.url).searchParams.get("state"), "server_error", /had a problem/]
-  ];
-  await KS.newKey();
-  const before = keyCount();
-  for (const [f, code, msg] of cases) {
-    reset({ server: S, token: "smsgw_keep" });
-    flow = f;
-    const seen = scriptFetch([[500, {}]]);
-    await assert.rejects(C.oauthSignIn(S, {}), (e) => e.kind === "oauth" && e.code === code && msg.test(e.message), code);
-    assert.strictEqual(seen.length, 0, "no token request");
-    assert.deepStrictEqual(local, { server: S, token: "smsgw_keep" });
-  }
-  flow = authorizeOk();
-  scriptFetch([[400, { error: "invalid_grant" }]]);
-  await assert.rejects(C.oauthSignIn(S, {}), (e) => e.code === "invalid_grant");
-  assert.deepStrictEqual(local, { server: S, token: "smsgw_keep" });
-  assert.strictEqual(keyCount(), before, "every key made by the failed attempts is deleted");
-});
-
-test("oauthSignIn: no identity API, or no key storage, fails clearly before any window", async () => {
-  const ident = self.chrome.identity;
-  delete self.chrome.identity;
-  await assert.rejects(C.oauthSignIn(S, {}), (e) => e.code === "no_identity");
-  self.chrome.identity = ident;
-  C.useKeystore(require("../src/keystore.js").make({}));
-  launched = [];
-  await assert.rejects(C.oauthSignIn(S, {}), (e) => e.code === "no_keystore" && /private key/.test(e.message));
-  assert.strictEqual(launched.length, 0);
-  C.useKeystore(KS);
 });
 
 test("forget() after a plain 401: token and key gone, server kept", async () => {
