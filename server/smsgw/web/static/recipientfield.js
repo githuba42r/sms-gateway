@@ -28,7 +28,9 @@
       if (text) { input.setAttribute("aria-invalid", "true"); } else { input.removeAttribute("aria-invalid"); }
     }
     function note(text, kind) {
-      noteEl.textContent = text || ""; noteEl.className = "muted small contacts-note" + (kind ? " " + kind : "");
+      noteEl.className = "muted small contacts-note" + (kind ? " " + kind : "");
+      if (kind === "ok" && text) { SG.toast.show(noteEl, text); }      // Task 63: a green note goes after 15 s, with a close button
+      else { SG.toast.show(noteEl, ""); noteEl.textContent = text || ""; }
     }
     // Task 52: the "Last synced" line and the empty-state hint are gone from the send form (the Devices page still shows them);
     // only the result of a sync / forget the user just asked for is announced, inside the Advanced settings region.

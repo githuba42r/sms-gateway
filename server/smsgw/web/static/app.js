@@ -182,11 +182,63 @@
   // Background polls (Task 50: the pairing status): the same layer without the "Network error" flash on every failed try.
   function quietApi(method, path, body) { return layer.api(method, path, body); }
 
+  // ---- Task 63: green confirmation messages. Each one stays SG.toast duration (15 s), fades out (0.4 s, none with reduced motion)
+  // and goes; an icon-only close button removes it at once. Hover or keyboard focus inside it holds the timer (it restarts in full
+  // afterwards). The timing lives in toastmodel.js (node-tested). Errors, warnings and flow messages the user must read are not
+  // attached. node: the message element; o.onGone(): what "removed" means (flash: take it out of the layout; a fixed aria-live
+  // status element: empty it, it must stay in the DOM).
+  function toastAttach(node, o) {
+    o = o || {};
+    if (node._toast) { node._toast.cancel(); }
+    var T = window.SGToast, mq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    var ctl = T.create({
+      duration: o.duration,
+      setTimeout: function (f, ms) { return window.setTimeout(f, ms); },
+      clearTimeout: function (t) { window.clearTimeout(t); },
+      reducedMotion: function () { return !!(mq && mq.matches); },
+      onFade: function () { node.classList.add("toast-leaving"); },
+      onRevive: function () { node.classList.remove("toast-leaving"); },
+      onGone: function () { node._toast = null; node.classList.remove("toast-leaving"); if (o.onGone) { o.onGone(node); } }
+    });
+    node._toast = ctl;
+    node.classList.add("toast");
+    // The button has no text, only an aria-label, so the live region announces the message once and closing says nothing.
+    node.appendChild(iconButton({ icon: "x", label: "Dismiss message", kind: "subtle", cls: "toast-close", onclick: function () { ctl.dismiss(); } }));
+    node.addEventListener("mouseenter", function () { ctl.hold("hover", true); });
+    node.addEventListener("mouseleave", function () { ctl.hold("hover", false); });
+    node.addEventListener("focusin", function () { ctl.hold("focus", true); });
+    node.addEventListener("focusout", function () { ctl.hold("focus", false); });
+    ctl.start();
+    return ctl;
+  }
+  // A fixed status element (a note span that stays in the page): replace its content with `text` + the close button, or empty it.
+  // o.onGone() runs when the message went away by itself or by the button (so a caller's own copy of the text can be dropped).
+  function toastShow(elm, text, o) {
+    o = o || {};
+    if (elm._toast) { elm._toast.cancel(); elm._toast = null; }
+    elm.classList.remove("toast", "toast-leaving");
+    clear(elm);
+    if (!text) { return; }
+    elm.appendChild(document.createTextNode(text));
+    toastAttach(elm, { duration: o.duration, onGone: function () { clear(elm); if (o.onGone) { o.onGone(); } } });
+  }
+  var toast = { attach: toastAttach, show: toastShow,
+    setDuration: function (ms) { window.SGToast.setDuration(ms); }, duration: function () { return window.SGToast.getDuration(); } };
+
   function flash(msg, kind) {
     var box = document.getElementById("flash");
     if (!box) { return; }
+    if (box._toastNode && box._toastNode._toast) { box._toastNode._toast.cancel(); }   // the older message's timer must not touch the newer one
+    box._toastNode = null;
     clear(box);
-    if (msg) { box.appendChild(el("p", { class: "flash " + (kind || "error"), text: msg })); }
+    if (!msg) { return; }
+    var p = el("p", { class: "flash " + (kind || "error") });
+    p.appendChild(el("span", { class: "flash-text", text: msg }));
+    box.appendChild(p);
+    if (kind === "ok") {
+      box._toastNode = p;
+      toastAttach(p, { onGone: function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } } });
+    }
   }
 
   function errorText(res) {
@@ -254,6 +306,6 @@
     });
   }
 
-  window.SG = { announce: announce, icon: icon, iconButton: iconButton, tabButton: tabButton, setBusy: setBusy, flashIcon: flashIcon, resetIcon: resetIcon, setIcon: setIcon, el: el, clear: clear, api: api, flash: flash, errorText: errorText, fmtTime: fmtTime,
+  window.SG = { announce: announce, icon: icon, iconButton: iconButton, tabButton: tabButton, setBusy: setBusy, flashIcon: flashIcon, resetIcon: resetIcon, setIcon: setIcon, el: el, clear: clear, api: api, flash: flash, toast: toast, errorText: errorText, fmtTime: fmtTime,
                 poll: poll, quietApi: quietApi, copyText: copyText, wireSecret: wireSecret, clean: window.smsgwSanitize };
 })();

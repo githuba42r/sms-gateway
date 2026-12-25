@@ -19,7 +19,20 @@
 
   function paintSync(id) {
     var st = cstate[id], b = syncBtns[id], n = noteEls[id];
-    if (n) { n.textContent = st && st.note ? st.note.text : ""; n.className = D.noteClass(st && st.note && st.note.kind); }
+    if (n) {
+      var note = st && st.note;
+      n.className = D.noteClass(note && note.kind);
+      if (note && note.kind === "ok") {
+        // Task 63: a green note goes by itself after 15 s (counted from when it appeared, so the 15 s card re-render does not restart
+        // it) and has a close button; the fixed span stays for aria-live.
+        var left = SG.toast.duration() - (Date.now() - note.at);
+        if (left <= 0) { st.note = null; SG.toast.show(n, ""); }
+        else if (n._note !== note) {
+          n._note = note;
+          SG.toast.show(n, note.text, { duration: left, onGone: function () { if (st.note === note) { st.note = null; } } });
+        }
+      } else { n._note = null; SG.toast.show(n, ""); n.textContent = note ? note.text : ""; }
+    }
     if (b && st && st.busy && b.getAttribute("aria-busy") !== "true") { SG.setBusy(b, true, "Asking the phone to sync contacts"); }
   }
   function startSync(d) {
@@ -31,7 +44,7 @@
         var b = syncBtns[d.id];
         if (b) { if (busy) { SG.setBusy(b, true, "Asking the phone to sync contacts"); } else { SG.setBusy(b, false); } }
       },
-      note: function (text, kind) { st.note = { text: text, kind: kind }; paintSync(d.id); },
+      note: function (text, kind) { st.note = { text: text, kind: kind, at: Date.now() }; paintSync(d.id); },
       onFinished: function () { load(); } });
   }
 

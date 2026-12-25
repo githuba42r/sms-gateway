@@ -57,6 +57,7 @@
 <script src="{{ url_for('web.static', filename='icons.js') }}"></script>
 <script src="{{ url_for('web.static', filename='sanitize.js') }}"></script>
 <script src="{{ url_for('web.static', filename='api.js') }}"></script>
+<script src="{{ url_for('web.static', filename='toastmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='app.js') }}"></script>
 {# Task 48: live updates (Server-Sent Events) for signed-in users; the stream opens only when a page subscribes #}
 {% if account and not is_admin %}<script src="{{ url_for('web.static', filename='events.js') }}"></script>
