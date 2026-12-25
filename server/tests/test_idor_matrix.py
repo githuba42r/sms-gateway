@@ -33,6 +33,9 @@ def world(tmp_path):
     r = bob_cl.post("/api/v1/tokens", headers=bob_csrf, json={"scopes": ["read"], "label": "bobtok"})
     w.bob_token_id, w.bob_token = r.json["id"], r.json["token"]
     w.bob_pairing = bob_cl.post("/api/v1/devices/pair", headers=bob_csrf).json["pairing_id"]
+    r = bob_cl.post("/api/v1/contacts", headers=bob_csrf, json={"name": "Bob Web", "numbers": [{"number": "+61400999111"}], "device_id": None})
+    assert r.status_code == 201, r.json
+    w.bob_contact = r.json["contact"]["id"]
     assert bob_dev.post("/api/v1/device/messages", {"messages": [
         {"device_msg_id": "b1", "direction": "in", "address": BOB_TO, "body": BOB_TEXT, "sim_subscription_id": 1,
          "ts_ms": int(w.clock.t * 1000)}]}).status_code == 200
@@ -64,6 +67,8 @@ def _calls(w):
         ("POST", f"/api/v1/devices/{d}/contacts/sync", {}, "/api/v1/devices/<device_id>/contacts/sync"),
         ("DELETE", f"/api/v1/devices/{d}/contacts", {"confirm": "forget"}, "/api/v1/devices/<device_id>/contacts"),
         ("GET", f"/api/v1/pairing/{p}", None, "/api/v1/pairing/<pairing_id>"),
+        ("PUT", f"/api/v1/contacts/{w.bob_contact}", {"name": "pwned", "numbers": [{"number": "+61400999222"}]}, "/api/v1/contacts/<contact_id>"),
+        ("DELETE", f"/api/v1/contacts/{w.bob_contact}", {"confirm": "delete"}, "/api/v1/contacts/<contact_id>"),
         # ids inside bodies / query strings
         ("PUT", "/api/v1/account/default-device", {"device_id": d}, None),
         ("POST", "/api/v1/messages", {"to": "+61400111222", "text": "x", "device_id": d}, None),
