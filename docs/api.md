@@ -205,7 +205,7 @@ Status of a send job. **session or token** (scope `read` or `send`).
 
 Task 55. Delete one entry of the merged stream from the gateway **only**: the copy in the phone's SMS app is not touched (Android
 lets only the default SMS app delete, and this app is not one). **session** only (an API token gets `403 session_required`), CSRF
-header required, rate limit 60 per minute per account. Body `{"confirm":"delete"}`, otherwise `422 confirmation_required`.
+header required, rate limit 600 per minute per account. Body `{"confirm":"delete"}`, otherwise `422 confirmation_required`.
 `entry_id` is a stored phone message's `id`, or a send job's `id` (= `job_id`). A job is only deletable in a terminal state
 (`sent|delivered|failed|expired|unknown`); a `queued`/`leased` job answers `409 not_deletable`. Another account's id, an unknown id
 or one already deleted: `404 not_found`. `200 {"ok":true}`. Audit entry `message.delete` (target type `message`/`job`, id, device id;
@@ -246,7 +246,7 @@ Task 56. Bulk delete from a conversation, from the **gateway and web app only**:
 Body `{"address", "scope":"all"|"older_than_days", "days": 7|30|90|180|365, "dry_run": bool, "confirm":"delete"}`.
 `days` is required for `older_than_days` and must be one of the presets (7, 30, 90 = 3 months, 180 = 6 months, 365 = 1 year), else
 `422 bad_days`; an unknown `scope` is `422 bad_scope`. "Older" is by the entry's time (`ts_ms`) against now minus `days`.
-**session** only, CSRF required, 30 per minute per account. `confirm:"delete"` is required unless `dry_run` is true
+**session** only, CSRF required, 120 per minute per account (dry runs have their own bucket of 300 per minute). `confirm:"delete"` is required unless `dry_run` is true
 (`422 confirmation_required`).
 
 * Starred entries are **kept** (counted in `kept_starred`), and so are queued/leased jobs (`skipped_active`).

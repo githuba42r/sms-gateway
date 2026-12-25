@@ -26,7 +26,7 @@
       </div>
     </div>
     {# Task 52: the instructions live here (one place), shown by static/popover.js. Without JavaScript the button stays hidden and the text is shown. #}
-    <div class="pop help-pop" id="to-help-pop" role="dialog" aria-label="Choosing recipients">
+    <div class="pop help-pop" id="to-help-pop" role="dialog" aria-label="Choosing recipients" hidden>
       <p>In the To box you can type:</p>
       <ul>
         <li>a contact name or part of one, then pick a suggestion;</li>
@@ -65,5 +65,6 @@
 <script src="{{ url_for('web.static', filename='popover.js') }}"></script>
 <script src="{{ url_for('web.static', filename='composeguard.js') }}"></script>
 <script src="{{ url_for('web.static', filename='composeadv.js') }}"></script>
+<script src="{{ url_for('web.static', filename='sendkey.js') }}"></script>
 <script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='home.js') }}"></script>{% endblock %}

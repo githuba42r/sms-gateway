@@ -1,8 +1,8 @@
 // Popovers (Task 52): a button [data-popover=<id>] (aria-expanded / aria-controls) shows or hides a non-modal dialog. Used by the
 // recipient help and the send form's Advanced settings. Closes on a second press, the popup's [data-popover-close] button,
 // Escape (focus returns to the button) and a press outside (focus stays where the user put it). With data-popover-focus the
-// first control inside receives focus on open; otherwise opening moves no focus. Without JavaScript the buttons stay `hidden`
-// and the popup text is simply shown.
+// first control inside receives focus on open; otherwise opening moves no focus. The popups start `hidden` in the markup (so they
+// never flash on page load) and their buttons are un-hidden here.
 (function () {
   "use strict";
   var doc = document, pops = [];

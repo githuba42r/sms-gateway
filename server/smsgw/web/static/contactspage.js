@@ -36,7 +36,7 @@
       SG.iconButton({ icon: "send", label: "Send message to " + label, kind: "subtle", href: B.sendPath(num) }),
       SG.iconButton({ icon: "message", label: "Open conversation with " + label, kind: "subtle", href: B.conversationPath(num) }),
       SG.iconButton({ icon: "edit", label: "Edit " + label, kind: "subtle", onclick: function (e) { openForm(c, e.currentTarget); } }),
-      SG.iconButton({ icon: "trash", label: "Delete " + label, kind: "danger", onclick: function (e) { openDelete(c, e.currentTarget); } })));
+      SG.iconButton({ icon: "trash", label: "Delete " + label, kind: "danger", onclick: function (e) { openDelete(c, e.currentTarget, e); } })));
     return li;
   }
   function render() {
@@ -153,13 +153,34 @@
   });
 
   // ---- delete ----
-  function openDelete(c, restore) {
+  // Task 62: the confirm is a popover where the user clicked (popmodel.js decides where; <= 600 px a bottom sheet), as on Conversations.
+  var P = window.SGPop;
+  function vpSize() { return { w: document.documentElement.clientWidth || window.innerWidth, h: window.innerHeight }; }
+  function popAt(anchor) {
+    var s = delPanel.style, sheet = P.isSheet(vpSize());
+    delPanel.hidden = false; delPanel.classList.toggle("sheet", sheet);
+    s.visibility = "hidden"; s.left = s.top = s.width = s.maxHeight = "";
+    if (!sheet) {
+      var r = delPanel.getBoundingClientRect(), pl = P.place(anchor, { w: r.width, h: r.height }, vpSize());
+      s.left = pl.left + "px"; s.top = pl.top + "px"; s.width = pl.width + "px"; s.maxHeight = pl.maxHeight + "px";
+    }
+    s.visibility = "";
+  }
+  delPanel.addEventListener("keydown", function (ev) {      // Tab / Shift+Tab cycle Cancel and Delete
+    if (ev.key !== "Tab") { return; }
+    var list = [$("cb-delete-cancel"), $("cb-delete-confirm")].filter(function (b) { return !b.disabled; }), at = list.indexOf(document.activeElement);
+    ev.preventDefault();
+    list[(at + (ev.shiftKey ? -1 : 1) + list.length) % list.length].focus();
+  });
+  function openDelete(c, restore, ev) {
     closeForm(false);
-    var copy = B.deleteCopy(c);
+    var copy = B.deleteCopy(c), pointed = !!ev && ev.detail > 0;
     delTarget = { id: c.id, restore: restore };
     $("cb-delete-title").textContent = SG.clean(copy.title); $("cb-delete-text").textContent = copy.text;
     $("cb-delete-note").textContent = copy.note; $("cb-delete-note").hidden = !copy.note;
-    delPanel.hidden = false; delPanel.scrollIntoView({ block: "nearest" }); delPanel.focus();
+    popAt(P.anchorFrom({ x: pointed ? ev.clientX : undefined, y: pointed ? ev.clientY : undefined, via: pointed ? "pointer" : "key",
+                         rect: restore && restore.getBoundingClientRect ? restore.getBoundingClientRect() : null }));
+    $("cb-delete-cancel").focus();
   }
   function closeDelete(focus) {
     delPanel.hidden = true; var t = delTarget; delTarget = null;

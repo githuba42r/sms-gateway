@@ -99,6 +99,18 @@
         ["device.updated", "device.removed", "device.paired", "device.offline", "device.unregistered"].forEach(function (n) { bus.on(n, later); });
       }
     } catch (e) { /* the stream is optional */ }
+    // Task 62: Ctrl+Enter / Cmd+Enter in the message box presses Send (same validation and guard); plain Enter stays a newline.
+    var inflight = false, K = window.SGSendKey, sendBtn = document.getElementById("send-btn");
+    if (K) {
+      var tip = K.hint(navigator.platform);
+      sendBtn.title = tip; sendBtn.setAttribute("data-tip", tip); sendBtn.setAttribute("aria-keyshortcuts", "Control+Enter Meta+Enter");
+      document.getElementById("text").addEventListener("keydown", function (ev) {
+        if (!K.isSendChord(ev)) { return; }
+        ev.preventDefault();
+        if (sendBtn.disabled || sendBtn.getAttribute("aria-busy") === "true" || sendBtn.getAttribute("aria-disabled") === "true") { return; }
+        if (form.requestSubmit) { form.requestSubmit(sendBtn); } else { sendBtn.click(); }
+      });
+    }
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
       if (!applyGuard().canSend) { return; }
@@ -108,11 +120,14 @@
       var text = document.getElementById("text").value;
       var dev = document.getElementById("device").value, sim = document.getElementById("sim").value;
       var body = { to: to, text: text, device_id: dev || null, sim: sim === "" ? null : parseInt(sim, 10) };
+      if (inflight) { return; }                // Task 62: one send at a time (a second Ctrl+Enter or click waits for the answer)
       // MMS (mms.js): opts.extra() adds {attachments, subject}, or returns false to hold the send (it says why)
       var extra = opts.extra ? opts.extra() : null;
       if (extra === false) { return; }
       Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
+      inflight = true;
       SG.api("POST", "/api/v1/messages", body).then(function (res) {
+        inflight = false;
         if (!res.ok) {
           var code = res.data && res.data.error;
           var mmsText = opts.errorText && opts.errorText(code, res.data && res.data.detail);
