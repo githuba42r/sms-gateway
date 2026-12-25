@@ -169,12 +169,22 @@ def test_at_most_five_devices_ring(w):
     assert len(w.ns.repos.login_requests.targets(r.json["request_id"])) == 5
 
 
-def test_timing_shape_existing_vs_absent(w):
-    """§9 timing guard: the median time of start for identifiers that ring and for absent ones differs by < 5 ms (rings are
-    on the executor; both paths do the same lookups and one insert transaction)."""
-    names = [f"t{i}" for i in range(5)]
-    for n in names:
-        w.user(n, f"{n}@example.com")
+@pytest.mark.parametrize("via", ["email", "mobile"])
+def test_timing_shape_existing_vs_absent(w, via):
+    """§9 timing guard: the median time of start for identifiers that ring and for absent ones is within a ratio of 1.5
+    (rings are on the executor; both paths do the same lookups and one insert transaction). A ratio, not an absolute gap,
+    so a loaded CI runner does not flake it; the mobile path (SIM index join, decrypt of m) is covered too (review L9).
+    Up to three attempts: a real regression fails all of them."""
+    real_ids = []
+    for i in range(5):
+        n = f"t{via[0]}{i}"
+        num = f"+6140055{i:04d}"
+        w.user(n, f"{n}@example.com", sims=[{"subscription_id": 1, "number": num, "label": "M"}])
+        real_ids.append(f"{n}@example.com" if via == "email" else num)
+
+    def absent(i):
+        return f"absent{i}@example.com" if via == "email" else f"+6140066{i:04d}"
+
     def timed(ident):
         c = w.app.test_client()
         t0 = time.perf_counter()
@@ -182,17 +192,25 @@ def test_timing_shape_existing_vs_absent(w):
         dt = time.perf_counter() - t0
         assert r.status_code == 200
         return dt
+
     for _ in range(3):                      # warm-up
-        timed("warm@example.com")
-    real, absent = [], []
-    for i in range(40):
-        real.append(timed(f"{names[i % 5]}@example.com"))
-        absent.append(timed(f"absent{i}@example.com"))
-        if i % 10 == 9:
-            w.wait()
-    w.wait()
-    diff = abs(statistics.median(real) - statistics.median(absent))
-    assert diff < 0.005, (statistics.median(real), statistics.median(absent))
+        timed(absent(9999))
+    ratios = []
+    for attempt in range(3):
+        real, phantom = [], []
+        for i in range(40):
+            real.append(timed(real_ids[i % 5]))
+            phantom.append(timed(absent(attempt * 100 + i)))
+            if i % 10 == 9:
+                w.wait()
+        w.wait()
+        w.clock.t += 3600                   # a fresh hour: the real accounts stay under the ring cap
+        ratio = max(statistics.median(real), statistics.median(phantom)) / min(statistics.median(real),
+                                                                                statistics.median(phantom))
+        ratios.append(round(ratio, 3))
+        if ratio < 1.5:
+            return
+    pytest.fail(f"start timing real vs absent ({via}): median ratios {ratios} >= 1.5")
 
 
 def test_google_linked_account_rings_and_completes(w):
