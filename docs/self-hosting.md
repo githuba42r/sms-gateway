@@ -718,6 +718,8 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
 - [ ] The Firebase service-account key is a secret; restrict its IAM role to FCM sending.
 - [ ] `.env` is not committed, no secrets in compose files (compose `.env` holds `POSTGRES_PASSWORD`).
 - [ ] Container runs a single instance; image is rebuilt periodically for base-image security updates.
+- [ ] On a multi-user server, check the Audit log for `device.number_conflict` entries now and then: someone tried to register
+      a number or phone that another account holds (see *Phone sign-in*, one account per phone number).
 - [ ] Message content is readable by the server (no end-to-end encryption); anyone with the database *and* master key can read it.
 
 ## Setup status (Settings overview)
@@ -761,6 +763,17 @@ username/password and the Google button. Administrators always use the Password 
   approve sign-ins*, on by default); an account with two-factor still enters its code when the phone approved without it.
 - Users can add a mobile number on **Account security** (password + code to change it; unique per server). The SIM numbers
   the phone reports also work, but many carriers do not tell the phone its number.
+- **One account per phone number** (Task 74b). First registration wins: a number a phone of one account reports (or an
+  account's mobile field), and the phone itself, cannot be registered on another account until the holder removes that device.
+  Pairing and the mobile field are refused with "This phone number is already registered on another account. Contact the
+  server administrator."; a heartbeat that reports such a number keeps working but the number is withheld (not stored, so it
+  never identifies the second account). Carriers often hide the number, and **nothing verifies the number a phone reports**:
+  the uniqueness rule is the control. Every refused attempt goes to the admin **Audit log** (action `device.number_conflict`:
+  who tried, which device or account holds it, ids only, never the number) and a `WARNING number conflict: ...` log line; the
+  holder sees an alert on the Devices page and their phone gets a notice (at most one per day per other account). To resolve a
+  genuine case (a phone handed to another user), ask the holder to remove the device, or remove it yourself (Settings, Users,
+  the user's devices). Data from before this version can still have one number on two accounts; phone sign-in treats that as
+  no match until one of the devices is removed.
 - Safety rails: requests expire after 2 minutes; one active request per account; 10 rings per hour per account; three
   refusals within an hour pause phone sign-in for that account for an hour (audited, and emailed when SMTP is configured).
   An unknown email or number looks exactly like a known one. No reverse-proxy change is needed (same-origin requests; the
