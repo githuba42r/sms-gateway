@@ -15,8 +15,7 @@
 <p id="status" role="status" hidden></p>
 <section id="view-signin" hidden>
   <p>Sign in to send and read messages.</p>
-  <button id="signin" class="primary" aria-label="Sign in with your phone" title="Sign in with your phone">Sign in with your phone</button>
-  <p><a href="#" id="use-token">Use an API token instead</a></p>
+  <button id="signin" class="primary" aria-label="Sign in to your server" title="Sign in to your server">Sign in</button>
 </section>
 <section id="view-send">
   <label>To <input id="to" type="text" inputmode="tel" autocomplete="off" placeholder="Name or +61412345678" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"></label>
@@ -37,5 +36,5 @@
   <ol id="msgs"></ol>
   <div class="reply"><input id="reply" aria-label="Reply" placeholder="Reply"><button id="reply-send" class="primary" aria-label="Send reply" title="Send reply">Send</button></div>
 </section>
-<script src="sanitize.js"></script><script src="client.js"></script><script src="names.js"></script><script src="sendmodel.js"></script><script src="popup.js"></script>
+<script src="sanitize.js"></script><script src="oauth.js"></script><script src="keystore.js"></script><script src="client.js"></script><script src="names.js"></script><script src="sendmodel.js"></script><script src="popup.js"></script>
 </body></html>

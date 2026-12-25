@@ -31,10 +31,13 @@ test("label puts the name first and the number second, or just the number", () =
 });
 
 test("contacts() follows the cursor and sends the bearer token", async () => {
-  const store = { server: "https://sms.example.com", token: "tok" };
-  globalThis.self = { chrome: { storage: { local: { get: (k, cb) => cb(Object.assign({}, store)), set: (v, cb) => cb && cb() } } } };
+  const { fakeIndexedDB, fakeStorage } = require("./fakes.js");
+  const KS = require("../src/keystore.js").make({ indexedDB: fakeIndexedDB() });
+  const store = { server: "https://sms.example.com", token: "tok", bound: true, thumbprint: (await KS.newKey()).thumbprint };
+  globalThis.self = { chrome: { storage: fakeStorage(store, {}) } };
   delete require.cache[require.resolve("../src/client.js")];
   const C = require("../src/client.js");
+  C.useKeystore(KS);
   const urls = [];
   globalThis.fetch = async (url) => {
     urls.push(url);

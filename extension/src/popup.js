@@ -10,9 +10,12 @@
     $("tab-list").classList.toggle("on", name !== "send");
     say("");
   }
-  // A 401 means the token was revoked or is wrong: forget it (keep the server) and offer phone sign-in again.
+  // A 401 means the token was revoked or is wrong: forget it (keep the server) and offer sign-in again. A token whose browser
+  // key no longer matches (key_proof_required/invalid) was already dropped by client.call: say why. A clock off by more than
+  // 5 minutes (key_proof_skew) and an allow-list 403 keep the token and only show the message.
   function fail(e) {
-    if (e && e.kind === "auth") { C.clearToken().then(function () { cfg.token = ""; show("signin"); say("Your session ended. Sign in again."); $("signin").focus(); }); return; }
+    if (e && e.kind === "auth") { C.forget().then(function () { cfg.token = ""; show("signin"); say("Your session ended. Sign in again."); $("signin").focus(); }); return; }
+    if (e && e.kind === "rebind") { cfg.token = ""; show("signin"); say(e.message); $("signin").focus(); return; }
     say(e && e.message ? e.message : "Something went wrong.");
   }
   function web(path) { (window.browser || window.chrome).tabs.create({ url: cfg.server + path }); window.close(); }
@@ -20,10 +23,8 @@
 
   async function ready() {
     cfg = await C.load();
-    if (!cfg.token) { show("signin"); return false; }
-    if (!cfg.server || !(await C.hasAccess(cfg.server))) {
-      say("Set the server and token in settings first."); return false;
-    }
+    if (!C.signedIn(cfg)) { show("signin"); return false; }
+    if (!(await C.hasAccess(cfg.server))) { show("signin"); say("Access to the server was removed. Sign in again."); return false; }
     return true;
   }
 
@@ -112,7 +113,6 @@
   $("tab-list").onclick = loadList;
   function openTab(page) { (window.browser || window.chrome).tabs.create({ url: (window.browser || window.chrome).runtime.getURL("src/" + page) }); window.close(); }
   $("signin").onclick = function () { openTab("signin.html"); };
-  $("use-token").onclick = function (e) { e.preventDefault(); (window.browser || window.chrome).runtime.openOptionsPage(); window.close(); };
   $("open-opts").onclick = function () { (window.browser || window.chrome).runtime.openOptionsPage(); window.close(); };
   $("open-web").onclick = async function () { if (await ready()) { web("/"); } };
   $("open-thread").onclick = function () { if (!current) { return; } web("/conversation/" + encodeURIComponent(current)); };

@@ -27,9 +27,10 @@ for (const t of ["chrome", "firefox"]) {
 }
 
 for (const t of ["chrome", "firefox"]) {
-  test("manifest." + t + " adds no permissions for phone sign-in and does not expose signin.html", () => {
+  test("manifest." + t + ": only identity is added (account sign-in), no host permissions, signin.html not exposed", () => {
     const m = JSON.parse(fs.readFileSync(path.join(root, "manifest." + t + ".json"), "utf8"));
-    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus"]);
+    // identity: launchWebAuthFlow for "Sign in with your account" (OAuth + PKCE); it grants no host access
+    assert.deepStrictEqual(m.permissions, ["storage", "contextMenus", "identity"]);
     assert.ok(!("web_accessible_resources" in m), "signin.html is opened by the extension itself, not exposed to pages");
     assert.ok(!("content_scripts" in m) && !("host_permissions" in m));
     assert.ok(!("content_security_policy" in m), "default MV3 CSP stays");
@@ -63,4 +64,26 @@ test("the extension's sanitize.js is the web app's, byte for byte", () => {
 test("popup.html loads sanitize.js before popup.js", () => {
   const h = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
   assert.ok(h.indexOf("sanitize.js") > 0 && h.indexOf("sanitize.js") < h.indexOf("popup.js"));
+});
+
+test("every page that loads client.js loads oauth.js and keystore.js before it", () => {
+  for (const page of ["popup.html", "options.html", "signin.html"]) {
+    const h = fs.readFileSync(path.join(root, "src", page), "utf8"), c = h.indexOf('src="client.js"');
+    assert.ok(c > 0, page);
+    for (const dep of ["oauth.js", "keystore.js"]) { const i = h.indexOf('src="' + dep + '"'); assert.ok(i > 0 && i < c, page + ": " + dep); }
+  }
+});
+
+test("sign-in tab: one server field and one Sign in button (OAuth only); options have no manual token entry", () => {
+  const s = fs.readFileSync(path.join(root, "src", "signin.html"), "utf8");
+  const b = /<button id="oauth"([^>]*)>([^<]*)<\/button>/.exec(s);
+  assert.ok(b && /aria-label="Sign in with your account"/.test(b[1]) && /title="Sign in with your account"/.test(b[1]));
+  assert.deepStrictEqual([...s.matchAll(/<input\b[^>]*id="([^"]+)"/g)].map((m) => m[1]), ["server"]);
+  assert.ok(!/identifier|phone\/|Use an API token/.test(s));
+  const o = fs.readFileSync(path.join(root, "src", "options.html"), "utf8");
+  assert.ok(!/<input\b/.test(o), "no server or token field in options");
+  assert.match(o, /id="binding" role="status"/);
+  for (const bt of o.matchAll(/<button\b([^>]*)>/g)) { assert.ok(/aria-label=/.test(bt[1]) && /title=/.test(bt[1]), bt[0]); }
+  const p = fs.readFileSync(path.join(root, "src", "popup.html"), "utf8");
+  assert.ok(!/use-token/.test(p));
 });
