@@ -176,7 +176,7 @@
     list[(at + (ev.shiftKey ? -1 : 1) + list.length) % list.length].focus();
   });
   function openDelete(c, restore, ev) {
-    closeForm(false); closeComposer(true, false);
+    closeForm(false); closeComposer("keep", false);
     var copy = B.deleteCopy(c), pointed = !!ev && ev.detail > 0;
     delTarget = { id: c.id, restore: restore };
     $("cb-delete-title").textContent = SG.clean(copy.title); $("cb-delete-text").textContent = copy.text;
@@ -198,6 +198,7 @@
       SG.setBusy(btn, false);
       if (!res.ok && res.status !== 404) { SG.flash("Could not delete the contact: " + B.errorText(res)); return; }
       closeDelete(false);
+      var gone = drafts.drop(t.id); if (gone) { window.SGMms.dispose(gone.d); }       // the contact is gone: so is its draft
       SG.flash(res.ok && res.data.also_on_phone ? "Contact deleted. It is removed from your phone the next time it is online." : "Contact deleted.", "ok");
       $("cb-search").focus();
       store.reload();
@@ -214,13 +215,18 @@
       number: function () { return target ? $("cp-number").value || target.number : ""; },
       onDevices: function () { resolve(); },
       onJob: function (job) {
-        var name = lastName;
+        var name = lastName;       // set by onSent, which runs first: the contact the message went to, even if the panel has moved on
         window.SGCompose.track(job, function (st, d) {
           if (st === "failed") { SG.flash("Message to " + name + " failed" + (d && d.error ? ": " + SG.clean(d.error) : "") + "."); }
           else if (st === "sent" || st === "delivered") { SG.flash("Message to " + name + " " + st + ".", "ok"); }
         });
       },
-      onSent: function () { closeComposer(false, true); SG.flash("Message to " + lastName + " queued.", "ok"); }
+      onSent: function (jobs, d) {
+        // a send that finished after the user opened another contact must not close that contact's panel (H2)
+        if (d && d.label) { lastName = d.label; }
+        if (!d || window.SGMms.isCurrent(d)) { closeComposer("sent", true); }
+        SG.flash("Message to " + lastName + " queued.", "ok");
+      }
     }));
     window.SGMms.mount({ pane: "cp-panel", number: function () { return target ? target.number : ""; } });
     return devicesReady;
@@ -231,8 +237,11 @@
     popAt(P.anchorFrom({ via: "key", rect: r || { left: 8, top: 8, right: 8, bottom: 8 } }), cp);
   }
   if (window.ResizeObserver) { new ResizeObserver(function () { if (!cp.hidden && !cp.classList.contains("sheet")) { placeComposer(); } }).observe(cp); }
+  // H2/H3: one draft per contact (text, subject, staged files, chosen number). Closing the panel parks it; opening the contact again
+  // brings it back; only an explicit Discard or a successful send clears it, and a contact's draft never shows for another contact.
+  var drafts = window.SGDraft.create({ isEmpty: function (w) { return window.SGMms.isEmpty(w.d); } });
   function setNumber(num) {
-    target.number = num;
+    target.number = num; window.SGMms.setTo(num);
     $("cp-open").setAttribute("href", B.conversationPath(num));
     $("cp-num-fixed").textContent = $("cp-num-field").hidden ? C.formatNumber(num) : "";
   }
@@ -240,7 +249,14 @@
     closeForm(false); closeDelete(false);
     var ready = ensureComposer(), choices = B.numberChoices(c), sel = $("cp-number");
     if (!choices.length) { return; }
-    target = { id: c.id, restore: restore || row.querySelector(".cb-attach"), name: SG.clean(c.name) || C.formatNumber(B.primaryNumber(c)), number: choices[0].value };
+    var same = target && target.id === c.id && !cp.hidden;
+    if (!same) {
+      closeComposer("keep", false);                            // another contact's panel is open: park its draft, show only this one's
+      var w = drafts.take(c.id), first = choices[0].value;
+      var num = w && choices.some(function (o) { return o.value === w.number; }) ? w.number : first;
+      target = { id: c.id, restore: restore || row.querySelector(".cb-attach"), name: SG.clean(c.name) || C.formatNumber(B.primaryNumber(c)), number: num };
+      window.SGMms.swap(w ? w.d : null, num, target.name);
+    } else if (restore) { target.restore = restore; }
     $("cp-name").textContent = lastName = target.name;
     SG.clear(sel);
     choices.forEach(function (o) { sel.appendChild(SG.el("option", { value: o.value, text: o.text })); });
@@ -250,17 +266,21 @@
     $("text").focus();
     if (files && files.length) { ready.then(function () { window.SGMms.addFiles(files); }); }
   }
-  function closeComposer(discard, focus) {
+  // how: "keep" (Escape, the close button, a Delete confirm opening: the draft is parked), "discard" (the explicit control), "sent"
+  function closeComposer(how, focus) {
     if (cp.hidden) { return; }
     cp.hidden = true;
     var t = target; target = null;
-    if (discard) { window.SGMms.discard(); $("text").value = ""; }
+    var out = window.SGMms.swap(null, "");
+    if (how === "keep" && t) { drafts.save(t.id, { d: out, number: t.number }); }
+    else if (how === "discard") { window.SGMms.dispose(out); }
     if (focus && t && t.restore && t.restore.isConnected) { t.restore.focus(); }
   }
   $("cp-number").addEventListener("change", function () { setNumber(this.value); window.SGMms.refresh(); });
-  $("cp-close").addEventListener("click", function () { closeComposer(true, true); });
+  $("cp-close").addEventListener("click", function () { closeComposer("keep", true); });
+  $("cp-discard").addEventListener("click", function () { closeComposer("discard", true); SG.flash("Draft discarded.", "ok"); });
   document.addEventListener("keydown", function (e) {      // capture: the Advanced settings popup (popover.js) takes the first Escape
-    if (e.key === "Escape" && !cp.hidden && $("adv-pop").hidden) { closeComposer(true, true); }
+    if (e.key === "Escape" && !cp.hidden && $("adv-pop").hidden) { closeComposer("keep", true); }
   }, true);
   function rowOf(ev) { return ev.target && ev.target.closest ? ev.target.closest("li.cb-row") : null; }
   function clearHot() { if (hot) { hot.classList.remove("drop-target"); hot = null; } }

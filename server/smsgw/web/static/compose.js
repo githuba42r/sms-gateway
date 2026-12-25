@@ -122,7 +122,7 @@
       var body = { to: to, text: text, device_id: dev || null, sim: sim === "" ? null : parseInt(sim, 10) };
       if (inflight) { return; }                // Task 62: one send at a time (a second Ctrl+Enter or click waits for the answer)
       // MMS (mms.js): opts.extra() adds {attachments, subject}, or returns false to hold the send (it says why)
-      var extra = opts.extra ? opts.extra() : null;
+      var extra = opts.extra ? opts.extra(to) : null;
       if (extra === false) { return; }
       Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
       inflight = true;
@@ -140,7 +140,9 @@
           return SG.flash("Send failed: " + SG.errorText(res));
         }
         SG.flash("", "ok");
-        document.getElementById("text").value = "";
+        // L5 + H1: clear the box only if it still holds what was sent and still belongs to the conversation it was sent to
+        var box = document.getElementById("text"), same = typeof opts.number !== "function" || opts.number() === to;
+        if (same && box.value === text) { box.value = ""; }
         if (opts.onSent) { opts.onSent(res.data.jobs || []); }
         (res.data.jobs || []).forEach(function (j) { opts.onJob(j, text); });
       });

@@ -448,8 +448,17 @@
   }
 
   // ---- selection / history ----
+  // H1: the composer (text, subject, staged attachments) belongs to the conversation it was typed in. Leaving a conversation parks its
+  // draft; opening one brings back its own (or an empty composer). Nothing is carried from one conversation to another.
+  var drafts = window.SGDraft.create({ isEmpty: window.SGMms.isEmpty });
+  function swapDraft(from, to) {
+    if (from === to) { return; }
+    var out = window.SGMms.swap(to ? drafts.take(to) : null, to);
+    if (from) { drafts.save(from, out); }
+  }
   function show(n, push) {
     gen++; again = false;
+    swapDraft(number, n);
     number = n; entries = []; older = null; sig = null;
     if (del.id) { closeDelete(false); }
     Menu.close(false);

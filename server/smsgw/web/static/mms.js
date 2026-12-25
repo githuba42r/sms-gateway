@@ -6,13 +6,17 @@
   "use strict";
   var SG = window.SG, A = window.SGAttach, F = window.SGFit;
   var $ = function (id) { return document.getElementById(id); };
-  var chips = [], files = {}, xhrs = {}, ctx = null, subjectOpen = false, dragDepth = 0;
+  // The compose state is ONE draft object (cur); the pages swap it per conversation / contact (swap, below), so staged files, the
+  // subject and the text never follow the user to another recipient. Async work (fit, upload) holds the draft it started in (d):
+  // it keeps going, and updates that draft, after the user has moved on.
+  function blank() { return { chips: [], files: {}, xhrs: {}, subjectOpen: false, subject: "", text: "", to: "", sent: false }; }
+  var cur = blank(), ctx = null, dragDepth = 0;
   var adapter = F.canvasAdapter(document, window);
 
   function current() { return window.SGCompose && window.SGCompose.current ? window.SGCompose.current() : { device: null, sim: "" }; }
   function limit() { var c = current(); return A.limitFor(c.device, c.sim); }
-  function text() { var t = $("text"); return t ? t.value : ""; }
-  function subject() { return subjectOpen ? $("mms-subject").value : ""; }
+  function text(d) { if (d && d !== cur) { return d.text; } var t = $("text"); return t ? t.value : ""; }
+  function subject(d) { if (d && d !== cur) { return d.subjectOpen ? d.subject : ""; } return cur.subjectOpen ? $("mms-subject").value : ""; }
 
   // ---- drawing the compose state ----
   function ring(chip) {
@@ -60,21 +64,21 @@
     var focusCls = focusKey && document.activeElement.classList.contains("chip-retry") ? "chip-retry" : "chip-remove";
     focusKey = focusKey ? focusKey.getAttribute("data-key") : null;
     SG.clear(list);
-    chips.forEach(function (c) { list.appendChild(chipNode(c)); });
-    box.hidden = chips.length === 0;
-    $("mms-subject-btn").hidden = chips.length === 0;
-    $("mms-subject-row").hidden = !(subjectOpen && chips.length);
-    var lim = limit(), m = A.meter(chips, text(), subject(), lim), st = A.sendState(chips, text(), subject(), lim, current().device);
+    cur.chips.forEach(function (c) { list.appendChild(chipNode(c)); });
+    box.hidden = cur.chips.length === 0;
+    $("mms-subject-btn").hidden = cur.chips.length === 0;
+    $("mms-subject-row").hidden = !(cur.subjectOpen && cur.chips.length);
+    var lim = limit(), m = A.meter(cur.chips, text(), subject(), lim), st = A.sendState(cur.chips, text(), subject(), lim, current().device);
     $("mms-meter-text").textContent = m.text;
     $("mms-over").textContent = m.overText;
     $("mms-over").hidden = !m.over;
     $("mms-meter").classList.toggle("over", !!m.over);
-    $("mms-beta").hidden = !(chips.length && A.BETA && A.canMms(current().device));
-    $("mms-reason").textContent = chips.length && !st.ok ? st.reason : "";
-    $("mms-reason").hidden = !(chips.length && !st.ok);
-    if (btn) { SG.setIcon(btn, "send", A.sendLabel(chips)); }
+    $("mms-beta").hidden = !(cur.chips.length && A.BETA && A.canMms(current().device));
+    $("mms-reason").textContent = cur.chips.length && !st.ok ? st.reason : "";
+    $("mms-reason").hidden = !(cur.chips.length && !st.ok);
+    if (btn) { SG.setIcon(btn, "send", A.sendLabel(cur.chips)); }
     var ta = $("text");
-    if (ta) { if (chips.length) { ta.removeAttribute("required"); } else { ta.setAttribute("required", ""); } }
+    if (ta) { if (cur.chips.length) { ta.removeAttribute("required"); } else { ta.setAttribute("required", ""); } }
     if (focusKey) {
       var again = list.querySelector('li[data-key="' + focusKey + '"] .' + focusCls) || list.querySelector('li[data-key="' + focusKey + '"] .chip-remove');
       if (again) { again.focus(); }
@@ -82,13 +86,13 @@
   }
 
   function say(msg) { var r = $("mms-live"); if (r) { r.textContent = msg; } }
-  function dispatch(a) { chips = A.reduce(chips, a); render(); }
+  function dispatch(a, d) { d = d || cur; d.chips = A.reduce(d.chips, a); if (d === cur) { render(); } }
 
   // ---- fitting + upload ----
   function csrf() {
     return SG.api("GET", "/api/v1/auth/csrf").then(function (r) { return r.ok && r.data ? r.data.csrf_token : null; });
   }
-  function upload(blob, type, name, thumbOf, onProgress) {
+  function upload(d, blob, type, name, thumbOf, onProgress) {
     return csrf().then(function (tok) {
       return new Promise(function (resolve) {
         var x = new XMLHttpRequest();
@@ -104,74 +108,78 @@
         };
         x.onerror = function () { resolve({ status: 0, ok: false, data: null }); };
         x.onabort = function () { resolve({ status: -1, ok: false, data: null }); };
-        if (onProgress) { xhrs[onProgress.key] = x; }
+        if (onProgress) { d.xhrs[onProgress.key] = x; }
         x.send(blob);
       });
     });
   }
 
-  function process(key) {
-    var c = A.find(chips, key), file = files[key];
+  function process(key, d) {
+    d = d || cur;
+    var c = A.find(d.chips, key), file = d.files[key];
     if (!c || !file) { return; }
-    var budget = A.budget(limit().bytes, chips, text(), subject(), key), bmp = null;
+    var budget = A.budget(limit().bytes, d.chips, text(d), subject(d), key), bmp = null;
     F.fit(file, budget, adapter).then(function (r) {
       bmp = r.bitmap || null;
       var preview = bmp ? adapter.preview(bmp) : null;
-      if (!A.find(chips, key)) { return null; }
-      dispatch({ type: "fitted", key: key, size: r.size, mime: r.type, name: r.name, preview: preview });
-      var prog = function (v) { dispatch({ type: "progress", key: key, value: v }); };
+      if (!A.find(d.chips, key)) { return null; }
+      dispatch({ type: "fitted", key: key, size: r.size, mime: r.type, name: r.name, preview: preview }, d);
+      var prog = function (v) { dispatch({ type: "progress", key: key, value: v }, d); };
       prog.key = key;
-      return upload(r.blob, r.type, r.name, null, prog).then(function (res) {
-        delete xhrs[key];
-        if (!A.find(chips, key)) {                           // removed while uploading: drop the staged copy too
+      return upload(d, r.blob, r.type, r.name, null, prog).then(function (res) {
+        delete d.xhrs[key];
+        if (!A.find(d.chips, key)) {                           // removed while uploading: drop the staged copy too
           if (res.ok && res.data) { SG.api("DELETE", "/api/v1/attachments/" + encodeURIComponent(res.data.id)); }
           return null;
         }
         if (!res.ok) {
           var code = res.status === 0 ? "network" : res.status === 429 ? "rate_limited" : (res.data && res.data.error) || ("http_" + res.status);
-          dispatch({ type: "failed", key: key, code: code, detail: res.data && res.data.detail });
-          say(SG.clean(c.name) + ": " + A.errorText({ code: code }, limit()));
+          dispatch({ type: "failed", key: key, code: code, detail: res.data && res.data.detail }, d);
+          if (d === cur) { say(SG.clean(c.name) + ": " + A.errorText({ code: code }, limit())); }
           return null;
         }
-        dispatch({ type: "uploaded", key: key, id: res.data.id });
-        say(A.announcement(chips, text(), subject(), limit()));
+        dispatch({ type: "uploaded", key: key, id: res.data.id }, d);
+        if (d === cur) { say(A.announcement(d.chips, text(), subject(), limit())); }
         if (!bmp) { return null; }
         return F.thumbnail(bmp, adapter).then(function (tb) {         // best effort: the bubble falls back to the full image
           if (!tb) { return null; }
-          return upload(tb, "image/jpeg", null, res.data.id).then(function (t) { if (t.ok) { dispatch({ type: "thumb", key: key, id: t.data.id }); } });
+          return upload(d, tb, "image/jpeg", null, res.data.id).then(function (t) { if (t.ok) { dispatch({ type: "thumb", key: key, id: t.data.id }, d); } });
         });
       });
     }, function (err) {
-      dispatch({ type: "failed", key: key, code: (err && err.code) || "decode", detail: err && err.detail });
-      say(SG.clean(c.name) + ": " + A.errorText({ code: err && err.code, detail: err && err.detail }, limit()));
+      dispatch({ type: "failed", key: key, code: (err && err.code) || "decode", detail: err && err.detail }, d);
+      if (d === cur) { say(SG.clean(c.name) + ": " + A.errorText({ code: err && err.code, detail: err && err.detail }, limit())); }
     }).then(function () { if (bmp) { adapter.release(bmp); } }, function () { if (bmp) { adapter.release(bmp); } });
   }
 
   function addFiles(list) {
+    var d = cur;
     var arr = Array.prototype.slice.call(list || []).filter(function (f) { return f && typeof f.size === "number"; });
     if (!arr.length) { return; }
     arr.forEach(function (f) {
       var c = A.newChip(f);
-      files[c.key] = f;
-      dispatch({ type: "add", chip: c });
+      d.files[c.key] = f;
+      dispatch({ type: "add", chip: c }, d);
     });
-    say(A.announcement(chips, text(), subject(), limit()));
+    say(A.announcement(d.chips, text(), subject(), limit()));
     // one at a time, in the order given: each file is fitted to what the earlier ones left
-    var keys = chips.filter(function (c) { return c.state === "fitting"; }).map(function (c) { return c.key; });
-    keys.reduce(function (p, k) { return p.then(function () { return new Promise(function (r) { process(k); waitSettled(k, r); }); }); }, Promise.resolve());
+    var keys = d.chips.filter(function (c) { return c.state === "fitting"; }).map(function (c) { return c.key; });
+    keys.reduce(function (p, k) { return p.then(function () { return new Promise(function (r) { process(k, d); waitSettled(k, r, d); }); }); }, Promise.resolve());
   }
-  function waitSettled(key, done) {
-    var t = setInterval(function () { var c = A.find(chips, key); if (!c || c.state !== "fitting") { clearInterval(t); done(); } }, 50);
+  function waitSettled(key, done, d) {
+    var t = setInterval(function () { var c = A.find(d.chips, key); if (!c || c.state !== "fitting") { clearInterval(t); done(); } }, 50);
   }
 
-  function remove(key, focusNext) {
-    var c = A.find(chips, key), idx = chips.indexOf(c);
+  function remove(key, focusNext, d, quiet) {
+    d = d || cur;
+    var c = A.find(d.chips, key), idx = d.chips.indexOf(c);
     if (!c) { return; }
-    if (xhrs[key]) { try { xhrs[key].abort(); } catch (e) { /* already done */ } delete xhrs[key]; }
-    if (c.id) { SG.api("DELETE", "/api/v1/attachments/" + encodeURIComponent(c.id)); }       // 409 once sent: nothing to do
-    delete files[key];
-    dispatch({ type: "remove", key: key });
-    say(SG.clean(c.name) + " removed. " + A.announcement(chips, text(), subject(), limit()));
+    if (d.xhrs[key]) { try { d.xhrs[key].abort(); } catch (e) { /* already done */ } delete d.xhrs[key]; }
+    if (c.id && !quiet) { SG.api("DELETE", "/api/v1/attachments/" + encodeURIComponent(c.id)); }       // 409 once sent: nothing to do
+    delete d.files[key];
+    dispatch({ type: "remove", key: key }, d);
+    if (d !== cur) { return; }
+    say(SG.clean(c.name) + " removed. " + A.announcement(d.chips, text(), subject(), limit()));
     if (focusNext) {
       var rest = $("mms-chips").querySelectorAll(".chip-remove");
       var to = rest[Math.min(idx, rest.length - 1)] || $("mms-attach");
@@ -181,25 +189,81 @@
   function retry(key) { dispatch({ type: "retry", key: key }); process(key); }
 
   function clearAll() {
-    chips = []; files = {}; subjectOpen = false;
+    cur.chips = []; cur.files = {}; cur.subjectOpen = false;
     if ($("mms-subject")) { $("mms-subject").value = ""; }
     $("mms-subject-btn").setAttribute("aria-expanded", "false");
     render();
   }
 
+  // ---- drafts: the compose state of one conversation / contact (draftmodel.js keeps them by key) ----
+  function isEmpty(d) { return !d || (!d.chips.length && !(d.text || "").trim() && !(d.subjectOpen && (d.subject || "").trim())); }
+  function paintSubject() {
+    var sb = $("mms-subject-btn");
+    if ($("mms-subject")) { $("mms-subject").value = cur.subjectOpen ? cur.subject : ""; }
+    if (sb) { sb.setAttribute("aria-expanded", cur.subjectOpen ? "true" : "false"); SG.setIcon(sb, "edit", cur.subjectOpen ? "Remove subject" : "Add subject"); }
+  }
+  // Parks the draft on screen (text and subject read from the page) and shows `next` (or an empty one) in its place. Uploads still
+  // running in the parked draft carry on and finish into it. `to` is the number the shown composer sends to.
+  function swap(next, to, label) {
+    var out = cur;
+    out.text = text(); out.subject = out.subjectOpen && $("mms-subject") ? $("mms-subject").value : out.subject;
+    cur = next || blank();
+    cur.to = to || ""; cur.label = label || "";
+    var t = $("text"); if (t) { t.value = cur.text || ""; }
+    paintSubject();
+    render();
+    return out;
+  }
+  // Releases what a draft staged on the server (explicit discard, or the contact it belonged to is gone).
+  function dispose(d) {
+    if (!d) { return; }
+    if (d === cur) { discard(); var t = $("text"); if (t) { t.value = ""; } return; }
+    d.chips.slice().forEach(function (c) { remove(c.key, false, d); });
+    d.text = ""; d.subject = ""; d.subjectOpen = false;
+  }
+  var sending = null;
+  // A send failed with unknown_attachment: find out which staged files the server no longer has and drop only those chips.
+  function pruneExpired(d) {
+    var ready = d.chips.filter(function (c) { return c.state === "ready" && c.id; });
+    Promise.all(ready.map(function (c) {
+      return fetch("/api/v1/attachments/" + encodeURIComponent(c.id), { method: "GET", headers: { Range: "bytes=0-0" }, credentials: "same-origin" })
+        .then(function (r) { return r.status === 404 ? c : null; }, function () { return null; });
+    })).then(function (gone) {
+      var lost = gone.filter(Boolean);
+      lost.forEach(function (c) { remove(c.key, false, d, true); });
+      if (lost.length) {
+        var msg = lost.map(function (c) { return SG.clean(c.name); }).join(", ") + (lost.length === 1 ? " expired" : " expired") + " and was removed from the message. Attach it again.";
+        SG.flash("Not sent: " + msg); say(msg);
+      }
+    });
+  }
+
   // ---- compose.js hooks ----
   function composeOptions(opts) {
-    opts.extra = function () {
-      if (!chips.length) { return null; }
-      var st = A.sendState(chips, text(), subject(), limit(), current().device);
+    opts.extra = function (to) {
+      sending = null;
+      if (!window.SGDraft.sameTarget(cur.to, to)) {         // the composer must still be the one the user sees (final review H1/H2)
+        SG.flash("Not sent: this message was prepared for another recipient. Reopen the conversation and try again."); return false;
+      }
+      if (!cur.chips.length) { sending = cur; return null; }
+      var st = A.sendState(cur.chips, text(), subject(), limit(), current().device);
       if (!st.ok) { SG.flash("Not sent: " + st.reason); say(st.reason); return false; }
-      var o = { attachments: A.readyIds(chips) };
+      var o = { attachments: A.readyIds(cur.chips) };
       if (subject().trim()) { o.subject = subject().trim(); }
+      sending = cur;
       return o;
     };
-    opts.errorText = function (code, detail) { return chips.length ? A.sendErrorText(code, detail) : null; };
+    opts.errorText = function (code, detail) {
+      if (code === "unknown_attachment" && sending) { pruneExpired(sending); }
+      return cur.chips.length || (sending && sending.chips.length) ? A.sendErrorText(code, detail) : null;
+    };
     var prevSent = opts.onSent;          // the page's own hook (Contacts popover) runs after the chips are cleared
-    opts.onSent = function (jobs) { if (chips.length) { clearAll(); say("MMS queued for sending."); } if (prevSent) { prevSent(jobs); } };
+    opts.onSent = function (jobs) {
+      var d = sending; sending = null;
+      if (d && d !== cur) { d.sent = true; d.chips = []; d.files = {}; d.text = ""; d.subject = ""; }    // sent from a draft the user has left
+      else if (cur.chips.length) { clearAll(); say("MMS queued for sending."); }
+      if (prevSent) { prevSent(jobs, d); }
+    };
     var prev = opts.onDevices;
     opts.onDevices = function (d) { render(); if (prev) { prev(d); } };
     return opts;
@@ -282,14 +346,14 @@
     $("mms-attach").addEventListener("click", function () { input.click(); });
     input.addEventListener("change", function () { addFiles(input.files); input.value = ""; });
     $("mms-subject-btn").addEventListener("click", function () {
-      subjectOpen = !subjectOpen;
-      this.setAttribute("aria-expanded", subjectOpen ? "true" : "false");
-      SG.setIcon(this, "edit", subjectOpen ? "Remove subject" : "Add subject");
+      cur.subjectOpen = !cur.subjectOpen;
+      this.setAttribute("aria-expanded", cur.subjectOpen ? "true" : "false");
+      SG.setIcon(this, "edit", cur.subjectOpen ? "Remove subject" : "Add subject");
       render();
-      if (subjectOpen) { $("mms-subject").focus(); } else { $("mms-subject").value = ""; }
+      if (cur.subjectOpen) { $("mms-subject").focus(); } else { $("mms-subject").value = ""; }
     });
     ["input", "change"].forEach(function (t) { $("mms-subject").addEventListener(t, render); });
-    $("text").addEventListener("input", function () { if (chips.length) { render(); } });
+    $("text").addEventListener("input", function () { if (cur.chips.length) { render(); } });
     ["device", "sim"].forEach(function (id) { var e = $(id); if (e) { e.addEventListener("change", render); } });
     // paste an image into the message box
     $("text").addEventListener("paste", function (ev) {
@@ -362,8 +426,8 @@
   }
 
   // Drops every staged file (and its server copy): the Contacts popover was closed without sending.
-  function discard() { chips.slice().forEach(function (c) { remove(c.key, false); }); if (subjectOpen) { clearAll(); } }
+  function discard() { cur.chips.slice().forEach(function (c) { remove(c.key, false); }); if (cur.subjectOpen) { clearAll(); } }
 
-  window.SGMms = { mount: mount, discard: discard, count: function () { return chips.length; }, composeOptions: composeOptions, decorate: decorate, addFiles: addFiles, refresh: render,
+  window.SGMms = { mount: mount, discard: discard, swap: swap, dispose: dispose, isEmpty: isEmpty, isCurrent: function (d) { return d === cur; }, setTo: function (to) { cur.to = to || ""; }, count: function () { return cur.chips.length; }, composeOptions: composeOptions, decorate: decorate, addFiles: addFiles, refresh: render,
                    setLookup: function (fn) { if (ctx) { ctx.lookup = fn; } } };
 })();

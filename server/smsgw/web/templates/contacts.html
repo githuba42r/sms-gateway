@@ -57,7 +57,7 @@
    (compose.js + mms.js) with the recipient fixed to one of the contact's numbers; static/contactspage.js places and fills it. #}
 <section class="card cp-pop confirm-pop" id="cp-panel" role="dialog" aria-labelledby="cp-title" tabindex="-1" hidden>
   {{ mms_overlay() }}
-  <div class="page-head"><h2 id="cp-title">New message</h2>{{ settings_button() }}{{ icon_button("cp-close", "x", "Close the message panel, discard attached files", kind="subtle") }}</div>
+  <div class="page-head"><h2 id="cp-title">New message</h2>{{ settings_button() }}{{ icon_button("cp-discard", "trash", "Discard this message and its attached files", kind="subtle") }}{{ icon_button("cp-close", "x", "Close the message panel (your draft is kept)", kind="subtle") }}</div>
   {{ settings_status() }}
   <form id="compose" class="compose cp-form">
     <p class="cp-to"><span class="muted">To</span> <strong id="cp-name"></strong> <span id="cp-num-fixed" class="muted"></span></p>
@@ -100,5 +100,6 @@
 <script src="{{ url_for('web.static', filename='compose.js') }}"></script>
 <script src="{{ url_for('web.static', filename='attachmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='mmsfit.js') }}"></script>
+<script src="{{ url_for('web.static', filename='draftmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='mms.js') }}"></script>
 <script src="{{ url_for('web.static', filename='contactspage.js') }}"></script>{% endblock %}
