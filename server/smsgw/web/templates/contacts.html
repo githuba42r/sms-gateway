@@ -39,7 +39,7 @@
   </form>
 </section>
 
-<div class="reset-panel" id="cb-delete-panel" role="alertdialog" aria-labelledby="cb-delete-title" aria-describedby="cb-delete-text" tabindex="-1" hidden>
+<div class="reset-panel confirm-pop" id="cb-delete-panel" role="alertdialog" aria-labelledby="cb-delete-title" aria-describedby="cb-delete-text" tabindex="-1" hidden>
   <h3 id="cb-delete-title">Delete contact?</h3>
   <p id="cb-delete-text"></p>
   <p class="reset-consequence" id="cb-delete-note"></p>
@@ -67,4 +67,5 @@
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='contactsmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='contactbookmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='popmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='contactspage.js') }}"></script>{% endblock %}
