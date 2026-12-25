@@ -11,7 +11,8 @@ INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.I)
 INLINE_STYLE = re.compile(r"<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:", re.I)
 
 AUTH_TITLES = ["Local sign-in and resetting an administrator password", "Two-factor authentication and recovery",
-               "Signup policy and invitations", "Google sign-in via Firebase Authentication", "Login-page policy"]
+               "Signup policy and invitations", "Google sign-in via Firebase Authentication", "Login-page policy",
+               "Phone sign-in (approve on the registered phone)"]
 FCM_TITLES = ["Client options (google-services.json)", "Service-account key", "Verify"]
 
 

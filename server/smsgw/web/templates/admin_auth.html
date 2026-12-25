@@ -8,7 +8,8 @@
   {"title": "Two-factor authentication and recovery", "short": "Two-factor", "kind": "info", "state": "complete"},
   {"title": "Signup policy and invitations", "short": "Signup policy", "kind": "info", "state": "complete"},
   {"title": "Google sign-in via Firebase Authentication", "short": "Google sign-in", "kind": "optional", "state": "todo", "setup_id": "authentication"},
-  {"title": "Login-page policy", "short": "Login-page policy", "kind": "optional", "state": "todo"}] %}
+  {"title": "Login-page policy", "short": "Login-page policy", "kind": "optional", "state": "todo"},
+  {"title": "Phone sign-in (approve on the registered phone)", "short": "Phone sign-in", "kind": "optional", "state": "todo", "setup_id": "phone_signin"}] %}
 {% block title %}Authentication - SMS Gateway{% endblock %}
 {% block page %}admin-auth{% endblock %}
 {% block bodydata %} data-server-host="{{ server_host }}"{% endblock %}
@@ -19,7 +20,7 @@
 
 <section class="card">
 <h2>Login security setup</h2>
-<p>Five short steps cover how people sign in. Steps 1 to 3 need nothing from Google; 4 and 5 are optional. Open any step in any order. Error help: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>.</p>
+<p>Six short steps cover how people sign in. Steps 1 to 3 need nothing from Google; 4 to 6 are optional. Open any step in any order. Error help: <a href="/admin/firebase-guide#login-security">Firebase guide, Login security help</a>.</p>
 <p class="status-line" id="auth-overall" role="status" aria-live="polite"><strong>Current state:</strong> loading&hellip;</p>
 </section>
 
@@ -165,6 +166,36 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 </ul>
 {% endcall %}
 <p class="done-when" id="done-csp" role="status" aria-live="polite">You're done when: you picked one alternative; for 2 and 3 the check above shows exactly one policy header on <code>/login</code> with <code>https://apis.google.com</code> in <code>script-src</code>, and <em>Sign in with Google</em> opens the popup.</p>
+{% endcall %}
+
+{% call wizard_step(6, steps) %}
+<p class="purpose"><strong>What it is for:</strong> users sign in by approving a request on their registered phone. The login page then opens on a <strong>Phone</strong> tab: the person types their email or mobile number, the browser shows a 2-digit number and the phone offers three; tapping the matching one signs them in. The <strong>Password</strong> tab keeps username/password and Google sign-in. Status: <strong id="phone-status">...</strong></p>
+<ul class="compact-list">
+  <li><strong>Needs:</strong> <a href="/admin/fcm">Push messaging</a> (required: the switch stays disabled until it is configured) and, optionally, <a href="/admin/email">Email</a> for the notice when phone sign-in is paused after three refusals.</li>
+  <li><strong>Users only.</strong> Administrators keep password + two-factor. An account with two-factor still enters its code unless the phone confirmed with its fingerprint or screen lock.</li>
+</ul>
+<form id="phone-signin-form">
+  <label class="inline"><input type="checkbox" name="phone_signin_enabled"> Offer phone sign-in on the login page</label>
+  {{ icon_button("phone-signin-save", "save", "Save phone sign-in", kind="primary", type="submit", text="Save phone sign-in") }}
+</form>
+<p class="muted" id="phone-push-missing" hidden>Push messaging is not configured yet: set it up first under <a href="/admin/fcm">Push messaging</a>.</p>
+<table class="filetable" id="phone-counts">
+  <caption>Who could sign in this way (counts only)</caption>
+  <tbody>
+    <tr><th scope="row">Users with an email address</th><td id="pc-email">-</td></tr>
+    <tr><th scope="row">Users with a mobile number on Account security</th><td id="pc-mobile">-</td></tr>
+    <tr><th scope="row">Users whose phone reports its SIM number</th><td id="pc-sim">-</td></tr>
+    <tr><th scope="row">Users with a phone that approves sign-ins</th><td id="pc-approving">-</td></tr>
+  </tbody>
+</table>
+{% call more() %}
+<ul>
+  <li>A phone approves sign-ins while the app's setting <em>Approve sign-ins on this phone</em> is on (the default after the app update). The app can ask for the fingerprint or screen lock before approving (<em>Require fingerprint to approve sign-ins</em>, on by default).</li>
+  <li>Requests expire after 2 minutes. Three refusals within an hour pause phone sign-in for that account for one hour (audited); password sign-in is unaffected.</li>
+  <li>The login page never tells whether an account or a phone exists: an unknown identifier looks exactly like a known one.</li>
+</ul>
+{% endcall %}
+<p class="done-when" id="done-phone" role="status" aria-live="polite">You're done when: the login page opens on the <strong>Phone</strong> tab (open <a href="/login" target="_blank" rel="noopener">/login</a> in a private window to check).</p>
 {% endcall %}
 
 {{ wizard_close() }}

@@ -32,6 +32,21 @@
     byId("lnk-general").href = v.links.general;
     byId("lnk-domains").href = v.links.domains;
     byId("step4-links-note").hidden = v.links.specific;
+    var pf = byId("phone-signin-form");
+    if (pf) {
+      var ready = d.phone_signin_ready !== false;
+      pf.phone_signin_enabled.checked = !!d.phone_signin_enabled;
+      pf.phone_signin_enabled.disabled = !ready && !d.phone_signin_enabled;
+      byId("phone-push-missing").hidden = ready;
+      byId("phone-status").textContent = d.phone_signin_enabled ? (ready ? "on" : "on, but push messaging is not ready") : "off";
+      var c = d.phone_signin_counts || {};
+      [["pc-email", "users_with_email"], ["pc-mobile", "users_with_mobile_field"], ["pc-sim", "users_with_sim_number"],
+       ["pc-approving", "users_with_approving_phone"]].forEach(function (x) {
+        byId(x[0]).textContent = typeof c[x[1]] === "number" ? String(c[x[1]]) : "-";
+      });
+      var dp = byId("done-phone");
+      if (d.phone_signin_enabled && ready) { dp.textContent = "Phone sign-in is on: the login page opens on the Phone tab."; dp.className = "done-when ok"; }
+    }
     var all = byId("auth-overall");
     all.textContent = "Current state: " + v.local.text + " " + v.signup.text + " Google sign-in: " + (v.allDone ? "ready" : (d.firebase_enabled ? "not ready yet" : "off (optional)")) + ".";
     all.className = "status-line ok";
@@ -69,5 +84,12 @@
     var f = ev.target;
     save({ signup_enabled: f.signup_enabled.checked, signup_requires_approval: f.signup_requires_approval.checked });
   });
+  var psf = byId("phone-signin-form");
+  if (psf) {
+    psf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      save({ phone_signin_enabled: psf.phone_signin_enabled.checked });
+    });
+  }
   load();
 })();

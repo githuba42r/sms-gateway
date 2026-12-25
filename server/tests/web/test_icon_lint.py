@@ -36,12 +36,19 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "recover-go": "the one action of the e-mailed TOTP recovery page (turns 2FA off)",
     "verify-go": "the one action of the e-mailed address verification page",
     "gate-confirm-skip": "final confirmation of skipping the 2FA setup gate",
+    # phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §4.1)
+    "phone-submit": "primary submit of the phone sign-in form",
+    "phone-resend": "the one action of the phone sign-in waiting panel",
+    "phone-retry": "restart after the phone sign-in expired or was refused",
+    "phone-totp-verify": "the TOTP step after a phone approval",
+    "phone-lost-send": "the one action of the phone flow's lost-authenticator panel (as lost-send)",
     # (3) buttons that erase a one-time secret or change security state: a bare glyph is too easy to hit blind
     "done-secret": "erases a one-time secret from the page (next to the Copy icon): 'Done, clear it'",
     "codes-done": "erases the recovery codes from the page: 'I have saved them'",
     "enrol-begin": "starts the authenticator enrolment (the single action of that panel)",
     "regen-codes": "replaces the recovery codes",
     "disable-2fa": "turns two-factor authentication off",
+    "mobile-save": "changes a sign-in identifier (the account mobile number, phone sign-in)",
     # (4) Google sign-in: icon + the word 'Google' (brand-neutral hand-drawn mark)
     "google-signin": "login page Google button",
     "invite-google": "invitation page Google button",
@@ -53,6 +60,7 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "gconfig-save": "Authentication wizard step 4",
     "mail-save": "Email wizard step 1",
     "test-send": "Email wizard step 2",
+    "phone-signin-save": "Authentication wizard step 6",
 }
 VISIBLE_TEXT_ALLOWED_IDS = set(VISIBLE_TEXT_ALLOWED_REASONS)
 # the final red confirm of a Reset / Delete panel (its text is the panel copy, e.g. "Yes, reset the client options")

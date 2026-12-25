@@ -533,3 +533,20 @@ body[data-page="conversations"] main { max-width: 80rem; }
 .new-msgs[hidden] { display: none; }
 .new-msgs .icon-btn { pointer-events: auto; box-shadow: 0 2px 10px rgba(0, 0, 0, .3); border-radius: 999px; }
 .flip-v .icon { transform: rotate(180deg); }
+
+/* Phone sign-in (spec §4.1): the Phone / Password segmented control and the waiting panel. The tablist is added by
+   phonelogin.js (without JavaScript it stays hidden and the password panel shows as before). */
+.seg-tabs { display: flex; gap: 0; margin: 0 0 1rem; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+.seg-tabs[hidden] { display: none; }
+.seg-tabs .tab { flex: 1 1 0; min-height: 44px; padding: .5rem .75rem; background: transparent; color: var(--fg); border: 0;
+  font-weight: 600; }
+.seg-tabs .tab + .tab { border-left: 1px solid var(--border-strong); }
+.seg-tabs .tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
+.seg-tabs .tab:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.login-panel[hidden], #phone-wait[hidden], #phone-result[hidden], #phone-lost[hidden] { display: none; }
+.match-number { font-size: clamp(3rem, 18vw, 5rem); font-weight: 700; line-height: 1.1; text-align: center; margin: .25rem 0 .5rem;
+  font-variant-numeric: tabular-nums; letter-spacing: .05em; }
+.countdown { text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+#phone-wait-title:focus { outline: none; }
+#phone-wait-title:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+#phone-wait .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

@@ -24,7 +24,8 @@ FIREBASE_CONNECT = ("https://identitytoolkit.googleapis.com https://securetoken.
 _SETUP_OPEN = ("/setup", "/healthz")
 _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/api/v1/auth/login/totp",
                         "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup",
-                        "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover"}
+                        "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover",
+                        "/api/v1/auth/phone/start"}
 
 
 def firebase_sdk_available() -> bool:
@@ -32,7 +33,7 @@ def firebase_sdk_available() -> bool:
     return all((d / f).is_file() for f in _FIREBASE_SDK)
 
 
-def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
+def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprint:
     bp = Blueprint("web", __name__, template_folder=str(WEB_DIR / "templates"),
                    static_folder=str(WEB_DIR / "static"), static_url_path="/static")
     repos = services.repos
@@ -120,8 +121,9 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         if cookie and google:
             target = services.lifecycle.claim_account(services.claims.verify(cookie))
             claimed = mask_email(target.email) if target is not None else None
+        phone = (not setup) and phoneauth is not None and phoneauth.enabled()
         resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
-                                          needs_setup=setup, google=google, claimed_email=claimed))
+                                          needs_setup=setup, google=google, claimed_email=claimed, phone=phone))
         if cookie and claimed is None:
             services.claims.clear(resp)
         return resp
@@ -211,7 +213,8 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         if acct is None:
             return redirect("/login")
         return render_template("security.html", account=acct, is_admin=acct.role == "admin",
-                               applicable=services.twofactor.is_local(acct))
+                               applicable=services.twofactor.is_local(acct),
+                               phone_card=acct.role == "user" and services.twofactor.is_local(acct))
 
     def _admin_redirect(target: str):
         acct = _session_account()

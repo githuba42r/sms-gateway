@@ -68,9 +68,29 @@
 </form>
 <p class="muted" id="email-note">A link is sent to the new address; nothing changes until you open it, and the old address is told about the change.</p>
 </section>
+{% if phone_card %}
+<section class="card" id="phone-card">
+<h2>Phone sign-in</h2>
+<p>With phone sign-in, the login page shows a number and your phone offers three numbers: tap the one the browser shows to sign in. You can sign in with your email address, the mobile number below, or a number your phones report.</p>
+<p class="muted" id="phone-signin-state" role="status" aria-live="polite"></p>
+<p>Mobile number for sign-in: <strong id="mobile-current">...</strong></p>
+<form id="mobile-form" autocomplete="off">
+  <label>Mobile number <input name="mobile" type="tel" autocomplete="tel" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label id="mobile-code-label" hidden>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+  <div class="actions">{{ icon_button("mobile-save", "save", "Save the mobile number", kind="primary", type="submit", text="Save") }} {{ icon_button("mobile-remove", "trash", "Remove the mobile number (needs the password above)", kind="danger") }}</div>
+</form>
+<p>Numbers your phones report: <strong id="sim-count">0</strong></p>
+<p class="muted">Many carriers do not tell the phone its own number, so this is often 0. Your email address or the mobile number above still work.</p>
+<h3>Phones that approve sign-ins</h3>
+<ul id="approving-list" class="plain"></ul>
+<p id="approving-none" class="muted" hidden>None yet. Turn on <em>Approve sign-ins on this phone</em> in the SMS Gateway app.</p>
+</section>
+{% endif %}
 {% endif %}
 {% endblock %}
 {% block scripts %}{% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
 <script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setupgate.js') }}"></script>
-<script src="{{ url_for('web.static', filename='security.js') }}"></script>{% endif %}{% endblock %}
+<script src="{{ url_for('web.static', filename='security.js') }}"></script>
+{% if phone_card %}<script src="{{ url_for('web.static', filename='phonesecurity.js') }}"></script>{% endif %}{% endif %}{% endblock %}
