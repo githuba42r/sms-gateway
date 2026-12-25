@@ -275,6 +275,7 @@ contact_syncs = Table(
     Column("updated_ts", BigInteger, nullable=False),
     Column("last_complete_ts", BigInteger),
     Column("count", Integer, nullable=False, server_default="0"),
+    Column("refresh_ring_ts", BigInteger),     # 0021: last `contacts` doorbell ring (periodic refresh, §8.1)
 )
 
 webhooks = Table(

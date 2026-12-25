@@ -270,6 +270,7 @@ class ContactSync:
     updated_ts: int
     last_complete_ts: Optional[int] = None
     count: int = 0
+    refresh_ring_ts: Optional[int] = None    # last `contacts` doorbell ring (periodic refresh, migration 0021)
 
 
 @dataclass(frozen=True)
@@ -657,6 +658,12 @@ class ContactRepo(Protocol):
     def count_for_device(self, device_id: str) -> int: ...
     def delete_for_device(self, device_id: str) -> int: ...
     def delete_for_account(self, account_id: str) -> tuple[int, int]: ...  # (devices touched, contacts deleted)
+    # periodic refresh (§8.1): sync states of ACTIVE, pushable devices of ACTIVE accounts that completed a sync at or before
+    # ``completed_before`` and were not rung after ``rung_before`` (oldest sync first)
+    def refresh_candidates(self, completed_before: int, rung_before: int, limit: int) -> list[ContactSync]: ...
+    # compare-and-set claim: True when the ring time was set (it was NULL or <= ``rung_before``)
+    def claim_refresh_ring(self, device_id: str, now: int, rung_before: int) -> bool: ...
+    def note_ring(self, device_id: str, now: int) -> None: ...   # a ring from the web (no row = never synced: nothing)
 
 
 class ContactBookRepo(Protocol):
