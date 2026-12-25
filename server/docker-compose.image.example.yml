@@ -1,0 +1,15 @@
+# Run the published image (no build): SQLite, one container. Copy .env.example to .env, set PUBLIC_URL, then:
+#   docker compose -f docker-compose.image.example.yml up -d
+# Pin a version in production (SMSGW_TAG=0.1.1); `latest` is the newest stable release. Run exactly ONE container.
+services:
+  smsgw:
+    image: ghcr.io/githuba42r/sms-gateway:${SMSGW_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Publish on loopback only and put a TLS reverse proxy in front (docs/self-hosting.md).
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - smsgw-data:/data          # database, master.key, server.pem (back this up)
+volumes:
+  smsgw-data:
