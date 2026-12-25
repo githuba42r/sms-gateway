@@ -6,7 +6,8 @@ checklist can be edited independently.
 
 ## Pair by QR (with the confirmation screen)
 
-1. Web UI, Devices, Pair: a QR code appears.
+1. Web UI (a **user** account, not the administrator), **Devices**, **Pair a new device**: a QR code appears. Push (Firebase) must be
+   set up on the server first, otherwise pairing stops with "This server has no push (Firebase) setup yet".
 2. App, "Scan QR code". Accept the phone-permission prompt (SIM numbers; declining registers the phone with no numbers).
 3. Scan. **Nothing has changed on the phone yet.** A dialog shows the server **host** exactly as the phone will use it
    (international names appear as punycode, `xn--...`), the Firebase **project id**, and "This server will be able to send SMS
@@ -133,7 +134,7 @@ top bar, which opens a drawer of settings pages. Each page is its own screen wit
 The open page survives rotation and process death. Before pairing, the pairing screens (scan QR, host and code, confirm) are unchanged.
 
 **Main screen** shows only:
-- **Connection**: *Connected* (the last heartbeat succeeded and is not older than two intervals plus 15 minutes), *Not connected*
+- **Connection**: *Last check-in OK* (the last heartbeat succeeded and is not older than two intervals plus 15 minutes), *Not connected*
   (no heartbeat yet, a network or server error, or too old) or *Pairing needs attention* (the server answered 401, or secure storage
   is unavailable, or the pairing was reset).
 - **Last message**: direction (Sent or Received), a short status (sent: sending, sent to the network, delivered, failed; received:
