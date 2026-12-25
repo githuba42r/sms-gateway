@@ -25,12 +25,25 @@ class InboundViewModel @Inject constructor(
     private val outbox: InboundOutbox,
     private val status: InboundStatusStore,
     private val coordinator: InboundCoordinator,
+    private val mmsSettings: com.a42r.smsgateway.mms.MmsSettings,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(snapshot(0))
     val ui: StateFlow<InboundUi> = _ui.asStateFlow()
 
+    private val _mms = MutableStateFlow(mmsUi())
+    val mms: StateFlow<MmsUi> = _mms.asStateFlow()
+
     init { refresh() }
+
+    private fun mmsUi() = MmsUi(
+        receiving = granted(Manifest.permission.READ_SMS), sendBeta = mmsSettings.sendEnabled,
+        canSend = granted(Manifest.permission.SEND_SMS), historyWifiOnly = mmsSettings.historyWifiOnly,
+    )
+
+    /** "MMS sending (Beta)". Switching it re-sends the heartbeat so the server learns the `mms_send` capability soon. */
+    fun setMmsSend(on: Boolean) { mmsSettings.sendEnabled = on; _mms.value = mmsUi() }
+    fun setMmsHistoryWifiOnly(on: Boolean) { mmsSettings.historyWifiOnly = on; _mms.value = mmsUi() }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
@@ -40,7 +53,7 @@ class InboundViewModel @Inject constructor(
     fun refresh() {
         viewModelScope.launch {
             val n = withContext(Dispatchers.IO) { runCatching { outbox.count() }.getOrDefault(0) }
-            _ui.value = snapshot(n)
+            _ui.value = snapshot(n); _mms.value = mmsUi()
         }
     }
 
@@ -51,3 +64,6 @@ class InboundViewModel @Inject constructor(
 
     fun dismissDropped() { status.dismissDropped(); refresh() }
 }
+
+/** What the Messages page shows about MMS. [receiving]: READ_SMS is granted (the provider is where MMS are read from). */
+data class MmsUi(val receiving: Boolean, val sendBeta: Boolean, val canSend: Boolean, val historyWifiOnly: Boolean)

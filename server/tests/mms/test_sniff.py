@@ -13,12 +13,16 @@ VECTORS = json.loads((Path(__file__).resolve().parents[3] / "docs" / "test-vecto
 
 @pytest.mark.parametrize("v", VECTORS["sniff"], ids=lambda v: v["name"])
 def test_sniff_vectors(v):
-    assert sniff(bytes.fromhex(v["hex"])) == v["family"]
+    data = bytes.fromhex(v["hex"])
+    assert sniff(data) == v["family"]
+    if "content_type" in v:            # a declared type that agrees with the bytes is what an inbound part keeps
+        assert inbound_type(v["content_type"], data) == v["content_type"]
 
 
 @pytest.mark.parametrize("v", VECTORS["device_msg_id"], ids=lambda v: v["input"])
 def test_device_msg_id_vectors_are_sha256_of_the_documented_input(v):
-    want = f"mms-v1|{v['direction']}|{v['m_id']}" if v["m_id"] else f"mms-v1p|{v['direction']}|{v['_id']}|{v['date']}"
+    want = (f"mms-v1|{v['direction']}|{v['m_id']}" if v["m_id"]
+            else f"mms-v1p|{v['direction']}|{v['provider_id']}|{v['date_s']}")      # same rule as the phone's MmsKey
     assert v["input"] == want
     assert hashlib.sha256(want.encode()).hexdigest() == v["device_msg_id"]
     assert len(v["device_msg_id"]) == 64                       # fits device_msg_id (<= 128) and the part URL
@@ -26,6 +30,7 @@ def test_device_msg_id_vectors_are_sha256_of_the_documented_input(v):
 
 def test_vectors_file_shape():
     assert isinstance(VECTORS["description"], str) and VECTORS["sniff"] and VECTORS["device_msg_id"]
+    assert VECTORS["pdu_encode"] and VECTORS["send_conf"]          # the phone's encoder vectors live in the same file
 
 
 def test_script_capable_types_never_survive_inbound():

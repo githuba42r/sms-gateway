@@ -18,11 +18,13 @@ data class ChecklistInputs(
     val receiveSms: PermissionSnapshot = PermissionSnapshot(granted = false, asked = false, canAskAgain = true),
     /** READ_SMS (Task 17): optional, only for uploading existing messages / the web Resync. Never blocks "all set". */
     val readSms: PermissionSnapshot = PermissionSnapshot(granted = false, asked = false, canAskAgain = true),
+    /** RECEIVE_MMS: optional, only the early "an MMS is arriving" wake-up (MMS are read from the provider with READ_SMS). Never blocks "all set". */
+    val receiveMms: PermissionSnapshot = PermissionSnapshot(granted = false, asked = false, canAskAgain = true),
 )
 
 data class ChecklistRow(val id: Id, val state: State) {
     /** [ReceiveSms] (required) and [ReadSms] (optional) are the Task 17 rows. */
-    enum class Id { SendSms, PhoneInfo, Notifications, Battery, ReceiveSms, Contacts, RestrictedSettings, ReadSms, WriteContacts }
+    enum class Id { SendSms, PhoneInfo, Notifications, Battery, ReceiveSms, Contacts, RestrictedSettings, ReadSms, WriteContacts, ReceiveMms }
     /** [Optional] = contacts permission never asked; [NotAllowed] = denied/revoked but can be asked again. Neither counts against "all set". */
     enum class State { Ok, NeedsAction, PermanentlyDenied, NotApplicable, Guidance, Optional, NotAllowed }
 }
@@ -30,7 +32,7 @@ data class ChecklistRow(val id: Id, val state: State) {
 data class Checklist(val rows: List<ChecklistRow>, val allSet: Boolean, val highlightRestricted: Boolean) {
     companion object {
         /** Offered, never demanded: they do not count against "all set" and are not asked again after a denial. */
-        val OPTIONAL = setOf(ChecklistRow.Id.Contacts, ChecklistRow.Id.ReadSms, ChecklistRow.Id.WriteContacts)
+        val OPTIONAL = setOf(ChecklistRow.Id.Contacts, ChecklistRow.Id.ReadSms, ChecklistRow.Id.WriteContacts, ChecklistRow.Id.ReceiveMms)
 
         /** Pure: every row state is derived from [i]. [extraRows] (later tasks) are placed before the restricted-settings guidance. */
         fun build(i: ChecklistInputs, extraRows: List<ChecklistRow> = emptyList()): Checklist {
@@ -55,10 +57,11 @@ data class Checklist(val rows: List<ChecklistRow>, val allSet: Boolean, val high
             val contacts = optional(ChecklistRow.Id.Contacts, i.contacts)
             val readSms = optional(ChecklistRow.Id.ReadSms, i.readSms)
             val writeContacts = optional(ChecklistRow.Id.WriteContacts, i.writeContacts)
-            val rows = permRows + battery + contacts + writeContacts + readSms + extraRows + guidance
+            val receiveMms = optional(ChecklistRow.Id.ReceiveMms, i.receiveMms)
+            val rows = permRows + battery + contacts + writeContacts + readSms + receiveMms + extraRows + guidance
             val allSet = rows.filter { it.state != ChecklistRow.State.Guidance && it.id !in OPTIONAL }.all { it.state == ChecklistRow.State.Ok || it.state == ChecklistRow.State.NotApplicable }
             // A blocked SMS permission (send, receive or read) is what Android's restricted settings cause for sideloaded apps.
-            return Checklist(rows, allSet, i.sdk >= 33 && (permRows + readSms).any { it.state == ChecklistRow.State.PermanentlyDenied })
+            return Checklist(rows, allSet, i.sdk >= 33 && (permRows + readSms + receiveMms).any { it.state == ChecklistRow.State.PermanentlyDenied })
         }
     }
 }

@@ -247,7 +247,7 @@ private fun limitText(detail: String) = when (detail) {
 
 /** The whole row (switch + text) is one toggleable element, so TalkBack reads the label with the state and the row is the touch target. */
 @Composable
-private fun LabelledSwitch(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+internal fun LabelledSwitch(label: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,

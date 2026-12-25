@@ -20,7 +20,9 @@ class JobReporter(private val api: GatewayApi, private val ledger: JobLedger, pr
             val steps = if (rec.desired == "delivered" && rec.reported != "sent" && rec.reported != "delivered")
                 listOf("sent", "delivered") else listOf(rec.desired!!)
             for (step in steps) {
-                val out = try { api.report(rec.jobId, step, segmentsFor(rec, step), if (step == "failed") rec.reason else null) }
+                val reason = if (step == "failed") rec.reason else null
+                val mmsId = if (step == "sent") rec.mmsMessageId else null            // only an MMS that the MMSC acknowledged has one
+                val out = try { if (mmsId != null) api.report(rec.jobId, step, segmentsFor(rec, step), reason, mmsId) else api.report(rec.jobId, step, segmentsFor(rec, step), reason) }
                 catch (e: PairingInvalidException) { return FlushResult.Done }
                 catch (e: NotPairedException) { return FlushResult.Done }
                 catch (e: InsecureServerException) { return FlushResult.Done }
@@ -34,6 +36,7 @@ class JobReporter(private val api: GatewayApi, private val ledger: JobLedger, pr
     }
 
     private fun segmentsFor(rec: JobRecord, step: String): Segments? {
+        if (rec.kind == "mms") return null           // segments are an SMS notion
         val s = rec.segments()
         if (step == "sent" && rec.desired == "delivered") return Segments(s.total, s.total, 0, 0)   // the earlier step of sent->delivered
         return if (s.sent == 0 && s.delivered == 0 && s.failed == 0) null else s

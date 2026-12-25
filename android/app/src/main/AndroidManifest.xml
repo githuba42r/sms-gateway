@@ -16,6 +16,10 @@
          and never asks to be: SMS_RECEIVED reaches any app holding RECEIVE_SMS. READ_SMS is optional (history upload only). -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- MMS (docs/superpowers/specs/2026-12-25-mms-design.md): RECEIVE_MMS is optional and only wakes us early (WAP_PUSH_RECEIVED). MMS are READ
+         from the telephony provider with READ_SMS after the default messages app downloaded them; this app never downloads, writes or deletes MMS.
+         Sending (Beta, off by default) needs only SEND_SMS. -->
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
     <!-- Optional: when granted, the contacts (names, numbers, labels) are uploaded to the user's own paired server only. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- Optional (Task 59): when granted, contacts added, edited or deleted in the user's own web app are applied to the address book. -->
@@ -64,6 +68,27 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <!-- WAP_PUSH_RECEIVED: "an MMS exists" (this app is not the default app; the default app downloads it). Only wakes the scan of the telephony
+             provider. Exported because the system delivers it; BROADCAST_WAP_PUSH means only the platform can send it. -->
+        <receiver
+            android:name=".mms.MmsPushReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_RECEIVED" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The PDU of an outgoing MMS (files/mms-out only), handed to the platform MMS service by content Uri. Never exported. -->
+        <provider
+            android:name=".mms.MmsFileProvider"
+            android:authorities="${applicationId}.mms"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mms_file_paths" />
+        </provider>
 
         <!-- WorkManager's foreground service (expedited work fallback): declare the type for API 34+. -->
         <service

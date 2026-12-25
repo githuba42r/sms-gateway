@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 class SmsResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val job = intent.getStringExtra(EXTRA_JOB) ?: return
+        if (intent.getStringExtra(EXTRA_KIND) == KIND_MMS) { onMmsResult(context, job, resultCode, intent); return }
         val kind = when (intent.getStringExtra(EXTRA_KIND)) { "sent" -> PartKind.SENT; "delivered" -> PartKind.DELIVERED; else -> return }
         val index = intent.getIntExtra(EXTRA_INDEX, -1)
         val code = resultCode
@@ -31,6 +32,21 @@ class SmsResultReceiver : BroadcastReceiver() {
         }
     }
 
+    /** The platform's single MMS result (docs/superpowers/specs/2026-12-25-mms-design.md 2.2); the work is the testable [com.a42r.smsgateway.mms.MmsResultHandler]. */
+    private fun onMmsResult(context: Context, job: String, code: Int, intent: Intent) {
+        val data = intent.getByteArrayExtra(com.a42r.smsgateway.mms.AndroidMmsManagerGateway.EXTRA_MMS_DATA)
+        val http = intent.getIntExtra(com.a42r.smsgateway.mms.AndroidMmsManagerGateway.EXTRA_MMS_HTTP_STATUS, 0)
+        val pending = goAsync()
+        thread(name = "mms-result") {
+            try {
+                val ep = EntryPointAccessors.fromApplication(context.applicationContext, GatewayEntryPoint::class.java)
+                val report = ep.mmsResultHandler().onResult(job, code, data)
+                Log.d(TAG, "mms result code=$code http=$http report=$report")
+                if (report) WorkScheduler.scheduleReport(context.applicationContext)
+            } catch (e: Exception) { Log.w(TAG, "mms result handling failed: ${e.javaClass.simpleName}") } finally { pending.finish() }
+        }
+    }
+
     /** TP-ST of the status report in the delivery intent's `pdu` extra (3GPP only, see [SmsStatusReport.tpStatus]); null = no usable pdu. */
     private fun deliveryStatus(intent: Intent): Int? {
         val pdu = intent.getByteArrayExtra("pdu") ?: return null
@@ -39,6 +55,7 @@ class SmsResultReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "com.a42r.smsgateway.SMS_RESULT"
+        const val KIND_MMS = "mms"
         const val EXTRA_JOB = "job"; const val EXTRA_KIND = "kind"; const val EXTRA_INDEX = "index"; const val EXTRA_COUNT = "count"
         private const val TAG = "GwSms"
     }

@@ -39,6 +39,7 @@ class HeartbeatViewModel @Inject constructor(
     private val contactsStore: com.a42r.smsgateway.contacts.ContactsSyncStore,
     private val contactsCoordinator: com.a42r.smsgateway.contacts.ContactsCoordinator,
     private val contactsApplyStore: com.a42r.smsgateway.contacts.ContactsApplyStore,
+    private val mmsCoordinator: com.a42r.smsgateway.mms.MmsCoordinator,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(read())
@@ -52,7 +53,7 @@ class HeartbeatViewModel @Inject constructor(
             contactsReader.canRead(), contactsApplyStore.status()))
 
     /** onResume and after the user acts. A changed READ_CONTACTS state (granted or revoked in App info) starts or stops contacts sync. */
-    fun refresh() { contactsCoordinator.reconcilePermission(); _ui.value = read() }
+    fun refresh() { contactsCoordinator.reconcilePermission(); mmsCoordinator.reconcile(); _ui.value = read() }
 
     fun setInterval(s: Int) { settings.intervalS = s; refresh() }
 

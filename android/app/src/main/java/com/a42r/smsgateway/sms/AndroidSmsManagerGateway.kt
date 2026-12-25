@@ -37,7 +37,7 @@ class AndroidSmsManagerGateway(private val context: Context) : SmsManagerGateway
         if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
 
     @Suppress("DEPRECATION")
-    private fun forSub(id: Int?): SmsManager = when {
+    internal fun forSub(id: Int?): SmsManager = when {
         id == null || id < 0 -> default()
         Build.VERSION.SDK_INT >= 31 -> context.getSystemService(SmsManager::class.java).createForSubscriptionId(id)
         else -> SmsManager.getSmsManagerForSubscriptionId(id)

@@ -18,6 +18,10 @@ class InboundCoordinator(
     private val isPaired: () -> Boolean,
     private val canReadSms: () -> Boolean,
     private val status: InboundStatusStore,
+    /** MMS ride the same triggers (the web Resync, "Upload existing messages", its cancel); see [com.a42r.smsgateway.mms.MmsCoordinator]. */
+    private val onSync: () -> Unit = {},
+    private val onUploadExisting: (Int) -> Unit = {},
+    private val onCancelHistory: () -> Unit = {},
 ) {
     private fun paired() = runCatching { isPaired() }.getOrDefault(false)
 
@@ -29,14 +33,16 @@ class InboundCoordinator(
         if (!paired()) return
         work.enqueueUpload()
         if (canReadSms()) work.enqueueHistory(HistoryRequest.ServerCursor, replace = false) else status.recordHistoryError("no_permission")
+        runCatching { onSync() }
     }
 
     /** The settings button. [days] one of [HistoryRequest.DAYS_CHOICES] (0 = all). False = nothing queued. */
     fun uploadExisting(days: Int): Boolean {
         if (!paired() || days !in HistoryRequest.DAYS_CHOICES || !canReadSms()) return false
         work.enqueueHistory(HistoryRequest.DaysBack(days), replace = true)
+        runCatching { onUploadExisting(days) }
         return true
     }
 
-    fun cancelHistory() { work.cancelHistory(); status.cancelHistory() }
+    fun cancelHistory() { work.cancelHistory(); status.cancelHistory(); runCatching { onCancelHistory() } }
 }

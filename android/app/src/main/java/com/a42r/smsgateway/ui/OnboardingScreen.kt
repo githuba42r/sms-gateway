@@ -70,6 +70,7 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
         writeContacts = snapshot("write_contacts", arrayOf(Manifest.permission.WRITE_CONTACTS)),
         receiveSms = snapshot("receive_sms", arrayOf(Manifest.permission.RECEIVE_SMS)),
         readSms = snapshot("read_sms", arrayOf(Manifest.permission.READ_SMS)),
+        receiveMms = snapshot("receive_mms", arrayOf(Manifest.permission.RECEIVE_MMS)),
     )
     val checklist = Checklist.build(inputs)
 
@@ -80,6 +81,7 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
     val writeContactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("write_contacts"); hvm.refresh(); tick++ }
     val receiveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("receive_sms"); tick++ }
     val readSmsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("read_sms"); tick++ }
+    val receiveMmsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("receive_mms"); tick++ }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hvm.markPermissionAsked("notifications"); tick++ }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -96,6 +98,8 @@ fun OnboardingScreen(hvm: HeartbeatViewModel) {
                     { receiveLauncher.launch(Manifest.permission.RECEIVE_SMS) }, { openAppInfoSettings(context) })
                 Id.ReadSms -> StepRow(row, R.string.step_readsms_title, R.string.step_readsms_why, "setup_read_sms", R.string.step_readsms_action,
                     { readSmsLauncher.launch(Manifest.permission.READ_SMS) }, { openAppInfoSettings(context) })
+                Id.ReceiveMms -> StepRow(row, R.string.step_mms_title, R.string.step_mms_why, "setup_receive_mms", R.string.step_mms_action,
+                    { receiveMmsLauncher.launch(Manifest.permission.RECEIVE_MMS) }, { openAppInfoSettings(context) })
                 Id.PhoneInfo -> StepRow(row, R.string.step_phone_title, R.string.step_phone_why, "setup_phone", R.string.step_phone_action,
                     { phoneLauncher.launch(PHONE_PERMISSIONS) }, { openAppInfoSettings(context) })
                 Id.Notifications -> StepRow(row, R.string.step_notif_title, R.string.step_notif_why, "setup_notifications", R.string.step_notif_action,
@@ -155,7 +159,7 @@ private fun StepRow(
             State.NeedsAction -> if (row.id != Id.Battery) OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
                 else OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_action")) { Text(stringResource(actionLabel)) }
             State.PermanentlyDenied -> {
-                Text(stringResource(when (row.id) { Id.Contacts -> R.string.step_contacts_denied_hint; Id.ReadSms -> R.string.step_readsms_denied_hint; Id.WriteContacts -> R.string.step_write_contacts_denied_hint; else -> R.string.step_denied_hint }),
+                Text(stringResource(when (row.id) { Id.Contacts -> R.string.step_contacts_denied_hint; Id.ReadSms -> R.string.step_readsms_denied_hint; Id.WriteContacts -> R.string.step_write_contacts_denied_hint; Id.ReceiveMms -> R.string.step_mms_denied_hint; else -> R.string.step_denied_hint }),
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.fillMaxWidth().testTag("${tag}_app_info")) { Text(stringResource(R.string.step_open_app_info)) }
             }
