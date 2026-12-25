@@ -61,3 +61,27 @@ test("a finished sign-in cannot be failed or ticked afterwards, and resume resto
 test("messages give no enumeration hints", () => {
   for (const m of Object.values(M.MESSAGES)) { assert.ok(!/no account|no phone|not found|unknown (user|account)|registered/i.test(m), m); }
 });
+
+test("account sign-in: form -> authorizing -> exchanging -> done, with the progress messages", () => {
+  let s = M.reduce(M.initial(), { type: "oauthStart" });
+  assert.deepStrictEqual([s.phase, s.message, M.isBusy(s)], ["authorizing", M.MESSAGES.authorizing, true]);
+  s = M.reduce(s, { type: "oauthAuthorized" });
+  assert.deepStrictEqual([s.phase, s.message, M.isBusy(s)], ["exchanging", M.MESSAGES.exchanging, true]);
+  s = M.reduce(s, { type: "completed" });
+  assert.deepStrictEqual([s.phase, M.isBusy(s)], ["done", false]);
+});
+
+test("account sign-in failures return to the form with the reason; a phone start cannot interleave", () => {
+  const a = run([{ type: "oauthStart" }, { type: "oauthFailed", message: "The sign-in window was closed before signing in finished." }]);
+  assert.deepStrictEqual([a.phase, a.message], ["form", "The sign-in window was closed before signing in finished."]);
+  const b = run([{ type: "oauthStart" }, { type: "oauthAuthorized" }, { type: "oauthFailed" }]);
+  assert.deepStrictEqual([b.phase, b.message], ["form", M.MESSAGES.unknown]);
+  assert.strictEqual(run([{ type: "oauthStart" }, { type: "start" }]).phase, "authorizing", "no phone start while the window is open");
+  assert.strictEqual(run([{ type: "start" }, { type: "oauthStart" }]).phase, "starting", "no account sign-in while a phone start runs");
+  assert.strictEqual(run([{ type: "oauthAuthorized" }]).phase, "form", "authorized only means something while authorizing");
+  assert.strictEqual(run([{ type: "oauthFailed", message: "x" }], waiting()).phase, "waiting", "a stray failure leaves the phone flow alone");
+  assert.strictEqual(run([{ type: "oauthStart" }, { type: "cancel" }]).phase, "authorizing", "closing the window is the cancel");
+  assert.strictEqual(run([{ type: "completed" }]).phase, "form", "nothing completes from the idle form");
+  assert.strictEqual(run([{ type: "oauthStart" }, { type: "oauthFailed", message: "m" }, { type: "oauthStart" }]).phase, "authorizing", "retry");
+  assert.strictEqual(run([{ type: "oauthStart" }], run([{ type: "cancel" }], waiting())).phase, "authorizing", "from failed too");
+});

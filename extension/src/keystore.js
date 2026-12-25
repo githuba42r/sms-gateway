@@ -77,11 +77,16 @@
       if (!thumbprint) { return Promise.resolve(); }
       return tx("readwrite", function (s) { return s.delete(thumbprint); });
     }
-    // Delete every key except those listed (keys left behind by an abandoned sign-in).
-    async function prune(keep) {
+    // Delete every key except those listed (keys left behind by an abandoned sign-in). minAgeMs: only keys older than that, so a
+    // sign-in still running in another tab keeps its key.
+    async function prune(keep, minAgeMs) {
       keep = (keep || []).filter(Boolean);
-      var all = (await tx("readonly", function (s) { return s.getAllKeys(); })) || [];
-      for (var i = 0; i < all.length; i++) { if (keep.indexOf(all[i]) < 0) { await remove(all[i]); } }
+      var all = (await tx("readonly", function (s) { return s.getAllKeys(); })) || [], cutoff = Date.now() - (minAgeMs || 0);
+      for (var i = 0; i < all.length; i++) {
+        if (keep.indexOf(all[i]) >= 0) { continue; }
+        var rec = minAgeMs ? await get(all[i]) : null;
+        if (!minAgeMs || !rec || !(rec.created > cutoff)) { await remove(all[i]); }
+      }
     }
 
     return { newKey: newKey, get: get, getOrCreateKey: getOrCreateKey, sign: sign, signer: signer, remove: remove, prune: prune, thumbprintOf: thumbprintOf };

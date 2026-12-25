@@ -50,6 +50,12 @@ test("prune keeps only the listed keys", async () => {
   assert.strictEqual(await ks.get(a.thumbprint), null);
   assert.ok(await ks.get(b.thumbprint));
   assert.strictEqual(await ks.get(c.thumbprint), null);
+  const d = await ks.newKey(), e = await ks.newKey();
+  (await ks.get(d.thumbprint)).created = Date.now() - 3600e3;   // abandoned an hour ago
+  await ks.prune([b.thumbprint], 600e3);
+  assert.strictEqual(await ks.get(d.thumbprint), null, "old leftovers go");
+  assert.ok(await ks.get(e.thumbprint), "a key made a moment ago (another tab signing in) stays");
+  assert.ok(await ks.get(b.thumbprint));
 });
 
 test("no IndexedDB: a clear rejection, and loading the file touched nothing", async () => {
