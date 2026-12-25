@@ -4,7 +4,7 @@ from pathlib import Path
 
 from test_icon_lint import STATIC, TEMPLATES, VISIBLE_TEXT_ALLOWED_REASONS, lint_html
 
-STATIC_JS = ["contactsmodel.js", "contactspanel.js", "recipientfield.js"]
+STATIC_JS = ["contactsmodel.js", "contactspanel.js", "recipientfield.js", "contactbookmodel.js", "contactspage.js"]
 
 
 def page(user_client, path="/"):

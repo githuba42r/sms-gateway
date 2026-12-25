@@ -7,7 +7,7 @@ from e2e_helpers import DeviceClient
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "frame-ancestors 'none'")
-AUTH_PAGES = ["/", "/conversations", "/conversation/" + quote("+61412345678"), "/devices", "/devices/pair",
+AUTH_PAGES = ["/", "/conversations", "/conversation/" + quote("+61412345678"), "/contacts", "/devices", "/devices/pair",
               "/webhooks", "/tokens", "/account/security"]
 ADMIN_PAGES = ["/admin/settings", "/admin/fcm", "/admin/auth", "/admin/audit", "/admin/firebase-guide",
                "/admin/email", "/admin/users"]

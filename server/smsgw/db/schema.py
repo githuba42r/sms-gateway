@@ -173,6 +173,48 @@ contacts = Table(
     Index("ix_contacts_device_sync", "device_id", "sync_id"),
 )
 
+# Two-way contacts (Task 58). ``web_contacts`` = contacts created in the web app (``device_id`` = the phone they are written to,
+# NULL = web only; ``phone_key`` = the phone's lookup key once the phone confirmed the add). ``contact_changes`` = the queue
+# of web edits for a phone (op add|update|delete; state pending|applied|failed|rejected) and, until the phone's next snapshot,
+# the optimistic overlay on the synced snapshot. Names/numbers/notes are EnvelopeCrypto blobs (aad = row id).
+web_contacts = Table(
+    "web_contacts", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("device_id", _ID, ForeignKey("devices.id", ondelete="SET NULL")),
+    Column("phone_key", String(128)),
+    Column("name_enc", LargeBinary, nullable=False),
+    Column("numbers_enc", LargeBinary, nullable=False),
+    Column("notes_enc", LargeBinary),
+    Column("number_blinds", Text, nullable=False),
+    Column("deleted", Boolean, nullable=False, server_default=false()),
+    Column("created_ts", BigInteger, nullable=False),
+    Column("updated_ts", BigInteger, nullable=False),
+    Index("ix_web_contacts_account", "account_id"),
+    Index("ix_web_contacts_device", "device_id"),
+)
+
+contact_changes = Table(
+    "contact_changes", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False),
+    Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), nullable=False),
+    Column("web_contact_id", _ID, ForeignKey("web_contacts.id", **_CASCADE)),
+    Column("contact_key", String(128)),
+    Column("op", String(8), nullable=False),
+    Column("payload_enc", LargeBinary),
+    Column("state", String(12), nullable=False),
+    Column("reason", String(64)),
+    Column("seq", BigInteger, nullable=False),
+    Column("offered_ts", BigInteger),
+    Column("created_ts", BigInteger, nullable=False),
+    Column("updated_ts", BigInteger, nullable=False),
+    Column("applied_ts", BigInteger),
+    Index("ix_contact_changes_device", "device_id", "state"),
+    Index("ix_contact_changes_account", "account_id"),
+    Index("ix_contact_changes_web", "web_contact_id"),
+)
+
 contact_syncs = Table(
     "contact_syncs", metadata,
     Column("device_id", _ID, ForeignKey("devices.id", **_CASCADE), primary_key=True),

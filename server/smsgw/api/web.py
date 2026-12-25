@@ -174,6 +174,10 @@ def make_web_blueprint(services: Services, fcm=None) -> Blueprint:
         # Task 54: the same two-pane page with this thread preselected (old links and the address bar keep working)
         return _page("conversations.html", number=number, user_only=True)
 
+    @bp.get("/contacts")
+    def contacts_page():
+        return _page("contacts.html", user_only=True)
+
     @bp.get("/devices")
     def devices():
         return _page("devices.html", user_only=True)

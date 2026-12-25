@@ -130,6 +130,39 @@ class Contact:
 
 
 @dataclass(frozen=True)
+class WebContact:
+    id: str
+    account_id: str
+    device_id: Optional[str]
+    phone_key: Optional[str]
+    name_enc: bytes
+    numbers_enc: bytes
+    notes_enc: Optional[bytes]
+    number_blinds: str
+    deleted: bool
+    created_ts: int
+    updated_ts: int
+
+
+@dataclass(frozen=True)
+class ContactChange:
+    id: str
+    account_id: str
+    device_id: str
+    web_contact_id: Optional[str]
+    contact_key: Optional[str]
+    op: str
+    payload_enc: Optional[bytes]
+    state: str
+    reason: Optional[str]
+    seq: int
+    offered_ts: Optional[int]
+    created_ts: int
+    updated_ts: int
+    applied_ts: Optional[int] = None
+
+
+@dataclass(frozen=True)
 class ContactSync:
     device_id: str
     sync_id: str
@@ -416,10 +449,32 @@ class ContactRepo(Protocol):
                    final: bool, now: int, max_total: int) -> tuple[str, int, int]: ...  # (status, marked, removed)
     def list_page(self, account_id: str, *, device_id: Optional[str] = None, after: Optional[str] = None,
                   limit: int = 500) -> list[Contact]: ...
+    def get_for_account(self, account_id: str, contact_id: str) -> Optional[Contact]: ...
     def sync_states(self, account_id: str, device_id: Optional[str] = None) -> list[ContactSync]: ...
     def count_for_device(self, device_id: str) -> int: ...
     def delete_for_device(self, device_id: str) -> int: ...
     def delete_for_account(self, account_id: str) -> tuple[int, int]: ...  # (devices touched, contacts deleted)
+
+
+class ContactBookRepo(Protocol):
+    """Task 58: web-side contacts and the change queue for phones (rows are opaque; the service encrypts)."""
+    def add_web(self, w: WebContact) -> None: ...
+    def get_web(self, account_id: str, web_id: str) -> Optional[WebContact]: ...
+    def update_web(self, w: WebContact) -> None: ...
+    def list_web(self, account_id: str) -> list[WebContact]: ...
+    def count_web(self, account_id: str) -> int: ...
+    def delete_web(self, web_id: str) -> None: ...
+    def add_change(self, c: ContactChange) -> ContactChange: ...
+    def changes_for_account(self, account_id: str) -> list[ContactChange]: ...
+    def pending_for_device(self, device_id: str, after_seq: int = 0) -> list[ContactChange]: ...
+    def get_change(self, device_id: str, change_id: str) -> Optional[ContactChange]: ...
+    def update_change(self, change_id: str, **values) -> None: ...
+    def delete_changes(self, ids: Sequence[str]) -> None: ...
+    def set_web_key(self, web_id: str, phone_key: str) -> None: ...
+    def expire(self, created_before: int, now: int) -> int: ...
+    def has_pending(self, device_id: str) -> bool: ...
+    def purge_device(self, device_id: str) -> None: ...
+    def purge_account_synced(self, account_id: str) -> None: ...
 
 
 class WebhookRepo(Protocol):
@@ -486,3 +541,4 @@ class Repos:
     outbox: OutboxRepo
     audit: AuditRepo = None  # type: ignore[assignment]
     contacts: ContactRepo = None  # type: ignore[assignment]
+    contact_book: ContactBookRepo = None  # type: ignore[assignment]

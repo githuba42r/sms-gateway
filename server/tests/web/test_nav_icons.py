@@ -6,7 +6,7 @@ from pathlib import Path
 from test_icon_lint import SPRITE_IDS, VISIBLE_TEXT_ALLOWED_IDS, VISIBLE_TEXT_ALLOWED_PATTERNS
 
 WEB = Path(__file__).resolve().parents[2] / "smsgw" / "web"
-USER_NAV = [("/", "Messages", "message"), ("/conversations", "Conversations", "message"), ("/devices", "Devices", "phone"), ("/webhooks", "Webhooks", "link"),
+USER_NAV = [("/", "Messages", "message"), ("/conversations", "Conversations", "message"), ("/contacts", "Contacts", "users"), ("/devices", "Devices", "phone"), ("/webhooks", "Webhooks", "link"),
             ("/tokens", "API tokens", "key")]
 ADMIN_NAV = [("/admin/users", "Users", "users"), ("/admin/settings", "Settings", "settings")]
 
@@ -71,7 +71,7 @@ def test_admin_nav_is_icon_links(env):
 
 def test_current_page_is_marked_with_aria_current(env, user_client):
     uc, _ = user_client
-    for path, expect in (("/", "Messages"), ("/conversations", "Conversations"), ("/conversation/%2B61412345678", "Conversations"), ("/devices", "Devices"),
+    for path, expect in (("/", "Messages"), ("/conversations", "Conversations"), ("/conversation/%2B61412345678", "Conversations"), ("/contacts", "Contacts"), ("/devices", "Devices"),
                          ("/devices/pair", "Devices"), ("/webhooks", "Webhooks"), ("/tokens", "API tokens")):
         p = parse(uc.get(path).get_data(as_text=True))
         cur = [l["attrs"]["aria-label"] for l in p.links if l["attrs"].get("aria-current") == "page"]

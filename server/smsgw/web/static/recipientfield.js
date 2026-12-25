@@ -230,6 +230,8 @@
         return chips.values();
       },
       showError: showError,
+      // Task 58: `?to=` prefill from the Contacts page (a typed number, validated like typed input)
+      addTyped: function (raw) { var r = chips.addTyped(raw); renderChips(); return r; },
       chips: chips, store: store
     };
   }
