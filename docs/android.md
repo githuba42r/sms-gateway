@@ -296,7 +296,7 @@ arrives mid-run is never missed.
 Menu, **Setup checklist** (it also opens once by itself after pairing). Rows, each with a live status and one action:
 Send SMS, Receive SMS (Task 17), Phone and SIM information ("needed to report your SIM numbers to your server"), Notifications (Android 13+), Battery
 "Unrestricted" (opens App info; go to Battery and choose Unrestricted; the app does not use the one-tap battery prompt), and guidance
-for **restricted settings**; optional rows (never blocking "All set"): Contacts and Read existing messages. A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
+for **restricted settings**; optional rows (never blocking "All set"): Contacts, Read existing messages (also what MMS receive needs) and Early MMS notice (`RECEIVE_MMS`). A permission denied twice (or with "don't ask again") shows **Open App info**. When everything is done the
 screen says "All set".
 
 Restricted settings (sideloaded app, Android 13+): App info, three-dot menu (top right), **Allow restricted settings**, then allow the
@@ -360,7 +360,7 @@ becomes "Contacts: synced N · just now"; the web Devices page shows "Last synce
 **Not the default SMS app.** SMS Gateway never asks to become the default SMS app and does not need to. Android delivers the
 `SMS_RECEIVED` broadcast to every app that holds **RECEIVE_SMS**, default or not; your normal messages app still receives, stores
 and shows every text as before. SMS Gateway only *copies* each received text to **your own paired server**. MMS (pictures, group
-chats) is out of scope and is never read or uploaded.
+chats) is covered in its own section below ("MMS (picture messages)").
 
 **Permissions** (Menu, Setup checklist):
 - **Receive SMS** (`RECEIVE_SMS`): needed for inbound. It counts towards "All set". Without it the receiver does nothing at all
@@ -435,7 +435,7 @@ it); the JVM tests keep the in-memory fake DAO.
 **Main screen.** "Last message" now also shows received texts: *Received, waiting to upload* / *uploaded to your server* /
 *not uploaded (see Messages)*, whichever of the last send and the last received text is newer.
 
-**History resync** (existing messages, inbox and sent box; never MMS; needs Read existing messages):
+**History resync** (existing messages, inbox and sent box; MMS ride the same request, see the MMS section; needs Read existing messages):
 - **Web Resync** (`POST /api/v1/devices/{id}/resync`): the server rings the phone with a `sync` doorbell. The phone flushes the
   outbox, asks `GET /api/v1/device/sync-cursor` for the newest message time the server has, and uploads everything from **one day
   before** that time (duplicates are harmless; the overlap catches texts that arrived late). A server with no messages yet gets
@@ -476,6 +476,73 @@ messages (7 days): older texts appear, nothing twice.
   (some OEM messaging apps rewrite them); live reception itself is de-duplicated.
 - Messages sent by the gateway itself also appear in the phone's sent box, so a history upload sends them as `out` messages too
   (the server stores them next to the API job).
+
+### MMS (picture messages)
+
+Design and the platform evidence: `docs/superpowers/specs/2026-12-25-mms-design.md`. Wire shapes: `docs/api.md`. Shared vectors: `docs/test-vectors-mms.json`.
+
+**Not the default SMS app, so what is possible is limited, and stated here.**
+
+*Receive (a normal feature).* Your messages app (Samsung Messages or Google Messages) downloads each MMS as it always did. SMS Gateway
+only **reads it afterwards** from the phone's own MMS storage (`content://mms`, its addresses and parts) with **Read existing messages**
+(`READ_SMS`), and uploads it to **your own server**: sender, every group participant, subject, text, the pictures and other parts,
+the time and the carrier's Message-ID. It is never downloaded by this app (that would fetch it from the carrier twice and could make
+your messages app's own download fail), and nothing in the phone's messages is ever written, changed, marked read or deleted.
+- *Wake-up.* A WAP push announcing an MMS (needs the optional **Early MMS notice**, `RECEIVE_MMS`; the same Android permission group as
+  Receive SMS, but it must still be requested) starts a series of looks at the storage: after 20 s, 1 min, 3 min, 10 min and 30 min.
+  Besides that a change observer reacts while the app process is alive, the app looks once whenever it starts, and the web Resync or
+  the settings button "Upload existing messages" run a history scan. Typically an MMS reaches your server 15 to 90 seconds after the
+  phone shows it. Without the optional permission the later looks still find it.
+- *Not possible without being the default SMS app* (stage 2 of the project): seeing an MMS your messages app has **not downloaded**
+  (auto-download off, roaming, mobile data off: only the notification exists, and it is looked for again for a day); delivery and read
+  reports; marking read or deleting on the phone; reading **end-to-end encrypted RCS** (RCS chats are not MMS and are **not a supported
+  channel**: what Google Messages or Samsung Messages writes to the shared storage may be visible, but newer Android versions
+  restrict it, so do not rely on it).
+- *Group MMS* are stored and shown with their participants (your own number is left out when the phone can read it). Replying goes
+  one to one; group sending is not supported yet.
+- *Sizes.* One part up to 8 MiB, one message up to 16 MiB, at most 10 attachments (20 parts with their previews); anything over is left
+  out (the text is kept). The phone builds a small preview (JPEG, 320 px, at most 64 KiB) of each image; the full picture is never
+  decoded at full size. A text longer than 5,000 characters is cut at 5,000.
+- *Wi-Fi only for older messages.* The pictures of messages from a history upload (not the ones that arrive now) are uploaded only on an
+  unmetered network when Menu, Messages, **Upload attachments of older messages on Wi-Fi only** is on (the default). The message text
+  and details are uploaded at once; the pictures follow when the phone is on Wi-Fi.
+- *Upload.* The metadata goes first, then each part the server asks for (so an interrupted upload resumes with only what is missing).
+  The picture bytes are read straight from the phone's storage twice (hash, then send); the app keeps no copy. Message text, names
+  and picture bytes are never written to the log, only counts and codes.
+
+*Send (Beta, off by default).* Menu, Messages, **MMS sending (Beta)**: until you switch it on, the phone does not advertise the `mms_send`
+capability, the server never leases it an MMS job, and an MMS job that still arrives fails with `mms_disabled`. Sending uses the
+public `SmsManager.sendMultimediaMessage` with only the **Send SMS** permission (no default-app role and no new permission). The
+phone downloads the pictures from your server, checks each one's size and SHA-256 against the signed job, builds the message itself
+(a small, tested encoder written for this app, no third-party code), checks it against your SIM carrier's limit and hands it to the
+platform's MMS service, which talks to the carrier. The result is `sent` (the carrier accepted it) or `failed`; there is no
+`delivered` for MMS.
+- *Needs mobile data.* Even on Wi-Fi an MMS goes over the SIM's mobile-data connection (the carrier's MMS access point). With mobile
+  data off it fails with `mms_error_data_disabled` or `mms_error_no_data_network` unless your carrier allows MMS without data.
+- *The sent copy.* Android's MMS service writes the sent message into the phone's messages for an app that is not the default one;
+  whether Samsung Messages or Google Messages shows it in the conversation depends on the phone. Your server always has the record.
+  If the copy appears in the phone storage, the upload of "sent" messages recognises it by its Message-ID and does not create a duplicate.
+- *Always MMS, never RCS.* A message sent this way goes as a carrier MMS even to a contact you chat with over RCS.
+- *Failure reasons* (`reason` of a failed job, never more than a code): `mms_disabled`, `mms_too_large` (over the SIM's carrier limit,
+  or 300 KiB when the carrier gives none), `attachment_download_failed`, `interrupted_before_send` (the phone restarted while it was
+  still fetching the pictures: nothing was sent, send again), `too_many_attachments`, `invalid_number`, `permission_denied`,
+  `invalid_subscription`, `limit_exceeded` (phone-local limits count an MMS as one send), `mms_rejected_<status>` (the carrier's
+  answer, raw status number), and `mms_error_<name>` from the platform: `unspecified`, `invalid_apn`, `unable_connect_mms`,
+  `http_failure`, `io_error`, `retry`, `configuration_error`, `no_data_network`, `invalid_subscription_id`, `inactive_subscription`,
+  `data_disabled`, `mms_disabled_by_carrier`.
+- *Crash or restart mid-send is never retried* (same rule as SMS). While the pictures are still being fetched the job has not reached
+  the radio: it is reported `failed` with `interrupted_before_send`. From the moment the phone writes its durable "started" mark just
+  before calling the platform, a restart means the message may or may not have left: the phone never sends it again and reports
+  nothing, and the server turns the lapsed lease into `unknown`. A callback that still arrives later reports the real result. At most
+  one MMS is in flight at a time: the next one waits (up to two minutes) for the result of the previous one.
+- *Files.* The encoded message is a short-lived file under the app's private `files/mms-out/`, shared with the platform through a
+  non-exported FileProvider that exposes only that folder, and deleted when the result arrives (a start-up sweep removes leftovers older
+  than an hour).
+
+*Where it is stored on the phone.* The MMS outbox is a table (`mms_outbox`) in the same private database as the SMS outbox, with the same
+secure-delete handling; it holds the message text and references to the phone's parts, never the picture bytes, at most 1,000 rows
+(the oldest are dropped, counted and shown by the existing banner). It is erased by Unpair and every other wipe, which also switches the
+MMS sending Beta back off.
 
 ### What the web Devices page fields mean
 
