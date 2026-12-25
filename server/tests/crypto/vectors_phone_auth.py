@@ -60,6 +60,132 @@ def decision_body() -> str:
                        "mobile": MOBILE, "state": STATE, "uv": True}, separators=(",", ":"), sort_keys=True)
 
 
+def _compact(o) -> str:
+    return json.dumps(o, separators=(",", ":"), sort_keys=True)
+
+
+# ---- the shared wire contract (replayed by tests/phoneauth/test_contract.py against the real app; asserted by the Android
+# AuthContractTest (request builders and parsers) and by extension/tests/contract.test.js (fetch shaping and parsing)) ----
+C_POLL = "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E"     # 43 base64url (32 random bytes in production)
+C_SIM = "+61400000009"                                   # the paired phone's default SIM: `m` of an email sign-in
+C_IP = "203.0.113.7"
+C_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+C_LABEL = "Firefox on Linux"
+C_WRONG = 12
+
+
+def _decision(decision, number, uv, ts, state=STATE, reason=None) -> str:
+    b = {"account_id": ACCOUNT_ID, "chosen_number": number, "decided_ts": ts, "decision": decision, "mobile": C_SIM,
+         "state": state, "uv": uv}
+    if reason is not None:
+        b["reason"] = reason
+    return _compact(b)
+
+
+def contract() -> dict:
+    p = f"/api/v1/auth/phone/{RID}"
+    pub = {"Content-Type": "application/json", "X-Login-Secret": C_POLL}
+    view = {"account_id": ACCOUNT_ID, "client": "extension", "exp": TS + 120, "label": C_LABEL, "m": C_SIM, "n": NUMBER,
+            "request_id": RID, "requester": {"ip": C_IP, "ua": C_LABEL}, "server": SERVER_URL, "st": STATE,
+            "status": "pending", "ts": TS}
+    dpath = f"/api/v1/device/auth/{RID}/decision"
+    return {
+        "about": ("Exact wire shapes of phone sign-in (spec §3.1, §3.2). The server test pins the random request id, poll "
+                  "secret, number and state to `fixed`, sets the clock to `now` (+ the offsets given) and replaces "
+                  "`account_id` with the real account id; everything else is compared byte for byte / by JSON equality. "
+                  "Android builds the `device.decision.*.body` strings from `device.view.response.body` and parses the "
+                  "views and answers; the extension shapes the `start`/`status`/`resend`/`cancel`/`complete`/"
+                  "`email_recovery`/`revoke_current` requests and parses their answers. A suspended account (3 refusals "
+                  "in an hour) is answered exactly like a phantom: start 200, status pending until it expires; there is "
+                  "no `suspended` status."),
+        "now": TS,
+        "server": SERVER_URL,
+        "account_id": ACCOUNT_ID,
+        "fixed": {"request_id": RID, "poll_secret": C_POLL, "number": NUMBER, "state": STATE, "mobile": C_SIM,
+                  "requester_ip": C_IP, "user_agent": C_UA},
+        "methods": {"request": {"method": "GET", "path": "/api/v1/auth/methods"},
+                    "response": {"status": 200, "body": {"google": False, "password": True, "phone": True}},
+                    "disabled": {"status": 200, "body": {"google": False, "password": True, "phone": False}}},
+        "start": {"request": {"method": "POST", "path": "/api/v1/auth/phone/start", "headers": {"Content-Type": "application/json"},
+                              "body": {"client": "extension", "identifier": "alice@example.com", "label": C_LABEL}},
+                  "response": {"status": 200, "body": {"expires_in": 120, "number_to_match": NUMBER, "poll_interval_ms": 2000,
+                                                       "poll_secret": C_POLL, "request_id": RID}},
+                  "disabled": {"status": 404, "body": {"error": "phone_signin_disabled"}},
+                  "invalid_identifier": {"body": {"client": "extension", "identifier": "nobody", "label": C_LABEL},
+                                         "response": {"status": 422, "body": {"error": "invalid_identifier"}}}},
+        "status": {"request": {"method": "GET", "path": f"{p}/status", "headers": {"X-Login-Secret": C_POLL}},
+                   "statuses": ["pending", "approved", "awaiting_code", "denied", "expired", "cancelled", "superseded",
+                                "completed"],
+                   "responses": {
+                       "pending": {"at": 0, "status": 200, "body": {"expires_in": 120, "resend_in": 30, "status": "pending"}},
+                       "approved": {"at": 20, "status": 200, "body": {"expires_in": 60, "resend_in": 0, "status": "approved"}},
+                       "awaiting_code": {"at": 20, "status": 200,
+                                         "body": {"expires_in": 300, "resend_in": 0, "status": "awaiting_code"}},
+                       "denied": {"status": 200, "body": {"expires_in": 0, "resend_in": 0, "status": "denied"}},
+                       "expired": {"at": 120, "status": 200, "body": {"expires_in": 0, "resend_in": 0, "status": "expired"}},
+                       "cancelled": {"status": 200, "body": {"expires_in": 0, "resend_in": 0, "status": "cancelled"}},
+                       "superseded": {"status": 200, "body": {"expires_in": 0, "resend_in": 0, "status": "superseded"}},
+                       "completed": {"status": 200, "body": {"expires_in": 0, "resend_in": 0, "status": "completed"}},
+                       "wrong_secret": {"status": 404, "body": {"error": "not_found"}}}},
+        "resend": {"request": {"method": "POST", "path": f"{p}/resend", "headers": pub, "body": {}},
+                   "too_early": {"at": 0, "status": 429, "body": {"error": "rate_limited"}, "retry_after": "30"},
+                   "ok": {"at": 30, "status": 200, "body": {"resend_in": 30}}},
+        "cancel": {"request": {"method": "POST", "path": f"{p}/cancel", "headers": pub, "body": {}},
+                   "response": {"status": 200, "body": {"ok": True}}},
+        "complete": {"request": {"method": "POST", "path": f"{p}/complete", "headers": pub},
+                     "bodies": {"first": {}, "replaces": {"replaces_token": "<the stored token>"},
+                                "code": {"code": "<6 digits>"}, "recovery": {"recovery_code": "<recovery code>"}},
+                     "token": {"status": 200, "keys": ["label", "scopes", "token", "token_id"], "scopes": ["read", "send"],
+                               "label": f"Browser extension ({C_LABEL})", "token_prefix": "smsgw_"},
+                     "totp": {"status": 200, "keys": ["challenge", "email_recovery", "totp_required"],
+                              "totp_required": True, "email_recovery": False},
+                     "wrong_code": {"status": 401, "body": {"error": "invalid credentials"}},
+                     "not_approved": {"status": 409, "body": {"error": "not_approved"}},
+                     "expired": {"status": 410, "body": {"error": "expired"}}},
+        "email_recovery": {"request": {"method": "POST", "path": "/api/v1/auth/login/totp/email-recovery",
+                                       "headers": {"Content-Type": "application/json"}, "body_keys": ["challenge"]},
+                           "response": {"status": 202, "keys": ["message", "ok"]}},
+        "revoke_current": {"request": {"method": "DELETE", "path": "/api/v1/tokens/current",
+                                       "headers": {"Authorization": "Bearer <token>"}},
+                           "response": {"status": 200, "body": {"ok": True}}, "again": {"status": 401}},
+        "device": {
+            "pending": {"request": {"method": "GET", "path": "/api/v1/device/auth/pending"},
+                        "response": {"status": 200, "body": {"requests": [view]}},
+                        "disabled": {"status": 200, "body": {"requests": []}}},
+            "view": {"request": {"method": "GET", "path": f"/api/v1/device/auth/{RID}"},
+                     "response": {"status": 200, "body": view},
+                     "decided": {"status": 200, "status_value": "approved", "st": None},
+                     "disabled": {"status": 404, "body": {"error": "not_found"}}},
+            "decision": {
+                "path": dpath,
+                "approve": {"at": 20, "choice": {"decision": "approve", "chosen_number": NUMBER, "uv": True},
+                            "body": _decision("approve", NUMBER, True, TS + 20),
+                            "response": {"status": 200, "body": {"status": "approved"}}},
+                "approve_no_uv": {"at": 20, "choice": {"decision": "approve", "chosen_number": NUMBER, "uv": False},
+                                  "body": _decision("approve", NUMBER, False, TS + 20),
+                                  "response": {"status": 200, "body": {"status": "approved"}}},
+                "wrong_number": {"at": 20, "choice": {"decision": "approve", "chosen_number": C_WRONG, "uv": True},
+                                 "body": _decision("approve", C_WRONG, True, TS + 20),
+                                 "response": {"status": 200, "body": {"status": "denied"}}},
+                "deny_declined": {"at": 20, "choice": {"decision": "deny", "reason": "declined"},
+                                  "body": _decision("deny", None, False, TS + 20, reason="declined"),
+                                  "response": {"status": 200, "body": {"status": "denied"}}},
+                "deny_not_me": {"at": 20, "choice": {"decision": "deny", "reason": "not_me"},
+                                "body": _decision("deny", None, False, TS + 20, reason="not_me"),
+                                "response": {"status": 200, "body": {"status": "denied"}}},
+                "replay": {"status": 409, "body": {"error": "already_decided"}},
+                "expired": {"at": 120, "body": _decision("approve", NUMBER, True, TS + 120),
+                            "response": {"status": 409, "body": {"error": "expired"}}},
+                "bad_state": {"at": 20, "body": _decision("approve", NUMBER, True, TS + 20, state="A" * 22),
+                              "response": {"status": 422, "body": {"error": "bad_state"}}},
+                "malformed": {"at": 20, "body": _compact({"decision": "approve"}),
+                              "response": {"status": 422, "body": {"error": "bad_decision"}}},
+                "disabled": {"status": 404, "body": {"error": "not_found"}},
+            },
+        },
+    }
+
+
 def build() -> dict:
     auth_fields = {"rid": RID, "ts": TS, "aid": ACCOUNT_ID, "n": NUMBER, "st": STATE, "exp": TS + 120, "m": MOBILE}
     auth_plain = {"v": 1, "type": "auth", "server_url": SERVER_URL, "push_id": PUSH_ID_AUTH,
@@ -92,10 +218,12 @@ def build() -> dict:
             "signature_b64": base64.b64encode(sig).decode(),
             "headers": {"Authorization": "Bearer <device_auth>", "X-Device-Timestamp": str(DECIDED_TS),
                         "X-Device-Signature": base64.b64encode(sig).decode(), "Content-Type": "application/json"},
+            # the ring's `m` is echoed in every decision, a deny included (§3.2 step 4 compares it before the decision is read)
             "deny_example_body": json.dumps({"account_id": ACCOUNT_ID, "chosen_number": None, "decided_ts": DECIDED_TS,
-                                             "decision": "deny", "mobile": None, "reason": "not_me", "state": STATE,
+                                             "decision": "deny", "mobile": MOBILE, "reason": "not_me", "state": STATE,
                                              "uv": False}, separators=(",", ":"), sort_keys=True),
         },
+        "contract": contract(),
         "identifier": [
             {"input": "0412 345 678", "default_region": "AU", "e164": normalise_number("0412 345 678", "AU")},
             {"input": "+61 412 345 678", "default_region": "AU", "e164": normalise_number("+61 412 345 678", "AU")},

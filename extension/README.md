@@ -14,6 +14,8 @@ With no token stored, the popup offers **Sign in with your phone**. It opens `sr
 enter the server and your email or mobile number, then approve on the phone by tapping the number shown in the tab. The tab polls
 `GET /api/v1/auth/phone/{id}/status` every 2 s (the poll secret goes in the `X-Login-Secret` header and lives in `storage.session`
 only), then calls `complete`, which returns an API token (stored in `storage.local`). If the account needs an authenticator code, the
-tab asks for it. Plain http is only accepted for localhost and private networks. **Sign out** (options) calls
+tab asks for it; "Lost your authenticator?" (shown when the server can send email) asks for a recovery link with the
+challenge from that answer, through the same `POST /api/v1/auth/login/totp/email-recovery` as the web login. Plain http is only accepted for localhost and private networks. **Sign out** (options) calls
 `DELETE /api/v1/tokens/current` and clears the token. Entering an API token by hand in options still works.
-Tests: `node --test tests`.
+Tests: `node --test tests` (`tests/contract.test.js` checks the requests and answer parsing against the shared contract in
+`docs/test-vectors-phone-auth.json`).

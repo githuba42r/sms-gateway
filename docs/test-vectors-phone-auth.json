@@ -1,8 +1,521 @@
 {
+  "contract": {
+    "about": "Exact wire shapes of phone sign-in (spec \u00a73.1, \u00a73.2). The server test pins the random request id, poll secret, number and state to `fixed`, sets the clock to `now` (+ the offsets given) and replaces `account_id` with the real account id; everything else is compared byte for byte / by JSON equality. Android builds the `device.decision.*.body` strings from `device.view.response.body` and parses the views and answers; the extension shapes the `start`/`status`/`resend`/`cancel`/`complete`/`email_recovery`/`revoke_current` requests and parses their answers. A suspended account (3 refusals in an hour) is answered exactly like a phantom: start 200, status pending until it expires; there is no `suspended` status.",
+    "account_id": "0123456789abcdef0123456789abcdef",
+    "cancel": {
+      "request": {
+        "body": {},
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Login-Secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E"
+        },
+        "method": "POST",
+        "path": "/api/v1/auth/phone/R2xvd2luZ1JlcXVlc3QwMQ/cancel"
+      },
+      "response": {
+        "body": {
+          "ok": true
+        },
+        "status": 200
+      }
+    },
+    "complete": {
+      "bodies": {
+        "code": {
+          "code": "<6 digits>"
+        },
+        "first": {},
+        "recovery": {
+          "recovery_code": "<recovery code>"
+        },
+        "replaces": {
+          "replaces_token": "<the stored token>"
+        }
+      },
+      "expired": {
+        "body": {
+          "error": "expired"
+        },
+        "status": 410
+      },
+      "not_approved": {
+        "body": {
+          "error": "not_approved"
+        },
+        "status": 409
+      },
+      "request": {
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Login-Secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E"
+        },
+        "method": "POST",
+        "path": "/api/v1/auth/phone/R2xvd2luZ1JlcXVlc3QwMQ/complete"
+      },
+      "token": {
+        "keys": [
+          "label",
+          "scopes",
+          "token",
+          "token_id"
+        ],
+        "label": "Browser extension (Firefox on Linux)",
+        "scopes": [
+          "read",
+          "send"
+        ],
+        "status": 200,
+        "token_prefix": "smsgw_"
+      },
+      "totp": {
+        "email_recovery": false,
+        "keys": [
+          "challenge",
+          "email_recovery",
+          "totp_required"
+        ],
+        "status": 200,
+        "totp_required": true
+      },
+      "wrong_code": {
+        "body": {
+          "error": "invalid credentials"
+        },
+        "status": 401
+      }
+    },
+    "device": {
+      "decision": {
+        "approve": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61400000009\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":true}",
+          "choice": {
+            "chosen_number": 47,
+            "decision": "approve",
+            "uv": true
+          },
+          "response": {
+            "body": {
+              "status": "approved"
+            },
+            "status": 200
+          }
+        },
+        "approve_no_uv": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61400000009\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
+          "choice": {
+            "chosen_number": 47,
+            "decision": "approve",
+            "uv": false
+          },
+          "response": {
+            "body": {
+              "status": "approved"
+            },
+            "status": 200
+          }
+        },
+        "bad_state": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61400000009\",\"state\":\"AAAAAAAAAAAAAAAAAAAAAA\",\"uv\":true}",
+          "response": {
+            "body": {
+              "error": "bad_state"
+            },
+            "status": 422
+          }
+        },
+        "deny_declined": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1767225620,\"decision\":\"deny\",\"mobile\":\"+61400000009\",\"reason\":\"declined\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
+          "choice": {
+            "decision": "deny",
+            "reason": "declined"
+          },
+          "response": {
+            "body": {
+              "status": "denied"
+            },
+            "status": 200
+          }
+        },
+        "deny_not_me": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1767225620,\"decision\":\"deny\",\"mobile\":\"+61400000009\",\"reason\":\"not_me\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
+          "choice": {
+            "decision": "deny",
+            "reason": "not_me"
+          },
+          "response": {
+            "body": {
+              "status": "denied"
+            },
+            "status": 200
+          }
+        },
+        "disabled": {
+          "body": {
+            "error": "not_found"
+          },
+          "status": 404
+        },
+        "expired": {
+          "at": 120,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225720,\"decision\":\"approve\",\"mobile\":\"+61400000009\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":true}",
+          "response": {
+            "body": {
+              "error": "expired"
+            },
+            "status": 409
+          }
+        },
+        "malformed": {
+          "at": 20,
+          "body": "{\"decision\":\"approve\"}",
+          "response": {
+            "body": {
+              "error": "bad_decision"
+            },
+            "status": 422
+          }
+        },
+        "path": "/api/v1/device/auth/R2xvd2luZ1JlcXVlc3QwMQ/decision",
+        "replay": {
+          "body": {
+            "error": "already_decided"
+          },
+          "status": 409
+        },
+        "wrong_number": {
+          "at": 20,
+          "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":12,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61400000009\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":true}",
+          "choice": {
+            "chosen_number": 12,
+            "decision": "approve",
+            "uv": true
+          },
+          "response": {
+            "body": {
+              "status": "denied"
+            },
+            "status": 200
+          }
+        }
+      },
+      "pending": {
+        "disabled": {
+          "body": {
+            "requests": []
+          },
+          "status": 200
+        },
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/device/auth/pending"
+        },
+        "response": {
+          "body": {
+            "requests": [
+              {
+                "account_id": "0123456789abcdef0123456789abcdef",
+                "client": "extension",
+                "exp": 1767225720,
+                "label": "Firefox on Linux",
+                "m": "+61400000009",
+                "n": 47,
+                "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
+                "requester": {
+                  "ip": "203.0.113.7",
+                  "ua": "Firefox on Linux"
+                },
+                "server": "https://sms.example.com",
+                "st": "U3RhdGVGb3JEZXZpY2UwMQ",
+                "status": "pending",
+                "ts": 1767225600
+              }
+            ]
+          },
+          "status": 200
+        }
+      },
+      "view": {
+        "decided": {
+          "st": null,
+          "status": 200,
+          "status_value": "approved"
+        },
+        "disabled": {
+          "body": {
+            "error": "not_found"
+          },
+          "status": 404
+        },
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/device/auth/R2xvd2luZ1JlcXVlc3QwMQ"
+        },
+        "response": {
+          "body": {
+            "account_id": "0123456789abcdef0123456789abcdef",
+            "client": "extension",
+            "exp": 1767225720,
+            "label": "Firefox on Linux",
+            "m": "+61400000009",
+            "n": 47,
+            "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
+            "requester": {
+              "ip": "203.0.113.7",
+              "ua": "Firefox on Linux"
+            },
+            "server": "https://sms.example.com",
+            "st": "U3RhdGVGb3JEZXZpY2UwMQ",
+            "status": "pending",
+            "ts": 1767225600
+          },
+          "status": 200
+        }
+      }
+    },
+    "email_recovery": {
+      "request": {
+        "body_keys": [
+          "challenge"
+        ],
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "method": "POST",
+        "path": "/api/v1/auth/login/totp/email-recovery"
+      },
+      "response": {
+        "keys": [
+          "message",
+          "ok"
+        ],
+        "status": 202
+      }
+    },
+    "fixed": {
+      "mobile": "+61400000009",
+      "number": 47,
+      "poll_secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E",
+      "request_id": "R2xvd2luZ1JlcXVlc3QwMQ",
+      "requester_ip": "203.0.113.7",
+      "state": "U3RhdGVGb3JEZXZpY2UwMQ",
+      "user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    },
+    "methods": {
+      "disabled": {
+        "body": {
+          "google": false,
+          "password": true,
+          "phone": false
+        },
+        "status": 200
+      },
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/auth/methods"
+      },
+      "response": {
+        "body": {
+          "google": false,
+          "password": true,
+          "phone": true
+        },
+        "status": 200
+      }
+    },
+    "now": 1767225600,
+    "resend": {
+      "ok": {
+        "at": 30,
+        "body": {
+          "resend_in": 30
+        },
+        "status": 200
+      },
+      "request": {
+        "body": {},
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Login-Secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E"
+        },
+        "method": "POST",
+        "path": "/api/v1/auth/phone/R2xvd2luZ1JlcXVlc3QwMQ/resend"
+      },
+      "too_early": {
+        "at": 0,
+        "body": {
+          "error": "rate_limited"
+        },
+        "retry_after": "30",
+        "status": 429
+      }
+    },
+    "revoke_current": {
+      "again": {
+        "status": 401
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer <token>"
+        },
+        "method": "DELETE",
+        "path": "/api/v1/tokens/current"
+      },
+      "response": {
+        "body": {
+          "ok": true
+        },
+        "status": 200
+      }
+    },
+    "server": "https://sms.example.com",
+    "start": {
+      "disabled": {
+        "body": {
+          "error": "phone_signin_disabled"
+        },
+        "status": 404
+      },
+      "invalid_identifier": {
+        "body": {
+          "client": "extension",
+          "identifier": "nobody",
+          "label": "Firefox on Linux"
+        },
+        "response": {
+          "body": {
+            "error": "invalid_identifier"
+          },
+          "status": 422
+        }
+      },
+      "request": {
+        "body": {
+          "client": "extension",
+          "identifier": "alice@example.com",
+          "label": "Firefox on Linux"
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "method": "POST",
+        "path": "/api/v1/auth/phone/start"
+      },
+      "response": {
+        "body": {
+          "expires_in": 120,
+          "number_to_match": 47,
+          "poll_interval_ms": 2000,
+          "poll_secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E",
+          "request_id": "R2xvd2luZ1JlcXVlc3QwMQ"
+        },
+        "status": 200
+      }
+    },
+    "status": {
+      "request": {
+        "headers": {
+          "X-Login-Secret": "UG9sbFNlY3JldEJhc2U2NHVybDQzY2hhcmFjdGVyc0E"
+        },
+        "method": "GET",
+        "path": "/api/v1/auth/phone/R2xvd2luZ1JlcXVlc3QwMQ/status"
+      },
+      "responses": {
+        "approved": {
+          "at": 20,
+          "body": {
+            "expires_in": 60,
+            "resend_in": 0,
+            "status": "approved"
+          },
+          "status": 200
+        },
+        "awaiting_code": {
+          "at": 20,
+          "body": {
+            "expires_in": 300,
+            "resend_in": 0,
+            "status": "awaiting_code"
+          },
+          "status": 200
+        },
+        "cancelled": {
+          "body": {
+            "expires_in": 0,
+            "resend_in": 0,
+            "status": "cancelled"
+          },
+          "status": 200
+        },
+        "completed": {
+          "body": {
+            "expires_in": 0,
+            "resend_in": 0,
+            "status": "completed"
+          },
+          "status": 200
+        },
+        "denied": {
+          "body": {
+            "expires_in": 0,
+            "resend_in": 0,
+            "status": "denied"
+          },
+          "status": 200
+        },
+        "expired": {
+          "at": 120,
+          "body": {
+            "expires_in": 0,
+            "resend_in": 0,
+            "status": "expired"
+          },
+          "status": 200
+        },
+        "pending": {
+          "at": 0,
+          "body": {
+            "expires_in": 120,
+            "resend_in": 30,
+            "status": "pending"
+          },
+          "status": 200
+        },
+        "superseded": {
+          "body": {
+            "expires_in": 0,
+            "resend_in": 0,
+            "status": "superseded"
+          },
+          "status": 200
+        },
+        "wrong_secret": {
+          "body": {
+            "error": "not_found"
+          },
+          "status": 404
+        }
+      },
+      "statuses": [
+        "pending",
+        "approved",
+        "awaiting_code",
+        "denied",
+        "expired",
+        "cancelled",
+        "superseded",
+        "completed"
+      ]
+    }
+  },
   "decision": {
     "body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1767225620,\"decision\":\"approve\",\"mobile\":\"+61412345678\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":true}",
     "body_sha256_hex": "32a90d3b77a8fc4d0b46fcea65e65f255835992216935df4317e9fb417486a0c",
-    "deny_example_body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1767225620,\"decision\":\"deny\",\"mobile\":null,\"reason\":\"not_me\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
+    "deny_example_body": "{\"account_id\":\"0123456789abcdef0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1767225620,\"decision\":\"deny\",\"mobile\":\"+61412345678\",\"reason\":\"not_me\",\"state\":\"U3RhdGVGb3JEZXZpY2UwMQ\",\"uv\":false}",
     "device_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoF6y4sIvPxWUKlzs0/ek24JgjA4y\n9hSTctgv6lpoqaMs+9JQQWbF73kpwMTPuZEmXX3oy9ogc+ke8TPLla11Bw==\n-----END PUBLIC KEY-----\n",
     "headers": {
       "Authorization": "Bearer <device_auth>",

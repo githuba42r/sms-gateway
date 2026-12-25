@@ -2,51 +2,50 @@ package com.a42r.smsgateway.auth
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.io.File
 
 /**
- * The phone sign-in contract vectors (spec §9 "Contract vectors"). The CONTRACT file `docs/test-vectors-phone-auth.json` is produced by
- * the server side (task S0). Until it exists, the Android fixture `src/test/resources/phone-auth-vectors-fixture.json` (generated
- * from the spec's description: AES-256-GCM doorbell with IV = HMAC(push_key, push_id)[:12], derived challenge_key, sorted compact JSON,
- * the signed string `POST|/api/v1/device/auth/<rid>/decision|<sha256>|<ts>`, a fixed P-256 key) is used.
- *
- * To repoint: when the contract file lands, [load] reads it instead; if its key names differ from the fixture's, change ONLY the
- * accessors below (every test reads through them).
+ * The phone sign-in contract vectors (spec §9 "Contract vectors"): the SERVER-generated file `docs/test-vectors-phone-auth.json`
+ * (server/tests/crypto/vectors_phone_auth.py builds it from the real server code and server/tests/crypto/test_phone_auth_vectors.py
+ * checks it). The sealed `auth` / `auth_resolved` doorbells, the decision body / signed string / fixed P-256 signature, and the
+ * `contract` section (exact wire shapes, replayed against the real app by server/tests/phoneauth/test_contract.py) are all read from
+ * it, so the phone is tested against the bytes the server produces. Every test reads through the accessors below.
  */
 class PhoneAuthVectors(val root: JsonObject, val source: String) {
-    private fun o(vararg path: String): JsonObject = path.fold(root) { acc, k -> acc[k]?.jsonObject ?: error("vector key '${path.joinToString(".")}' missing in $source: repoint PhoneAuthVectors") }
-    private fun s(obj: JsonObject, k: String) = obj[k]?.jsonPrimitive?.content ?: error("vector key '$k' missing in $source: repoint PhoneAuthVectors")
+    private fun s(obj: JsonObject, k: String) = obj[k]?.jsonPrimitive?.content ?: error("vector key '$k' missing in $source")
+    private fun bell(i: Int): JsonObject = root["doorbell"]!!.jsonArray[i].jsonObject
+    private val decision: JsonObject get() = root["decision"]!!.jsonObject
 
-    val pushKeyB64 get() = s(root, "push_key_b64")
-    val now get() = root["now"]!!.jsonPrimitive.long
-    val authP get() = s(o("auth"), "p")
-    val authI get() = s(o("auth"), "i")
-    val authPlaintext get() = s(o("auth"), "plaintext")
-    val resolvedP get() = s(o("auth_resolved"), "p")
-    val resolvedI get() = s(o("auth_resolved"), "i")
-    val resolvedPlaintext get() = s(o("auth_resolved"), "plaintext")
-    val decisionRid get() = s(o("decision"), "request_id")
-    val decisionPath get() = s(o("decision"), "path")
-    val decisionTs get() = s(o("decision"), "timestamp").toLong()
-    val decidedTs get() = s(o("decision"), "decided_ts").toLong()
-    val decisionBody get() = s(o("decision"), "body")
-    val decisionSha get() = s(o("decision"), "body_sha256")
-    val signedString get() = s(o("decision"), "signed_string")
-    val publicKeyPem get() = s(o("decision"), "public_key_pem")
-    val signatureB64 get() = s(o("decision"), "signature_b64")
-    val denyNotMeBody get() = s(o("decision"), "deny_not_me_body")
+    val pushKeyB64 get() = s(bell(0), "push_key_b64")
+    /** The request time of the `auth` ring: the clock the ring is checked at. */
+    val now get() = bell(0)["payload"]!!.jsonObject["ts"]!!.jsonPrimitive.long
+    val authP get() = s(bell(0)["expected"]!!.jsonObject, "p")
+    val authI get() = s(bell(0)["expected"]!!.jsonObject, "i")
+    val authPlaintext get() = bell(0)["payload"]!!.jsonObject.toString()
+    val resolvedP get() = s(bell(1)["expected"]!!.jsonObject, "p")
+    val resolvedI get() = s(bell(1)["expected"]!!.jsonObject, "i")
+    val resolvedPlaintext get() = bell(1)["payload"]!!.jsonObject.toString()
+    val decisionPath get() = s(decision, "path")
+    val decisionRid get() = decisionPath.removePrefix("/api/v1/device/auth/").removeSuffix("/decision")
+    val decisionTs get() = s(decision, "timestamp").toLong()
+    val decisionBody get() = s(decision, "body")
+    val decidedTs get() = Json.parseToJsonElement(decisionBody).jsonObject["decided_ts"]!!.jsonPrimitive.long
+    val decisionSha get() = s(decision, "body_sha256_hex")
+    val signedString get() = s(decision, "signed_string")
+    val publicKeyPem get() = s(decision, "device_public_key_pem")
+    val signatureB64 get() = s(decision, "signature_b64")
+    val denyNotMeBody get() = s(decision, "deny_example_body")
+    /** The shared wire contract (`contract` section). */
+    val contract: JsonObject get() = root["contract"]!!.jsonObject
 
     companion object {
-        fun contractFile(): File? = listOf(File("../../docs/test-vectors-phone-auth.json"), File("../docs/test-vectors-phone-auth.json"), File("docs/test-vectors-phone-auth.json"))
-            .firstOrNull { it.exists() }
+        fun contractFile(): File = listOf(File("../../docs/test-vectors-phone-auth.json"), File("../docs/test-vectors-phone-auth.json"), File("docs/test-vectors-phone-auth.json"))
+            .firstOrNull { it.exists() } ?: error("docs/test-vectors-phone-auth.json not found (run the tests from the repository)")
 
-        fun load(): PhoneAuthVectors {
-            contractFile()?.let { return PhoneAuthVectors(Json.parseToJsonElement(it.readText()).jsonObject, it.path) }
-            val text = PhoneAuthVectors::class.java.getResourceAsStream("/phone-auth-vectors-fixture.json")!!.readBytes().toString(Charsets.UTF_8)
-            return PhoneAuthVectors(Json.parseToJsonElement(text).jsonObject, "phone-auth-vectors-fixture.json")
-        }
+        fun load(): PhoneAuthVectors = contractFile().let { PhoneAuthVectors(Json.parseToJsonElement(it.readText()).jsonObject, it.path) }
     }
 }

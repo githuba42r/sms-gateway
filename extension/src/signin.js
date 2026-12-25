@@ -3,7 +3,7 @@
   "use strict";
   var api = window.browser || window.chrome, C = window.SGClient, M = window.SGSigninModel;
   var $ = function (id) { return document.getElementById(id); };
-  var S = M.initial(), sess = null, run = 0, ticker = null, lastPhase = null, saving = false;
+  var S = M.initial(), sess = null, run = 0, ticker = null, lastPhase = null, saving = false, challenge = null;
   var TITLES = { form: "Sign in with your phone", starting: "Sign in with your phone", waiting: "Sign-in pending", completing: "Signing in",
     code: "Enter your code", failed: "Sign-in not completed", done: "Signed in" };
 
@@ -28,6 +28,7 @@
       r.textContent = S.resendIn > 0 ? "Resend (" + S.resendIn + " s)" : "Resend";
       $("cancel").disabled = false;
     }
+    $("lost").hidden = !(p === "code" && S.emailRecovery && challenge);
     $("code-label").textContent = $("use-recovery").checked ? "Recovery code" : "Authenticator code";
     if (p === "code" && S.codeError) { $("code").setAttribute("aria-invalid", "true"); } else { $("code").removeAttribute("aria-invalid"); }
     if (p === "code" && S.codeError) { m.textContent = S.codeError; m.hidden = false; }
@@ -42,7 +43,21 @@
   function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
   // A countdown that ran out: stop polling and forget the secret.
   function onEnded() { if (S.phase === "failed") { run++; forget(); } }
-  function forget() { sess = null; return C.sessionRemove("phoneSignin"); }
+  function forget() { sess = null; challenge = null; return C.sessionRemove("phoneSignin"); }
+
+  async function emailRecovery() {
+    if (!sess || !challenge) { return; }
+    $("lost-send").disabled = true;
+    try {
+      await C.phoneEmailRecovery(sess.server, challenge);
+      $("lost-sent").hidden = false;
+    } catch (e) {
+      var msg = e && (e.status === 401) ? "This sign-in step expired. Start again." :
+        e && (e.status === 429) ? "Too many recovery emails requested. Try again later, or use a recovery code." :
+        "Could not request a recovery link. Start again.";
+      dispatch({ type: "codeRejected", message: msg });
+    } finally { $("lost-send").disabled = false; }
+  }
 
   function label() { return C.defaultLabel(navigator.userAgent); }
 
@@ -91,7 +106,12 @@
       var cfg = await C.load();
       if (cfg.token && cfg.server === sess.server && !extra.replaces_token) { extra = Object.assign({ replaces_token: cfg.token }, extra); }
       var d = await C.phoneComplete(sess.server, sess.id, sess.secret, extra);
-      if (d.totp_required) { dispatch({ type: "totpRequired", emailRecovery: !!d.email_recovery }); return; }
+      if (d.totp_required) {
+        // the half-login challenge for "Lost your authenticator?" (memory only; a reload asks complete again and gets a fresh one)
+        challenge = typeof d.challenge === "string" ? d.challenge : null;
+        $("lost-sent").hidden = true;
+        dispatch({ type: "totpRequired", emailRecovery: !!d.email_recovery }); return;
+      }
       await forget(); dispatch({ type: "completed" });
       setTimeout(closeTab, 2500);
     } catch (e) {
@@ -123,6 +143,7 @@
     finish($("use-recovery").checked ? { recovery_code: v } : { code: v });
   };
   $("use-recovery").onchange = render;
+  $("lost-send").onclick = emailRecovery;
   $("cancel").onclick = cancel; $("code-cancel").onclick = cancel; $("resend").onclick = resend;
   $("restart").onclick = function () { dispatch({ type: "reset" }); };
   $("close").onclick = closeTab;

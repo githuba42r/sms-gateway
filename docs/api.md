@@ -887,7 +887,7 @@ Phone-approved sign-in with number matching for **user** accounts (administrator
 (`phone_signin_enabled`, Settings > Authentication, step 6) **and** push messaging (FCM) is configured; otherwise every
 public route below answers `404 {"error":"phone_signin_disabled"}` (the status/complete routes `404`), and the device routes
 answer an empty list / `404`. Local username/password and Google sign-in are unchanged. Every endpoint is
-`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`.
+`Cache-Control: no-store`. Test vectors and sample bodies: `docs/test-vectors-phone-auth.json`. Its `contract` section lists the exact request and response bodies of every public and device route; it is replayed against the real app by `server/tests/phoneauth/test_contract.py` and checked by the Android `AuthContractTest` and `extension/tests/contract.test.js`.
 
 Flow: the browser `start`s with an email or mobile number and shows "Sign-in pending" with a 2-digit number. The account's
 phones that advertise the heartbeat capability `phone_auth` get an encrypted [`auth` doorbell](#the-auth-doorbell); the phone
@@ -989,10 +989,10 @@ unless the request is pending and this phone has not answered. Optional for the 
 **device** (the standard [signature](#signing-device-requests) over this exact body). Body `{"decision": "approve"|"deny",
 "account_id", "mobile": "+61412345678"|null, "state", "chosen_number": 10-99|null, "decided_ts", "uv": true|false,
 "reason"?: "declined"|"not_me"}`, echoing `aid`, `m` and `st` of the doorbell. Checked in this order, and a failure changes
-nothing: the signature (`401`); `account_id` is this phone's account and the phone is a target (`404`); `SHA-256(state)`
+nothing: the signature (`401`); a malformed body (`422 bad_decision`, also an approve with `chosen_number: null`); `account_id` is this phone's account and the phone is a target (`404`); `SHA-256(state)`
 matches this phone's state (`422 bad_state`), the state is unused (`409 already_decided`), the request is pending
 (`409 already_decided`) and unexpired (`409 expired`); `mobile` equals the expected value (`422 bad_mobile`); `decided_ts`
-is within 300 s of the server time (`422 bad_ts`); a malformed body is `422 bad_decision`. Then the phone's state is used up
+is within 300 s of the server time (`422 bad_ts`). The `mobile` of a deny echoes `m` too. Then the phone's state is used up
 and the request moves once (compare-and-swap): approve with `chosen_number == n` -> `approved` (storing `uv`); approve with
 another number -> `denied` (wrong number); deny -> `denied` (`declined` unless `reason` says `not_me`). The other phones get
 `auth_resolved`. `200 {"status": "approved"|"denied"}`. 30/min per phone. Audited (`auth.phone.approve | deny`, ids only).

@@ -196,6 +196,11 @@
       if (d.token) { await save(server, d.token, d.token_id); }
       return d;
     },
+    // "Lost your authenticator?": the totp_required answer of complete carries a half-login challenge; the same endpoint as
+    // the web login asks for an email recovery link with it (202 whatever the account; 401 challenge_expired/invalid_challenge).
+    phoneEmailRecovery: function (server, challenge) {
+      return publicCall(server, "POST", "/api/v1/auth/login/totp/email-recovery", { challenge: challenge });
+    },
     // Revoke the stored token on the server (best effort), then forget it locally whatever the answer was.
     signOut: async function () {
       var revoked = false;

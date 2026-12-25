@@ -29,6 +29,11 @@
   <label class="chk"><input type="checkbox" id="use-recovery"> Use a recovery code instead</label>
   <button id="code-submit" type="submit" class="primary" aria-label="Finish signing in">Finish</button>
   <button id="code-cancel" type="button" aria-label="Cancel sign-in">Cancel</button>
+  <div id="lost" hidden>
+    <p>Lost your authenticator? We can email a one-time recovery link (valid for 30 minutes) to the verified email address on your account. Using it turns off two-factor authentication.</p>
+    <button id="lost-send" type="button" aria-label="Email me a recovery link">Email me a recovery link</button>
+    <p id="lost-sent" role="status" aria-live="polite" hidden>If the account has a verified email address, a recovery link has been sent. Open it on this or any device.</p>
+  </div>
 </form>
 
 <section id="view-failed" hidden>
