@@ -2,7 +2,7 @@
 {% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Sign in - SMS Gateway{% endblock %}
 {% block page %}login{% endblock %}
-{% block bodydata %}{% if google %} data-google="1"{% endif %}{% if phone %} data-phone="1"{% endif %}{% endblock %}
+{% block bodydata %}{% if google %} data-google="1"{% endif %}{% if phone %} data-phone="1"{% endif %}{% if next_url %} data-next="{{ next_url }}"{% endif %}{% endblock %}
 {% block content %}
 <section class="card narrow">
 <h1>Sign in</h1>

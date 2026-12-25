@@ -80,6 +80,16 @@
              continueAfterNotice: continueAfterNotice, cancelClaim: cancelClaim };
   }
 
-  if (typeof module !== "undefined" && module.exports) { module.exports = { create: create }; }
-  else { root.SGLoginFlow = { create: create }; }
+  // Where to go after signing in: the page's ``next`` (already checked by the server, /login?next=...) only when it is a
+  // same-origin path; anything else (absolute, scheme-relative, backslashes, whitespace) falls back to the role's home page.
+  function safeNext(v) {
+    if (typeof v !== "string" || v.length > 2048 || !/^\/[\x21-\x7e]*$/.test(v)) { return null; }
+    if (v.indexOf("//") === 0 || v.indexOf("\\") !== -1) { return null; }
+    return v;
+  }
+  function landing(next, role) { return safeNext(next) || (role === "admin" ? "/admin/users" : "/"); }
+
+  var api = { create: create, safeNext: safeNext, landing: landing };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; }
+  else { root.SGLoginFlow = api; }
 })(this);

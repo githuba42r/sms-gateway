@@ -28,6 +28,20 @@ _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/a
                         "/api/v1/auth/phone/start"}
 
 
+_NEXT = re.compile(r"^/[\x21-\x7e]{0,2047}$")
+
+
+def safe_next(value) -> "str | None":
+    """The login page's ``next``: a same-origin path (and query) only, else None. Refused: absolute and scheme-relative URLs
+    (``//host``, ``/\\host``), backslashes, whitespace and control characters, anything over 2048 characters."""
+    if not isinstance(value, str) or not _NEXT.match(value) or "\\" in value or value.startswith("//"):
+        return None
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc or not parts.path.startswith("/") or parts.path.startswith("//"):
+        return None
+    return value
+
+
 def firebase_sdk_available() -> bool:
     d = WEB_DIR / "static" / "vendor" / "firebase"
     return all((d / f).is_file() for f in _FIREBASE_SDK)
@@ -110,8 +124,9 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
 
     @bp.get("/login")
     def login_page():
+        nxt = safe_next(request.args.get("next"))
         if _session_account() is not None:
-            return redirect("/")
+            return redirect(nxt or "/")
         setup = needs_setup()
         google = (not setup) and firebase_login_ready()
         # an invitation claim (invite page, "Continue with Google") is shown only while it is valid AND Google
@@ -123,7 +138,8 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             claimed = mask_email(target.email) if target is not None else None
         phone = (not setup) and phoneauth is not None and phoneauth.enabled()
         resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
-                                          needs_setup=setup, google=google, claimed_email=claimed, phone=phone))
+                                          needs_setup=setup, google=google, claimed_email=claimed, phone=phone,
+                                          next_url=nxt))
         if cookie and claimed is None:
             services.claims.clear(resp)
         return resp

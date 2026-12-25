@@ -109,7 +109,7 @@
           notice.hidden = false;
           return;
         }
-        window.location.href = "/";
+        window.location.href = window.SGLoginFlow.landing(document.body.dataset.next, "user");
       },
       backToForm: function () { only(form); }
     }
