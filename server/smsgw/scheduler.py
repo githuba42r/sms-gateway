@@ -42,8 +42,9 @@ class LeaseLost(Exception):
 
 class Scheduler:
     def __init__(self, jobs, devices, webhooks, settings_repo, clock: Callable[[], float] = time.time,
-                 *, holder: Optional[str] = None, mail=None, housekeeping=None, mms=None):
+                 *, holder: Optional[str] = None, mail=None, housekeeping=None, mms=None, phoneauth=None):
         self._jobs, self._devices, self._hooks = jobs, devices, webhooks
+        self._phoneauth = phoneauth
         self._mail, self._housekeeping = mail, housekeeping
         self._mms, self._last_mms_sweep = mms, None
         self._settings, self._clock = settings_repo, clock
@@ -114,6 +115,8 @@ class Scheduler:
                 step("prune", lambda: self._hooks.prune_deliveries(cur()))
                 if self._housekeeping is not None:
                     step("purge_accounts", lambda: self._housekeeping.purge_unverified(cur()))
+                if self._phoneauth is not None:          # phone sign-in requests are purged 24 h after creation
+                    step("purge_login_requests", lambda: self._phoneauth.purge(cur()))
         except LeaseLost as e:
             if not held:
                 return False                    # another scheduler is active: normal

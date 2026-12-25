@@ -1,0 +1,237 @@
+"""Phone-approved sign-in endpoints (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3).
+
+Public (browser / extension): methods, start, status, resend, cancel, complete. They carry their own proof (the poll secret in
+the ``X-Login-Secret`` header, never in the URL, plus the SameSite=Strict binding cookie for web ``complete``/``cancel``), so
+they take no cookie-session authority and need no CSRF token. Device: pending, view, decision (standard signed device
+requests). Account: the optional mobile number (session, user only). ``DELETE /api/v1/tokens/current``: the bearer revokes
+itself (the extension's Sign out)."""
+from __future__ import annotations
+
+from flask import Blueprint, g, jsonify, make_response, request, session
+
+from ..db.repos import Conflict
+from ..deviceauth import failure_limiter, require_device
+from ..identity import verify_password
+from ..phoneauth import LABEL_RE, REQUEST_TTL_S, PhoneAuthError, PhoneAuthService
+from ..ratelimit import client_key, rate_limit
+from .admin import (Services, _public, abort_json, enforce_csrf, forbid_admin, resolve_principal,
+                    start_session)
+
+SECRET_HEADER = "X-Login-Secret"
+COOKIE_TTL_S = 180
+
+
+def binding_cookie_name(public_url: str) -> str:
+    return "__Host-smsgw_plogin" if public_url.lower().startswith("https://") else "smsgw_plogin"
+
+
+def make_phoneauth_blueprint(services: Services, svc: PhoneAuthService, google_ready=lambda: False) -> Blueprint:
+    bp = Blueprint("v1_phoneauth", __name__)
+    cookie = binding_cookie_name(services.settings.public_url)
+    secure = services.settings.public_url.lower().startswith("https://")
+
+    def _err(e: PhoneAuthError):
+        resp = make_response(jsonify(error=e.code), e.status)
+        if e.retry_after:
+            resp.headers["Retry-After"] = str(e.retry_after)
+        return resp
+
+    def _secret():
+        return request.headers.get(SECRET_HEADER)         # a query-string copy is ignored on purpose (D11)
+
+    def _require_enabled():
+        if not svc.enabled():
+            abort_json(404, "phone_signin_disabled")
+
+    def _set_cookie(resp, value):
+        resp.set_cookie(cookie, value, max_age=COOKIE_TTL_S, path="/", secure=secure, httponly=True, samesite="Strict")
+
+    def _clear_cookie(resp):
+        resp.delete_cookie(cookie, path="/", secure=secure, httponly=True, samesite="Strict")
+
+    # ---------------- public ----------------
+    @bp.get("/api/v1/auth/methods")
+    def methods():
+        return jsonify(password=True, google=bool(google_ready()), phone=svc.enabled())
+
+    @bp.post("/api/v1/auth/phone/start")
+    def start():
+        _require_enabled()
+        if not services.accounts.has_admin():
+            return jsonify(error="setup_required"), 409
+        ip = client_key()
+        rate_limit(services, f"pa:start:ip:{ip}", 10, 60)
+        rate_limit(services, f"pa:start:iph:{ip}", 60, 3600)
+        b = request.get_json(silent=True)
+        b = b if isinstance(b, dict) else {}
+        client, label = b.get("client"), b.get("label")
+        if client not in ("web", "extension"):
+            return jsonify(error="bad_client"), 422
+        if label is not None and (client == "web" or not isinstance(label, str) or not LABEL_RE.match(label)):
+            return jsonify(error="bad_label"), 422
+        try:
+            ident = svc.parse_identifier(b.get("identifier"))
+            rate_limit(services, f"pa:start:id:{ident.bucket}", 5, 900)
+            body, binding = svc.start(ident, client, label, request.remote_addr or "?",
+                                      request.headers.get("User-Agent"))
+        except PhoneAuthError as e:
+            return _err(e)
+        resp = make_response(jsonify(body))
+        if binding:
+            _set_cookie(resp, binding)
+        return resp
+
+    @bp.get("/api/v1/auth/phone/<request_id>/status")
+    def status(request_id):
+        _require_enabled()
+        rate_limit(services, f"pa:status:ip:{client_key()}", 240, 60)
+        rate_limit(services, f"pa:status:req:{request_id[:32]}", 60, 60)
+        try:
+            return jsonify(svc.status(request_id, _secret()))
+        except PhoneAuthError as e:
+            return _err(e)
+
+    @bp.post("/api/v1/auth/phone/<request_id>/resend")
+    def resend(request_id):
+        _require_enabled()
+        rate_limit(services, f"pa:resend:ip:{client_key()}", 30, 60)
+        try:
+            return jsonify(svc.resend(request_id, _secret()))
+        except PhoneAuthError as e:
+            return _err(e)
+
+    @bp.post("/api/v1/auth/phone/<request_id>/cancel")
+    def cancel(request_id):
+        _require_enabled()
+        rate_limit(services, f"pa:cancel:ip:{client_key()}", 60, 60)
+        try:       # the binding cookie is kept (it expires by itself), so a repeated cancel answers the same
+            return jsonify(svc.cancel(request_id, _secret(), request.cookies.get(cookie)))
+        except PhoneAuthError as e:
+            return _err(e)
+
+    @bp.post("/api/v1/auth/phone/<request_id>/complete")
+    def complete(request_id):
+        _require_enabled()
+        rate_limit(services, f"pa:complete:ip:{client_key()}", 10, 60)
+        if not request.is_json:
+            return jsonify(error="unsupported_media_type"), 415      # forces a CORS preflight (login CSRF, §7)
+        b = request.get_json(silent=True)
+        b = b if isinstance(b, dict) else {}
+        try:
+            res = svc.complete(request_id, _secret(), request.cookies.get(cookie), b)
+        except PhoneAuthError as e:
+            return _err(e)
+        if res.kind == "totp":
+            return jsonify(res.body)
+        if res.kind == "token":
+            return jsonify(res.body)
+        csrf = start_session(res.account)
+        session["amr"] = "phone"
+        resp = make_response(jsonify(account=_public(res.account), csrf_token=csrf, **(res.body or {})))
+        _clear_cookie(resp)
+        return resp
+
+    @bp.delete("/api/v1/tokens/current")
+    def revoke_current():
+        resolve_principal(services)
+        enforce_csrf()
+        if g.account is None:
+            abort_json(401, "authentication required")
+        forbid_admin()
+        if g.auth_via != "token":
+            abort_json(401, "token authentication required")
+        services.repos.tokens.revoke(g.api_token.id)
+        return jsonify(ok=True)
+
+    # ---------------- device ----------------
+    dauth = require_device(services.device_auth, services.now, on_failure=failure_limiter(services))
+
+    @bp.get("/api/v1/device/auth/pending")
+    @dauth
+    def device_pending():
+        if not svc.enabled():
+            return jsonify(requests=[])
+        return jsonify(requests=svc.pending_for_device(g.device))
+
+    @bp.get("/api/v1/device/auth/<request_id>")
+    @dauth
+    def device_view(request_id):
+        if not svc.enabled():
+            return jsonify(error="not_found"), 404
+        try:
+            return jsonify(svc.device_view(g.device, request_id))
+        except PhoneAuthError as e:
+            return _err(e)
+
+    @bp.post("/api/v1/device/auth/<request_id>/decision")
+    @dauth
+    def device_decision(request_id):
+        rate_limit(services, f"pa:decision:dev:{g.device.id}", 30, 60)
+        if not svc.enabled():
+            return jsonify(error="not_found"), 404
+        try:
+            return jsonify(svc.decide(g.device, request_id, request.get_json(silent=True)))
+        except PhoneAuthError as e:
+            return _err(e)
+
+    # ---------------- account mobile (session, user) ----------------
+    def _account():
+        resolve_principal(services)
+        enforce_csrf()
+        if g.auth_via != "session":
+            abort_json(401, "authentication required")
+        forbid_admin()
+        return services.repos.accounts.get(g.account.id)
+
+    def _reauth(acct, b):
+        """Password + (TOTP or recovery code when two-factor is on), with the shared lockout (as the email change)."""
+        tf = services.twofactor
+        denied = (jsonify(error="invalid_credentials"), 403)
+        if not tf.reserve(acct):
+            return denied
+        pw = b.get("password")
+        if not isinstance(pw, str) or not acct.password_hash or not verify_password(pw, acct.password_hash):
+            return denied
+        if acct.totp_enabled and not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"),
+                                              reserved=True).ok:
+            return denied
+        tf.clear_failures(acct.id)
+        return None
+
+    def _body():
+        b = request.get_json(silent=True)
+        return b if isinstance(b, dict) else {}
+
+    @bp.get("/api/v1/account/mobile")
+    def mobile_get():
+        return jsonify(svc.account_summary(_account()))
+
+    @bp.put("/api/v1/account/mobile")
+    def mobile_put():
+        acct = _account()
+        b = _body()
+        if (err := _reauth(acct, b)) is not None:
+            return err
+        rate_limit(services, f"mobile:acct:{acct.id}", 5, 3600)
+        try:
+            e164 = svc.set_account_mobile(acct, b.get("mobile"))
+        except ValueError:
+            return jsonify(error="invalid", detail="a valid mobile number is required"), 422
+        except Conflict:
+            return jsonify(error="mobile_in_use"), 409
+        services.audit.record(acct.id, "account.mobile.set", "account", acct.id)
+        return jsonify(svc.account_summary(services.repos.accounts.get(acct.id)) | {"mobile": e164})
+
+    @bp.delete("/api/v1/account/mobile")
+    def mobile_delete():
+        acct = _account()
+        if (err := _reauth(acct, _body())) is not None:
+            return err
+        svc.clear_account_mobile(acct)
+        services.audit.record(acct.id, "account.mobile.clear", "account", acct.id)
+        return jsonify(svc.account_summary(services.repos.accounts.get(acct.id)))
+
+    return bp
+
+
+__all__ = ["make_phoneauth_blueprint", "binding_cookie_name", "SECRET_HEADER", "REQUEST_TTL_S"]

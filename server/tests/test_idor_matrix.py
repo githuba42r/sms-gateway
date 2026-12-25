@@ -106,7 +106,11 @@ def test_matrix_covers_every_id_route(world):
     covered = {x[3] for x in _calls(world) if x[3]} | {"/api/v1/device/jobs/<job_id>/report",
                                                        "/api/v1/device/jobs/<job_id>/attachments/<attachment_id>",
                                                        "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>",
-                                                       "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>/missing"}
+                                                       "/api/v1/device/messages/<device_msg_id>/parts/<int:ordinal>/missing"} | {
+        # phone sign-in: the cross-account matrix for these is tests/phoneauth/test_idor.py
+        "/api/v1/auth/phone/<request_id>/status", "/api/v1/auth/phone/<request_id>/resend",
+        "/api/v1/auth/phone/<request_id>/cancel", "/api/v1/auth/phone/<request_id>/complete",
+        "/api/v1/device/auth/<request_id>", "/api/v1/device/auth/<request_id>/decision"}
     rules = {r.rule for r in world.app.url_map.iter_rules() if "<" in r.rule and not _OTHER.match(r.rule)
              and not r.rule.startswith("/static")}
     assert rules - covered == set(), "add these routes to the IDOR matrix"

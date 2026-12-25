@@ -49,7 +49,7 @@ MAX_MMS_ID = 128
 MAX_NAME_CHARS = 100           # a served/listed name
 MAX_RAW_NAME = 255             # what is stored
 MAX_MMS_LIMIT = 64 * 1024 * 1024
-KNOWN_CAPS = ("mms_recv", "mms_send")
+KNOWN_CAPS = ("mms_recv", "mms_send", "phone_auth")    # phone_auth: "Approve sign-ins on this phone" (phone sign-in)
 
 
 def normalise_type(raw: Any) -> str:

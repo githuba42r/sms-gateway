@@ -77,6 +77,8 @@ class Services:
                                      requires_approval=auth.requires_approval)
         pairing = (PairingService(repos, crypto, master_key, settings.public_url,
                                   server_key.public_pem(), now) if server_key else None)
+        if pairing is not None:
+            pairing.region = settings.default_region
         return cls(repos, settings, master_key,
                    accounts,
                    LocalIdentity(repos.accounts, now, pbkdf2_iterations), fb, TokenService(repos.tokens, repos.devices, now), now,

@@ -26,6 +26,11 @@ _NOTICES = {
                                    "{google_email} and the account is now active, signed in with Google. If that "
                                    "was not you or someone you trust, contact the administrator of this server "
                                    "straight away so the account can be reviewed."),
+    "phone_signin_suspended": ("Phone sign-in was paused for one hour",
+                               "Sign-in requests for your account {name} were refused on your phone three times within "
+                               "an hour, so sign-in with your phone is paused for one hour. Signing in with your password "
+                               "still works. If you did not start these sign-ins, someone may know your email address "
+                               "or mobile number: review your account security."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
 }

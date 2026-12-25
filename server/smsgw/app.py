@@ -22,6 +22,7 @@ from .api.v1_device import make_device_blueprint
 from .api.v1_events import make_events_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_mms import make_mms_blueprint
+from .api.v1_phoneauth import make_phoneauth_blueprint
 from .api.v1_security import make_security_blueprint
 from .api.web import make_web_blueprint
 from .config import Settings
@@ -39,6 +40,8 @@ from .jobs import JobService
 from .live import LiveHub, LiveJobRepo, LiveSink
 from .messages import MessageService
 from .mms import MmsService
+from .notify import SecurityNotifier
+from .phoneauth import PhoneAuthService
 from .scheduler import Scheduler
 from .webhooks import WebhookService
 
@@ -101,8 +104,15 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
                firebase_verifier=None) -> Flask:
     master_key = load_master_key(settings.master_key_file)
     server_key = ServerKey.load_or_create(settings.server_key_file)
-    run_migrations(settings.database_url)
+    run_migrations(settings.database_url, master_key=master_key, region=settings.default_region)
     engine = make_engine(settings.database_url)
+    try:       # phone sign-in: SIM rows written by an older version (or migrated without the key) get their lookup index
+        from .crypto.envelope import EnvelopeCrypto as _EC
+        from .loginindex import backfill_sims
+        with engine.begin() as _c:
+            backfill_sims(_c, _EC(master_key), settings.default_region)
+    except Exception as e:  # noqa: BLE001
+        log.error("startup: SIM login index backfill failed: %s", e.__class__.__name__)
     repos = build_repos(engine)
     # live updates (Task 48): job state changes are published by a thin repository wrapper (every transition, whoever
     # makes it); the services publish the rest after their own writes
@@ -136,9 +146,15 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     contacts.on_final = book.on_snapshot
     if services.pairing is not None:
         services.pairing.live = live
+    phoneauth = PhoneAuthService(repos, services.crypto, settings, services.auth, bell, services.twofactor,
+                                 services.mail, services.tokens, services.audit, clock,
+                                 notifier=SecurityNotifier(services.mail, settings))
 
     app = Flask("smsgw", static_folder=None)   # static files are served by the web blueprint
     app.register_blueprint(make_admin_blueprint(services))
+    from .api.web import firebase_sdk_available
+    app.register_blueprint(make_phoneauth_blueprint(
+        services, phoneauth, google_ready=lambda: services.auth.firebase_ready() and firebase_sdk_available()))
     app.register_blueprint(make_client_blueprint(services, jobs, messages, devsvc, webhooks=webhooks, mms=mms))
     app.register_blueprint(make_mms_blueprint(services, mms))      # before the web blueprint (see v1_mms docstring)
     app.register_blueprint(make_device_blueprint(services, jobs, messages, devsvc))
@@ -148,9 +164,9 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_security_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
     ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit)
-    app.register_blueprint(make_admin_console_blueprint(services, ops))
+    app.register_blueprint(make_admin_console_blueprint(services, ops, phoneauth))
     app.register_blueprint(make_events_blueprint(services, live))
-    app.register_blueprint(make_web_blueprint(services, fcm))
+    app.register_blueprint(make_web_blueprint(services, fcm, phoneauth))
     version = read_version()
 
     @app.get("/healthz")
@@ -164,11 +180,12 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
         return jsonify(ok=True, version=version)
 
     scheduler = Scheduler(jobs, devsvc, webhooks, repos.settings, clock, mail=services.mail,
-                          housekeeping=services.lifecycle, mms=mms)
+                          housekeeping=services.lifecycle, mms=mms, phoneauth=phoneauth)
     app.extensions["scheduler"] = scheduler
     app.extensions["smsgw"] = SimpleNamespace(
         services=services, repos=repos, jobs=jobs, messages=messages, devices=devsvc,
-        webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms)
+        webhooks=webhooks, doorbell=bell, contacts=contacts, book=book, engine=engine, fcm=fcm, adminops=ops, live=live, mms=mms,
+        phoneauth=phoneauth)
     if start_scheduler:
         scheduler.start()
     if settings.trust_proxy:

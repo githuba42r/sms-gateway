@@ -19,7 +19,7 @@ def _items(c):
 def test_shape_and_static_facts(tmp_path, clock):
     app, c, csrf = _no_file_env(tmp_path, clock)
     items, r = _items(c)
-    assert set(items) == {"admin", "push", "email", "authentication", "local-signin"}
+    assert set(items) == {"admin", "push", "email", "authentication", "phone_signin", "local-signin"}
     for i in items.values():
         assert set(i) == {"id", "title", "kind", "state", "detail", "href"}
         assert i["kind"] in ("required", "optional", "info") and i["state"] in ("complete", "todo")
