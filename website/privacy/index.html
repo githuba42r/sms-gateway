@@ -58,10 +58,10 @@
 </ol></div>
 
 <h2 id="who">1. Who is responsible</h2>
-<p>SMS Gateway has two parts, and two different parties look after your data.</p>
+<p>SMS Gateway is self-hosted: you run your own server. Nothing is hosted by the project or a42r, and there are no accounts with a42r.</p>
 <ul>
-<li><strong>The server operator</strong> runs the SMS Gateway server you pair your phone with. That might be you (self-hosted), your employer, or someone running a hosted server. The server stores your messages, contacts and account details, so the operator decides how long they are kept and who can reach the server&rsquo;s database and keys. If your server is run by someone else, ask them for their privacy policy as well.</li>
-<li><strong>The app developer</strong> (a42r) wrote the Android app and the server software. The app developer does not receive your messages, contacts or phone numbers just because you use the app. It only sees data if it is also the operator of the server you use. <span class="todo">TODO: confirm whether a42r runs a hosted SMS Gateway server for the public; if so, say so here and add its operator details</span></li>
+<li><strong>The server operator</strong> runs the SMS Gateway server you pair your phone with. That is usually you, or someone you trust such as an employer. The server stores your messages, contacts and account details, so the operator is the data controller for them: they decide how long data is kept and who can reach the server&rsquo;s database and keys. If someone else runs your server, ask them for their privacy policy.</li>
+<li><strong>The app developer</strong> (the a42r project) wrote the Android app and the server software. The app developer never receives your messages, contacts, phone numbers or tokens. This project does not operate a hosted service, and whoever runs a server is responsible for its data.</li>
 </ul>
 
 <h2 id="data">2. What data is processed</h2>
@@ -104,7 +104,7 @@
 <li><strong>Messages</strong> stay on the server until you or the operator delete them. The server has no automatic expiry. Webhook delivery logs are pruned after 14 days.</li>
 <li><strong>Removing a device</strong> (Devices page in the web app) permanently deletes that device&rsquo;s SIMs, queued jobs, messages, synced contacts, webhooks and API tokens from the server. The server also tries to tell the phone to wipe its pairing. If the phone is offline, it wipes its pairing the next time it contacts the server. A short audit log entry recording that the device was removed is kept.</li>
 <li><strong>Forgetting contacts</strong> is available at any time without removing the device: use &ldquo;Forget synced contacts&rdquo; in the web app. Your phone&rsquo;s own address book is never changed. To stop the phone uploading contacts, take away the Contacts permission in Android settings.</li>
-<li><strong>Deleting an account</strong> is done by the server&rsquo;s administrator. It permanently deletes the account&rsquo;s devices, messages, jobs, webhooks and tokens. Ask your server operator to do this. <span class="todo">TODO: confirm whether self-service account deletion will be offered, and the contact for deletion requests on any a42r-run server</span></li>
+<li><strong>Deleting an account</strong> is done by the server&rsquo;s administrator. It permanently deletes the account&rsquo;s devices, messages, jobs, webhooks and tokens. Ask your server operator to do this.</li>
 <li><strong>Unpairing in the app</strong> clears the pairing and the phone&rsquo;s local queue of waiting uploads. Uninstalling the app removes the app&rsquo;s data from the phone.</li>
 <li><strong>Backups.</strong> A server operator may keep database backups. Deleting data on the server does not remove it from backups the operator has already made.</li>
 </ul>
@@ -144,9 +144,9 @@
 <p>This website is a static site. It sets no cookies, runs no analytics and makes no requests to third parties. As with <a href="https://www.a42r.com/privacy/">www.a42r.com</a>, the web server and Cloudflare, which sits in front of it, keep standard access logs (IP address, time and page requested) for a short time, for security and troubleshooting. This site does not use them to track you.</p>
 
 <h2 id="other">9. Children, changes and contact</h2>
-<p><strong>Children.</strong> SMS Gateway is a tool for adults who manage their own phone and server. It is not aimed at children. <span class="todo">TODO: confirm the age statement and any jurisdiction-specific rights, such as GDPR or Australian Privacy Act wording, that your legal adviser requires</span></p>
+<p><strong>Children.</strong> SMS Gateway is a tool for adults who manage their own phone and server. It is not aimed at children.</p>
 <p><strong>Changes.</strong> If this policy changes, the new version will be posted here with a new effective date.</p>
-<p><strong>Contact.</strong> Questions or requests about this policy: <span class="todo">TODO: contact email address</span>. Postal address: <span class="todo">TODO: postal address</span>.</p>
+<p><strong>Contact.</strong> Questions about this policy: see the <a href="https://github.com/githuba42r">a42r GitHub page</a>. For data held on a server, contact whoever runs that server.</p>
 <p class="meta"><a href="/terms/">Terms and Conditions</a></p>
 </article>
 
