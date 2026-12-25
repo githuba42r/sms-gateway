@@ -33,7 +33,7 @@
       <a class="wordmark" href="https://www.a42r.com/" aria-label="a42r home">a42r</a>
       <a class="proj" href="/"><img src="/images/logo-48.png" width="36" height="36" alt="">SMS Gateway</a>
     </div>
-    <nav class="site-nav" aria-label="Site"><ul><li><a href="/" aria-current="page">Overview</a></li><li><a href="/#how">How it works</a></li><li><a href="/privacy/">Privacy Policy</a></li><li><a href="/terms/">Terms</a></li></ul></nav>
+    <nav class="site-nav" aria-label="Site"><ul><li><a href="/" aria-current="page">Overview</a></li><li><a href="/#how">How it works</a></li><li><a href="/#get">Get it</a></li><li><a href="/privacy/">Privacy Policy</a></li><li><a href="/terms/">Terms</a></li></ul></nav>
   </div>
 </header>
 <main id="main" class="wrap">
@@ -74,6 +74,16 @@
     <div class="card"><h3>Browser extensions</h3><p>Chrome and Firefox extensions let you send an SMS and browse your conversations from the toolbar.</p></div>
     <div class="card" id="signin"><h3>Sign-in</h3><p>Sign in with a password (and an authenticator code if you set one up), with Google if your server offers it, or by approving on your phone: the web app and the browser extension show a number, you tap the same number on your phone, and fingerprint or screen lock can be required first. Phone sign-in is off unless the server operator enables it.</p></div>
     <div class="card"><h3>Self-hosted</h3><p>You run the server yourself with Docker (SQLite, PostgreSQL or MySQL/MariaDB). Nothing is hosted by the project or a42r, so your messages live where you put them.</p></div>
+  </div>
+</section>
+
+<section class="section" id="get">
+  <h2>Get it</h2>
+  <div class="cards">
+    <div class="card"><h3>Android app</h3><p>The signed APK is attached to every <a href="https://github.com/githuba42r/sms-gateway/releases/latest">GitHub release</a>. Install it on the phone that will send the texts.</p></div>
+    <div class="card"><h3>Server</h3><p>A container image for your own server: <code>ghcr.io/githuba42r/sms-gateway</code>. The <a href="https://github.com/githuba42r/sms-gateway/blob/main/docs/self-hosting.md">self-hosting guide</a> covers setup, Firebase and TLS.</p></div>
+    <div class="card"><h3>Browser extensions</h3><p>Chrome and Firefox store listings are coming soon. Until then each release carries the extension packages for manual install.</p></div>
+    <div class="card"><h3>Source</h3><p>Everything is on <a href="https://github.com/githuba42r/sms-gateway">GitHub</a>, including the API reference and the device protocol.</p></div>
   </div>
 </section>
 
