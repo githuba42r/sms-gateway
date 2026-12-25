@@ -1,0 +1,10 @@
+# /etc/sudoers.d/sms-gateway  (root:root 0440; check with: visudo -cf <file>)
+#
+# The SMS Gateway deploy user may start the image pull and restart the service, nothing else.
+# The tag itself is in files the deploy user owns (/opt/apps/sms-gateway/image.tag*), and both
+# units reject tags that are not X.Y.Z, X.Y.Z-rc.N or sha-<hex>. No podman, sed or daemon-reload
+# rights are needed.
+User_Alias SMS_GATEWAY_DEPLOYERS = sms-gateway-deploy
+Cmnd_Alias SMS_GATEWAY_CMDS = /usr/bin/systemctl start sms-gateway-pull.service, \
+                              /usr/bin/systemctl restart sms-gateway.service
+SMS_GATEWAY_DEPLOYERS ALL=(root) NOPASSWD: SMS_GATEWAY_CMDS

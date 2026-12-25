@@ -4,6 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+  workflow_call:          # release.yml runs the whole suite before it builds anything
 
 jobs:
   server:
@@ -42,6 +43,28 @@ jobs:
       - run: pip install -e 'server[dev]'
       - run: pytest
         working-directory: server
+      - if: ${{ matrix.db == 'sqlite' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Web app tests (node)
+        if: ${{ matrix.db == 'sqlite' }}
+        run: node --test tests/web/js
+        working-directory: server
+
+  extension:
+    if: ${{ github.event.action != 'labeled' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: node --test tests
+        working-directory: extension
+      - name: Both packages build
+        run: ./build.sh chrome && ./build.sh firefox
+        working-directory: extension
 
   proxy-docker:
     # OPT-IN: runs the nginx / Caddy snippets from docs/self-hosting.md against a live app in containers
@@ -122,5 +145,9 @@ jobs:
           distribution: temurin
           java-version: "17"
       - if: ${{ hashFiles('android/gradlew') != '' }}
-        run: ./gradlew testDebugUnitTest
+        uses: android-actions/setup-android@v3
+      - if: ${{ hashFiles('android/gradlew') != '' }}
+        uses: gradle/actions/setup-gradle@v4
+      - if: ${{ hashFiles('android/gradlew') != '' }}
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug
         working-directory: android

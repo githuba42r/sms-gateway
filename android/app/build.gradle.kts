@@ -29,7 +29,11 @@ fun git(vararg args: String): Pair<Int, String> = try {
 } catch (_: Exception) { 1 to "" }
 
 val branch = git("rev-parse", "--abbrev-ref", "HEAD").second
-val displayVersionName = if (branch.isEmpty() || branch == "main" || branch == "master") {
+// CI release builds pass -Psmsgw.versionName=<tag version> (a detached tag checkout has no branch name to derive it from).
+val versionNameOverride = (findProperty("smsgw.versionName") as String?)?.takeIf { it.isNotBlank() }
+val displayVersionName = if (versionNameOverride != null) {
+    versionNameOverride
+} else if (branch.isEmpty() || branch == "main" || branch == "master") {
     stableVersionName
 } else {
     val base = listOf("main", "master").firstOrNull { git("rev-parse", "--verify", "--quiet", it).first == 0 }
@@ -59,7 +63,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
-        versionName = stableVersionName
+        versionName = versionNameOverride ?: stableVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "version_display", displayVersionName)
     }

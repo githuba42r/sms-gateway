@@ -1,0 +1,93 @@
+name: deploy-website
+
+# Publishes website/ to the nginx host behind https://sms-gateway.a42r.com/
+#
+# Triggers: a push to main that touches website/ or this workflow, or manual dispatch.
+#
+# Required repository secrets:
+#   WEBSITE_DEPLOY_SSH_KEY      private key; its authorized_keys entry on the host is
+#                               command="/usr/bin/rrsync /opt/apps/sms-gateway/website",restrict
+#   WEBSITE_DEPLOY_HOST         SSH host (the Oracle VM's public address; the Cloudflare name does not carry SSH)
+#   WEBSITE_DEPLOY_USER         SSH user that holds the key above
+#   WEBSITE_DEPLOY_KNOWN_HOSTS  output of: ssh-keyscan -t ed25519 <host>
+# Optional (purge the Cloudflare cache after deploy):
+#   CLOUDFLARE_ZONE_ID, CLOUDFLARE_API_TOKEN (Zone > Cache Purge on a42r.com)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - ".github/workflows/deploy-website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-website
+  cancel-in-progress: false
+
+env:
+  SITE_URL: https://sms-gateway.a42r.com/
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify deploy secrets are configured
+        env:
+          SSH_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.WEBSITE_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.WEBSITE_DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ secrets.WEBSITE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          [ -n "$SSH_KEY" ] || missing="$missing WEBSITE_DEPLOY_SSH_KEY"
+          [ -n "$SSH_HOST" ] || missing="$missing WEBSITE_DEPLOY_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing WEBSITE_DEPLOY_USER"
+          [ -n "$KNOWN_HOSTS" ] || missing="$missing WEBSITE_DEPLOY_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then echo "::error::Missing GitHub Actions secrets:$missing"; exit 1; fi
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEBSITE_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Rsync website/
+        env:
+          SSH_HOST: ${{ secrets.WEBSITE_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.WEBSITE_DEPLOY_USER }}
+        run: |
+          # rrsync pins the remote root to the web root, so the remote path is empty.
+          rsync -rlvz --delete --chmod=D755,F644 \
+            -e "ssh -i $HOME/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            website/ "${SSH_USER}@${SSH_HOST}:"
+      - name: Purge Cloudflare cache
+        env:
+          CF_ZONE: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CF_ZONE" ] || [ -z "$CF_TOKEN" ]; then
+            echo "::warning::Cloudflare secrets not set; skipping purge (edge cache expires on its own)."
+            exit 0
+          fi
+          { echo "$SITE_URL"; (cd website && find . -type f | sed "s#^\./#$SITE_URL#"); } | sort -u > urls.txt
+          split -l 30 urls.txt chunk.
+          for c in chunk.*; do
+            body=$(jq -R . "$c" | jq -s '{files: .}')
+            curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE}/purge_cache" \
+              -H "Authorization: Bearer ${CF_TOKEN}" -H "Content-Type: application/json" \
+              --data "$body" | jq -e '.success' >/dev/null
+          done
+      - name: Smoke test
+        run: |
+          for path in "" privacy/ terms/ robots.txt; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${SITE_URL}${path}")
+            echo "/${path} -> $code"
+            [ "$code" = "200" ]
+          done

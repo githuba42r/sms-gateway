@@ -1,0 +1,44 @@
+# /etc/systemd/system/sms-gateway.service
+#
+# SMS Gateway server under rootful podman (podman 3.4: detached `run -d`, conmon notifies
+# systemd). The image tag is pinned in /opt/apps/sms-gateway/image.tag (SMS_GATEWAY_TAG=0.1.1),
+# written by /usr/local/bin/sms-gateway-deploy; this file never changes on deploy, so no
+# daemon-reload is needed. Never point it at :latest.
+#
+# Exactly ONE container: the rate limiter is in-process and the scheduler lease assumes a
+# single server. The app listens on 127.0.0.1:18097 (published port); nginx is its only client.
+# Config: /opt/apps/sms-gateway/sms-gateway.env (root:root 0600). State: /opt/apps/sms-gateway/data
+# (master key, server key, SQLite database; owned by uid 10001, mode 0700). Back that directory up:
+# losing master.key makes every stored message unreadable.
+[Unit]
+Description=SMS Gateway server (podman)
+Documentation=https://github.com/githuba42r/sms-gateway/blob/main/docs/self-hosting.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PODMAN_SYSTEMD_UNIT=%n
+EnvironmentFile=/opt/apps/sms-gateway/image.tag
+# Persistent GHCR credentials (podman's default auth file is in /run, lost on reboot)
+Environment=REGISTRY_AUTH_FILE=/etc/containers/ghcr/auth.json
+# The tag file is writable by the deploy user: accept only pinned tags.
+ExecStartPre=/usr/bin/bash -c '[[ "$${SMS_GATEWAY_TAG:-}" =~ ^(sha-[0-9a-f]{7,40}|[0-9]+[.][0-9]+[.][0-9]+(-rc[.][0-9]+)?)$$ ]] || { echo "invalid SMS_GATEWAY_TAG" >&2; exit 1; }'
+ExecStartPre=/bin/rm -f %t/%n.ctr-id
+ExecStart=/usr/bin/podman run -d --replace --rm --name sms-gateway --pull=missing \
+    --cidfile=%t/%n.ctr-id --cgroups=no-conmon --sdnotify=conmon \
+    --log-driver=journald \
+    --env-file /opt/apps/sms-gateway/sms-gateway.env \
+    -v /opt/apps/sms-gateway/data:/data:Z \
+    -p 127.0.0.1:18097:8080 \
+    ghcr.io/githuba42r/sms-gateway:${SMS_GATEWAY_TAG}
+ExecStop=/usr/bin/podman stop --ignore -t 15 --cidfile=%t/%n.ctr-id
+ExecStopPost=/usr/bin/podman rm -f --ignore --cidfile=%t/%n.ctr-id
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

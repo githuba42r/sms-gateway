@@ -1,0 +1,17 @@
+# /etc/systemd/system/sms-gateway-pull.service
+#
+# Pre-pulls the tag in /opt/apps/sms-gateway/image.tag.pending before sms-gateway-deploy switches
+# the service to it, so a failed pull never stops the running version and the switch costs only
+# one restart. Started (and waited for) by: sudo systemctl start sms-gateway-pull.service
+[Unit]
+Description=Pull the pending SMS Gateway image
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/apps/sms-gateway/image.tag.pending
+Environment=REGISTRY_AUTH_FILE=/etc/containers/ghcr/auth.json
+ExecStartPre=/usr/bin/bash -c '[[ "$${SMS_GATEWAY_TAG:-}" =~ ^(sha-[0-9a-f]{7,40}|[0-9]+[.][0-9]+[.][0-9]+(-rc[.][0-9]+)?)$$ ]] || { echo "invalid SMS_GATEWAY_TAG" >&2; exit 1; }'
+ExecStart=/usr/bin/podman pull ghcr.io/githuba42r/sms-gateway:${SMS_GATEWAY_TAG}
+TimeoutStartSec=600

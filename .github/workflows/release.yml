@@ -1,0 +1,382 @@
+name: release
+
+# Build every SMS Gateway artifact, publish one GitHub Release carrying them, and deploy the server.
+#
+#   plan        -> resolve the tag and version; a stable tag must equal version.properties
+#   test        -> the full ci.yml suite gates the release
+#   android     -> signed release APK            sms-gateway-<version>-<versionCode>.apk
+#   docker      -> ghcr.io/<owner>/sms-gateway:<version> (+ :latest for stable, + :sha-<7>)
+#   extensions  -> sms-gateway-chrome-<version>.zip and sms-gateway-firefox-<version>.zip
+#   chrome-store / firefox-store -> PLACEHOLDERS: they publish only once the store projects exist
+#                  and their secrets are set (see docs/releasing.md); until then they are skipped
+#   release     -> one GitHub Release with the APK and the extension packages attached
+#   deploy      -> server + web app to the Oracle host (stable tags, or workflow_dispatch deploy=true)
+#
+# Normal flow, from main:
+#   ./bump_version.sh patch        # edits version.properties (and VERSION_CODE), commits
+#   git tag vX.Y.Z && git push --follow-tags
+# Release candidates are tagged vX.Y.Z-rc.N where X.Y.Z is the NEXT patch after version.properties;
+# they build and publish (as a pre-release) but are not deployed unless asked.
+#
+# workflow_dispatch: pass `tag` to re-release an existing tag, or leave it empty for a build-only
+# run. dry_run builds everything but publishes and deploys nothing.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to release (e.g. v0.1.1). Leave empty for a build-only run."
+        required: false
+        type: string
+      dry_run:
+        description: "Build everything, but do not push images, create a release or deploy."
+        type: boolean
+        default: false
+      deploy:
+        description: "Deploy to the server even for a release candidate tag."
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || github.event.inputs.tag }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      code: ${{ steps.plan.outputs.code }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - id: plan
+        name: Resolve version and tag
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          FORCE_DEPLOY: ${{ inputs.deploy == true }}
+        run: |
+          set -euo pipefail
+          prop() { sed -n "s/^$1=//p" version.properties; }
+          BASE="$(prop MAJOR).$(prop MINOR).$(prop PATCH)"
+          CODE=$(prop VERSION_CODE)
+          VERSION=${TAG#v}
+          [ -n "$TAG" ] || VERSION="$BASE"
+
+          PRE=false
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            PRE=true
+          elif [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $TAG is not vX.Y.Z or vX.Y.Z-rc.N"; exit 1
+          fi
+          if [ -n "$TAG" ] && [ "$PRE" = false ] && [ "$VERSION" != "$BASE" ]; then
+            echo "::error::Tag $TAG does not match version.properties ($BASE) - run ./bump_version.sh, commit and retag."
+            exit 1
+          fi
+
+          RELEASE=false; DEPLOY=false
+          if [ -n "$TAG" ] && [ "$DRY_RUN" != "true" ]; then
+            RELEASE=true
+            if [ "$PRE" = false ] || [ "$FORCE_DEPLOY" = "true" ]; then DEPLOY=true; fi
+          fi
+
+          {
+            echo "tag=$TAG"; echo "version=$VERSION"; echo "code=$CODE"
+            echo "release=$RELEASE"; echo "deploy=$DEPLOY"; echo "prerelease=$PRE"
+            echo "sha=$(git rev-parse HEAD)"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "### Release plan"
+            echo "- version: \`$VERSION\` (code $CODE), tag: ${TAG:-(none - build only)}"
+            echo "- publish: \`$RELEASE\`, deploy: \`$DEPLOY\`, pre-release: \`$PRE\`"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: plan
+    uses: ./.github/workflows/ci.yml
+
+  android:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      VERSION_CODE: ${{ needs.plan.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 (and the password/alias secrets) are not set: an APK signed with a throwaway key could not be upgraded in place."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+      - name: Build the release APK
+        run: ./gradlew --no-daemon assembleRelease -Psmsgw.versionName="$VERSION"
+      - name: Verify the signature and name the APK
+        run: |
+          set -euo pipefail
+          src=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          [ -n "$src" ] || { echo "::error::No APK produced"; exit 1; }
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose "$src"
+          mkdir -p dist
+          cp "$src" "dist/sms-gateway-${VERSION}-${VERSION_CODE}.apk"
+          ls -l dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: android/dist/*.apk
+          if-no-files-found: error
+
+  docker:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      RELEASE: ${{ needs.plan.outputs.release }}
+      PRE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Lowercase the image owner (GHCR requires it)
+        id: owner
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        if: env.RELEASE == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.owner.outputs.owner }}/sms-gateway
+          tags: |
+            type=raw,value=${{ env.VERSION }}
+            type=raw,value=latest,enable=${{ env.PRE == 'false' }}
+            type=sha,format=short
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          push: ${{ env.RELEASE == 'true' }}
+          build-args: |
+            SMSGW_VERSION=${{ env.VERSION }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Record the outcome
+        run: |
+          if [ "$RELEASE" = "true" ]; then
+            echo "Pushed \`${{ steps.meta.outputs.tags }}\` @ \`${{ steps.build.outputs.digest }}\`" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "Image built but **not pushed** (build-only run)." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  extensions:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Package the extensions
+        run: |
+          set -euo pipefail
+          (cd extension && ./build.sh chrome && ./build.sh firefox)
+          mkdir -p dist
+          cp extension/dist/chrome.zip  "dist/sms-gateway-chrome-${VERSION}.zip"
+          cp extension/dist/firefox.zip "dist/sms-gateway-firefox-${VERSION}.zip"
+          ls -l dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-extensions
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # PLACEHOLDER: the Chrome Web Store project does not exist yet. Create it, then set the
+  # secrets below and the repository variable CHROME_STORE_ENABLED=true (docs/releasing.md).
+  chrome-store:
+    needs: [plan, extensions]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ENABLED: ${{ vars.CHROME_STORE_ENABLED }}
+    steps:
+      - name: Not configured yet
+        if: env.ENABLED != 'true'
+        run: echo "::notice::Chrome Web Store publishing is a placeholder (CHROME_STORE_ENABLED is not 'true'); skipped."
+      - uses: actions/download-artifact@v4
+        if: env.ENABLED == 'true'
+        with:
+          name: browser-extensions
+          path: dist
+      - name: Upload and publish to the Chrome Web Store
+        if: env.ENABLED == 'true'
+        env:
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes --package chrome-webstore-upload-cli@4.0.2 chrome-webstore-upload upload \
+            --source "dist/sms-gateway-chrome-${VERSION}.zip" \
+            --extension-id "$EXTENSION_ID" --publisher-id "$PUBLISHER_ID"
+          npx --yes --package chrome-webstore-upload-cli@4.0.2 chrome-webstore-upload publish \
+            --extension-id "$EXTENSION_ID" --publisher-id "$PUBLISHER_ID"
+
+  # PLACEHOLDER: the Firefox add-ons (AMO) listing does not exist yet. Create it, then set
+  # WEB_EXT_API_KEY / WEB_EXT_API_SECRET and the repository variable FIREFOX_STORE_ENABLED=true.
+  firefox-store:
+    needs: [plan, extensions]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ENABLED: ${{ vars.FIREFOX_STORE_ENABLED }}
+    steps:
+      - name: Not configured yet
+        if: env.ENABLED != 'true'
+        run: echo "::notice::Firefox add-ons publishing is a placeholder (FIREFOX_STORE_ENABLED is not 'true'); skipped."
+      - uses: actions/checkout@v4
+        if: env.ENABLED == 'true'
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Submit the listed version to AMO
+        if: env.ENABLED == 'true'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: |
+          set -euo pipefail
+          (cd extension && ./build.sh firefox)
+          npx --yes --package web-ext@10.8.0 web-ext sign \
+            --source-dir extension/dist/firefox --artifacts-dir dist \
+            --channel listed --approval-timeout 0
+
+  release:
+    needs: [plan, test, android, docker, extensions]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PRE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$(find assets -mindepth 1 -print -quit)"
+          ( cd assets && sha256sum * > SHA256SUMS.txt )
+          { echo "Assets for ${TAG}:"; find assets -mindepth 1 -maxdepth 1 -printf '* %f\n'; } >>"$GITHUB_STEP_SUMMARY"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            args=(--verify-tag --title "SMS Gateway ${VERSION}" --generate-notes)
+            [ "$PRE" = "true" ] && args+=(--prerelease)
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          fi
+          gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  deploy:
+    needs: [plan, docker, release]
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Verify deploy secrets are configured
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          [ -n "$SSH_KEY" ] || missing="$missing DEPLOY_SSH_KEY"
+          [ -n "$SSH_HOST" ] || missing="$missing DEPLOY_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing DEPLOY_USER"
+          [ -n "$KNOWN_HOSTS" ] || missing="$missing DEPLOY_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then echo "::error::Missing GitHub Actions secrets:$missing"; exit 1; fi
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy ${{ needs.plan.outputs.version }} (pull, switch, health check, automatic rollback)
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          # The key's forced command is /usr/local/bin/sms-gateway-deploy: it takes only
+          # "deploy <tag>", "rollback" or "status" and rolls back by itself if /healthz fails.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" "deploy ${VERSION}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://sms.a42r.com/healthz)
+          echo "GET /healthz -> $code"
+          [ "$code" = "200" ]
