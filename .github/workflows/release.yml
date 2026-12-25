@@ -48,7 +48,11 @@ concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+# Email on publication and on any failure, with the same secrets as the other a42r projects (GitHub has no
+# account-level Actions secrets for a personal account, so each repository holds its own copy; scripts/set-notify-secrets.sh sets them):
+#   RELEASE_NOTIFY_EMAIL / SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM
 env:
+  NOTIFY_ENABLED: ${{ secrets.RELEASE_NOTIFY_EMAIL != '' && secrets.SMTP_HOST != '' && secrets.SMTP_USER != '' && secrets.SMTP_PASS != '' && secrets.SMTP_FROM != '' }}
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || github.event.inputs.tag }}
 
 jobs:
@@ -385,3 +389,74 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' https://sms.a42r.com/healthz)
           echo "GET /healthz -> $code"
           [ "$code" = "200" ]
+
+  notify:
+    # Runs last, whatever happened: one mail when the release is published (and deployed), one when anything failed.
+    needs: [plan, test, android, docker, extensions, chrome-store, firefox-store, release, deploy]
+    if: always() && needs.plan.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Work out what to say
+        id: what
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RELEASED: ${{ needs.release.result }}
+          DEPLOY_PLANNED: ${{ needs.plan.outputs.deploy }}
+          DEPLOYED: ${{ needs.deploy.result }}
+          DRY: ${{ needs.plan.outputs.release != 'true' }}
+        run: |
+          failed=""
+          for pair in plan:${{ needs.plan.result }} test:${{ needs.test.result }} android:${{ needs.android.result }} docker:${{ needs.docker.result }} \
+                      extensions:${{ needs.extensions.result }} chrome-store:${{ needs.chrome-store.result }} firefox-store:${{ needs.firefox-store.result }} \
+                      release:${{ needs.release.result }} deploy:${{ needs.deploy.result }}; do
+            case "${pair#*:}" in failure|cancelled) failed="$failed ${pair%%:*}" ;; esac
+          done
+          if [ -n "$failed" ]; then
+            echo "kind=failure" >>"$GITHUB_OUTPUT"
+            echo "failed=${failed# }" >>"$GITHUB_OUTPUT"
+          elif [ "$RELEASED" = "success" ]; then
+            echo "kind=published" >>"$GITHUB_OUTPUT"
+          else
+            echo "kind=none" >>"$GITHUB_OUTPUT"      # dry run / build-only: nothing to announce
+          fi
+          echo "deployed=$([ "$DEPLOYED" = success ] && echo yes || echo no)" >>"$GITHUB_OUTPUT"
+      - name: Email - published
+        if: env.NOTIFY_ENABLED == 'true' && steps.what.outputs.kind == 'published'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: ${{ secrets.SMTP_PORT || 465 }}
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          from: "GitHub Actions <${{ secrets.SMTP_FROM }}>"
+          to: ${{ secrets.RELEASE_NOTIFY_EMAIL }}
+          subject: "[SMS Gateway] ${{ needs.plan.outputs.tag }} built & released${{ steps.what.outputs.deployed == 'yes' && ' and deployed' || '' }}"
+          html_body: |
+            <h2>SMS Gateway ${{ needs.plan.outputs.version }} is published</h2>
+            <p>The release <b>${{ needs.plan.outputs.tag }}</b> carries the signed Android APK and the Chrome and Firefox extension packages.
+            The server image is <code>ghcr.io/githuba42r/sms-gateway:${{ needs.plan.outputs.version }}</code>.
+            Deployed to the server: <b>${{ steps.what.outputs.deployed }}</b>.</p>
+            <ul>
+              <li><a href="${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ needs.plan.outputs.tag }}">GitHub Release (downloads, notes)</a></li>
+              <li><a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">Build log</a></li>
+              <li><a href="https://sms-gateway.a42r.com/">Project website</a></li>
+            </ul>
+      - name: Email - failed
+        if: env.NOTIFY_ENABLED == 'true' && steps.what.outputs.kind == 'failure'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: ${{ secrets.SMTP_PORT || 465 }}
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          from: "GitHub Actions <${{ secrets.SMTP_FROM }}>"
+          to: ${{ secrets.RELEASE_NOTIFY_EMAIL }}
+          subject: "[SMS Gateway] release FAILED - ${{ needs.plan.outputs.tag || github.ref_name }} (${{ steps.what.outputs.failed }})"
+          html_body: |
+            <h2>The SMS Gateway release did not complete</h2>
+            <p>Failed or cancelled job(s): <b>${{ steps.what.outputs.failed }}</b>. Nothing after a failed job was published or deployed;
+            a failed server deploy rolls back to the previous version by itself.</p>
+            <p><a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">Open the build log</a></p>
+

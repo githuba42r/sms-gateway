@@ -28,8 +28,10 @@ concurrency:
   group: deploy-website
   cancel-in-progress: false
 
+# Failure email: same secrets as release.yml (RELEASE_NOTIFY_EMAIL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM).
 env:
   SITE_URL: https://sms-gateway.a42r.com/
+  NOTIFY_ENABLED: ${{ secrets.RELEASE_NOTIFY_EMAIL != '' && secrets.SMTP_HOST != '' && secrets.SMTP_USER != '' && secrets.SMTP_PASS != '' && secrets.SMTP_FROM != '' }}
 
 jobs:
   deploy:
@@ -91,3 +93,18 @@ jobs:
             echo "/${path} -> $code"
             [ "$code" = "200" ]
           done
+      - name: Email - website deploy failed
+        if: failure() && env.NOTIFY_ENABLED == 'true'
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: ${{ secrets.SMTP_PORT || 465 }}
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASS }}
+          from: "GitHub Actions <${{ secrets.SMTP_FROM }}>"
+          to: ${{ secrets.RELEASE_NOTIFY_EMAIL }}
+          subject: "[SMS Gateway] website deploy FAILED"
+          html_body: |
+            <p>Deploying the project website to ${{ env.SITE_URL }} failed.
+            <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">Open the build log</a>.</p>
+
