@@ -9,7 +9,9 @@ from flask import Blueprint, g, jsonify, request
 
 from ..fcm import (CLIENT_OPTION_FIELDS, CLIENT_OPTIONS_KEY, SETTING_KEY, FcmProvider, ServiceAccountError,
                    client_options_complete, validate_service_account)
+from ..keyproof import thumbprint
 from ..ratelimit import rate_limit
+from ..tokens import KINDS
 from .admin import Services, abort_json, enforce_csrf, forbid_admin, require_admin_session, resolve_principal
 
 STORED_TS_KEY = "fcm_service_account_stored_ts"
@@ -42,8 +44,11 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
 
     # ---------------- API tokens ----------------
     def _tview(t) -> dict:
-        return {"id": t.id, "label": t.label, "scopes": list(t.scopes), "device_id": t.device_id,
-                "revoked": t.revoked, "created_ts": t.created_ts}
+        v = {"id": t.id, "label": t.label, "scopes": list(t.scopes), "device_id": t.device_id,
+             "revoked": t.revoked, "created_ts": t.created_ts, "kind": t.kind, "bound": bool(t.bound_key)}
+        if t.bound_key:
+            v["key_thumbprint"] = thumbprint(t.bound_key)
+        return v
 
     @bp.post("/api/v1/tokens")
     def create_token():
@@ -51,6 +56,8 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
         label = b.get("label")
         if label is not None and (not isinstance(label, str) or len(label) > 100):
             return jsonify(error="bad_label", detail="label must be a string up to 100 chars"), 422
+        if b.get("kind", "api") != "api":       # extension tokens come only from the extension sign-in (OAuth, phone)
+            return jsonify(error="bad_kind", detail="only kind api can be created here"), 422
         scopes, device_id = b.get("scopes"), b.get("device_id")
         if (not isinstance(scopes, list) or not all(isinstance(s, str) for s in scopes)
                 or (device_id is not None and not isinstance(device_id, str))):
@@ -64,7 +71,11 @@ def make_account_blueprint(services: Services, fcm: FcmProvider, token_source_fa
 
     @bp.get("/api/v1/tokens")
     def list_tokens():
-        return jsonify(tokens=[_tview(t) for t in repos.tokens.list_for_account(g.account.id)])
+        kind = request.args.get("kind")
+        if kind is not None and kind not in KINDS:
+            return jsonify(error="bad_kind", detail="kind must be api or extension"), 422
+        return jsonify(tokens=[_tview(t) for t in repos.tokens.list_for_account(g.account.id)
+                               if kind is None or t.kind == kind])
 
     @bp.delete("/api/v1/tokens/<token_id>")
     def revoke_token(token_id):
