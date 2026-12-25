@@ -26,7 +26,7 @@ class AsyncStateTest {
             val deadline = System.currentTimeMillis() + 5_000
             while (a.state.value != "loaded" && System.currentTimeMillis() < deadline) { Thread.sleep(5); testScheduler.advanceUntilIdle() }
             assertEquals("loaded", a.state.value); org.junit.Assert.assertTrue(loadedOn!!.startsWith("fake-io"))
-        } finally { ioThread.close() }
+        } finally { ioThread.shutdown() }
     }
 
     @Test fun refreshesRunInCallOrderAndTheLastWins() = runTest {
