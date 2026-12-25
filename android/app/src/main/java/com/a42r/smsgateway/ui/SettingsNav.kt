@@ -24,6 +24,7 @@ object SettingsPages {
         SettingsPage("heartbeat", R.string.page_heartbeat) { HeartbeatPage(it) },
         SettingsPage("messages", R.string.page_messages) { MessagesPage(it) },
         SettingsPage("limits", R.string.page_limits) { LimitsPage(it) },
+        SettingsPage("signin", R.string.page_signin) { SignInPage(it) },
         SettingsPage("server", R.string.page_server) { ServerPage(it) },
         SettingsPage("about", R.string.page_about) { AboutPage(it) },
     )

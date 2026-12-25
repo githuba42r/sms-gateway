@@ -44,6 +44,10 @@ class DeviceGoneTest {
         "messages" to { api.uploadMessages(listOf(UploadItem("k".repeat(64), "in", "+61400000001", "b", null, 1L))) },
         "cursor" to { api.syncCursor() },
         "account" to { api.account() },
+        // phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.2): the same shared handler
+        "auth-pending" to { api.authPending() },
+        "auth-view" to { api.authView("rq_AbCdEfGhIjKlMnOpQrSt") },
+        "auth-decision" to { api.authDecision("rq_AbCdEfGhIjKlMnOpQrSt", "{}".toByteArray()) },
     )
 
     private fun respond(status: Int, body: String) = MockResponse().setResponseCode(status).setBody(body)

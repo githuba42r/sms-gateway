@@ -66,4 +66,21 @@ class LogHygieneTest {
             }
         }
     }
+
+    /** Phone sign-in (spec §5.1 "Logs", tag GwAuth): only the rid's first 6 characters, the outcome and error classes. Never `n`, `st`,
+     *  `m`, the account, the IP/UA, the host or a body. */
+    @Test fun phoneAuthCodeLogsOnlyShortRidsAndOutcomes() {
+        val bad = Regex("(?i)(\\.n\\b|\\bn\\b\\}|\\.st\\b|\\.m\\b|\\.aid|account|mobile|\\.ip\\b|\\.ua\\b|host|serverUrl|body|choices|chosen|state\\b|\\$\\{?it\\b|\\$\\{?ring\\}|\\$\\{?a\\}|\\$\\{?rec\\})")
+        val files = File(root, "auth").listFiles { f -> f.extension == "kt" }!!.toList() + File(root, "doorbell/DoorbellProcessor.kt")
+        assertTrue(files.size >= 8)
+        for (f in files) {
+            val src = f.readText()
+            assertTrue("${f.name} must not print", !Regex("println|printStackTrace|Timber").containsMatchIn(src))
+            src.lines().filter { Regex("\\bLog\\.[a-z]\\(").containsMatchIn(it) }.forEach { line ->
+                assertTrue("${f.name} logs: $line", !bad.containsMatchIn(line.substringAfter("(")))
+                // every rid in a log line is shortened
+                if (Regex("\\brid\\b").containsMatchIn(line.substringAfter("("))) assertTrue("${f.name} full rid: $line", line.contains("short("))
+            }
+        }
+    }
 }

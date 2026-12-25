@@ -1,0 +1,31 @@
+{
+  "_note": "ANDROID FIXTURE (not the contract file). Built from the spec's vector description until docs/test-vectors-phone-auth.json exists; see PhoneAuthVectors.kt.",
+  "push_key_b64": "AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09o=",
+  "now": 1766620800,
+  "auth": {
+    "push_id": "pa_ring_0001xyzABCDEFG",
+    "plaintext": "{\"aid\":\"acct_0123456789abcdef\",\"challenge_key\":\"z44QOVi4WpoZzv6uaI5MdA\",\"exp\":1766620920,\"m\":\"+61412345678\",\"n\":47,\"push_id\":\"pa_ring_0001xyzABCDEFG\",\"rid\":\"rq_AbCdEfGhIjKlMnOpQrSt\",\"server_url\":\"https://sms.example.com\",\"st\":\"St4te_0123456789abcdefABCDEFghij\",\"ts\":1766620800,\"type\":\"auth\",\"v\":1}",
+    "challenge_key": "z44QOVi4WpoZzv6uaI5MdA",
+    "p": "9y6jDPVdJffzNVZnQPbuCLjMKq8ogFWdG2qvvX9ju/oU0Cb8NhgRcIOGN6sMW/QNcqj2qbL4MJCaKiO1bbBxlbtPHU9utMSAyYc81IYdETpUgdWjJgzF6W4RCCOtNS02W9f8N3m1WDHOJIP3hu1eaU0wJ89I3tulVCE9xCm2qVxKZZKRhPp9zcJLlzNNFSo5ULbqAGj2fskmbZAVf36BkF4GV6bQwLzd1eCDDpYWKgBt5c/IfLvZ+eU/43K/KsYCq9kYwDwm9wVt3grAMbmwpPZhFiX6EPLm5qDLXZ4I5+cffOggM7f56UDfxnEsQTqWBdTwhTuIVyVIlIrB7vZ+iNS97R8jKs7GHZ2MJG77ca/qz5DJtCvNqDUyOndufaS/aAoNcBKPt5YdJy/IorxVvABkIR2Fihhmy2oYN+ONjZyxu4o5pyu/yn2DXPuBTRqB24VS9nIfMGSjm7yNV0uNypmD7JfGNvlBvSihSu0zfQQoD+vJICe9DUJZgeSUPlUV2EH9JOPTMOAQ7T3jxU0zleLmYii/jXH8V58k/h7QdQj7GzT3DX3WVJuYJf1oOqajMorI8RON5BCes1/1M/z8Hm5lucC53rdoIc862/yJr8DLvj+a1f4S/tbX9VISk9DN4OX9wp8h+973g1baLw3uExyXrUtkPLq1rgqlqu21g0EOw8SPCYxCm2gh5D3Za3bQ",
+    "i": "Al2rjNUQjFyuXo8G"
+  },
+  "auth_resolved": {
+    "push_id": "pa_res_0001xyzABCDEFGH",
+    "plaintext": "{\"challenge_key\":\"n_ox2Az-ywniOW_ZjwvcCw\",\"push_id\":\"pa_res_0001xyzABCDEFGH\",\"rid\":\"rq_AbCdEfGhIjKlMnOpQrSt\",\"server_url\":\"https://sms.example.com\",\"type\":\"auth_resolved\",\"v\":1}",
+    "challenge_key": "n_ox2Az-ywniOW_ZjwvcCw",
+    "p": "WJLHAuHp4HNMvRRj9TcIAIOtHNtLvnAv/3MKiQhO/qnbpENw1E43PBFTIaK9P6MmzeK7yVxhBUcen7bwoNbqOtP2ZM9hIiX3xQY9ZKBFIu6Z3hKmPi8noVEJy3mwjwFw/WJJCQMfLNT7FuqYCQ5pFJOTRcSTbg6cBNA566HpM9d/YIvMagc0lTmKvTaHEElyD3a2XM4ZR40OI7cCGXnEsDNIbbmWrI9sxl8dYY8ovpv6wn8YbEMOKvPIXUUAtGdDubpmSjJ0bX5R7BBXm9TkvU+SksMMHqY1rlwZAzFHFnHd9b7MijkGWhvdmBXPhixBPgmUI3ScD+9jmVvNI/gLc1rCQO40LIpA9LjGiw6wRIwHmspEUGtBr7FhswY/OOFAFAeRt4xVIAliYGI/kDunHkTFr6Hp3GEySEncrk9YVtNdA5dg01MaCQPa8d9oeXvN9tkDp4kSfOpKE2Fs5TUmZiwc3llj/duhWS8gBkg4Te+WQ8cUWu+0VOBTCyGsXUQbnvl85BMANjBD8ZQQ3n7r2I3W2FX496NCDT5U9cRLDhRGQjmcX/FC5rG+REwpLkU24bwgGeYLtLSzKwdR1HqhsxVFgMeT4UTYoDYaRhWVoOToW7gemgU1aYf+geKbl/RR1TEpns09oZCsQMrFqBCU05T7+r4qv/BN1cdaxqqNHeRNwqEka/PiXRO79AByvkKV",
+    "i": "hl0VBu9R0GNtuAh2"
+  },
+  "decision": {
+    "request_id": "rq_AbCdEfGhIjKlMnOpQrSt",
+    "path": "/api/v1/device/auth/rq_AbCdEfGhIjKlMnOpQrSt/decision",
+    "decided_ts": 1766620815,
+    "timestamp": 1766620815,
+    "body": "{\"account_id\":\"acct_0123456789abcdef\",\"chosen_number\":47,\"decided_ts\":1766620815,\"decision\":\"approve\",\"mobile\":\"+61412345678\",\"state\":\"St4te_0123456789abcdefABCDEFghij\",\"uv\":true}",
+    "body_sha256": "4a08b482b1f2076f86d52537dab3db6a318366cf69d1baa63ff0e00293ea7d4f",
+    "signed_string": "POST|/api/v1/device/auth/rq_AbCdEfGhIjKlMnOpQrSt/decision|4a08b482b1f2076f86d52537dab3db6a318366cf69d1baa63ff0e00293ea7d4f|1766620815",
+    "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERxw+dYxJBChbun5TEY7Q9SSt6wdX\n0lvS+Oew1236cUzdUg96yoqLkXrMN/Ud6PDJu+OthYOC5wLcJaEtCfeoWA==\n-----END PUBLIC KEY-----\n",
+    "signature_b64": "MEUCIQChxni5tAb+3LT7+Y5RH1yBab/LUQKZRYWj0s+ymX1GRgIgELq/RP3p59JCAqmVWo10O5sWITlxrTpLLh6GXWkTv4U=",
+    "deny_not_me_body": "{\"account_id\":\"acct_0123456789abcdef\",\"chosen_number\":null,\"decided_ts\":1766620815,\"decision\":\"deny\",\"mobile\":\"+61412345678\",\"reason\":\"not_me\",\"state\":\"St4te_0123456789abcdefABCDEFghij\",\"uv\":false}"
+  }
+}

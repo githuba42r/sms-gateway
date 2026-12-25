@@ -24,9 +24,13 @@ class DoorbellException(val reason: String) : Exception(reason)
  */
 object DoorbellCrypto {
     private const val PAD = 512
-    private val TYPES = setOf("send", "sync", "ping", "unpair", "contacts", "contacts_apply")
+    /** `auth` / `auth_resolved`: phone-approved sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.5). */
+    private val TYPES = setOf("send", "sync", "ping", "unpair", "contacts", "contacts_apply", "auth", "auth_resolved")
 
-    fun open(pushKey: ByteArray, p: String, i: String): Doorbell {
+    fun open(pushKey: ByteArray, p: String, i: String): Doorbell = openWithFields(pushKey, p, i).first
+
+    /** Like [open], plus the whole decrypted JSON object (the `auth` ring carries more fields than the common ones). */
+    fun openWithFields(pushKey: ByteArray, p: String, i: String): Pair<Doorbell, JsonObject> {
         if (pushKey.size != 32) throw DoorbellException("bad_key")
         val ct = b64(p); val iv = b64(i)
         if (iv.size != 12) throw DoorbellException("bad_iv")
@@ -49,7 +53,7 @@ object DoorbellCrypto {
         val pushId = s("push_id")
         val expectedIv = Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(pushKey, "HmacSHA256")); doFinal(pushId.toByteArray()) }.copyOf(12)
         if (!MessageDigest.isEqual(expectedIv, iv)) throw DoorbellException("iv_mismatch")
-        return Doorbell(v, type, s("server_url"), pushId, s("challenge_key"))
+        return Doorbell(v, type, s("server_url"), pushId, s("challenge_key")) to o
     }
 
     private fun b64(s: String): ByteArray = try { Base64.getDecoder().decode(s) } catch (e: IllegalArgumentException) { throw DoorbellException("bad_base64") }
