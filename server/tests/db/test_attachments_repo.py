@@ -90,8 +90,10 @@ def test_insert_mms_message_duplicate_and_store_part(repos, account, dev):
     assert repos.attachments.store_part("p0", "bpx", account.id, b"ct", "image/jpeg", b"d", NOW, 10 ** 6) == ("duplicate", 0)
     assert repos.attachments.store_part("p1", "bp1", account.id, b"x" * 50, "image/jpeg", b"d", NOW, 10) == ("quota", 0)
     assert repos.attachments.get("p1").state == "missing" and repos.blobs.get("bp1") is None
-    assert repos.attachments.store_part("p1", "bp1", account.id, b"ok", "image/png", b"d", NOW, 10 ** 6) == ("stored", None)
-    assert repos.attachments.get("p1").content_type == "image/png"
+    # Task 71 (L5): a missing part is final, even once space is free again
+    assert repos.attachments.store_part("p1", "bp1", account.id, b"ok", "image/png", b"d", NOW, 10 ** 6) == \
+        ("not_requested", None)
+    assert repos.attachments.get("p1").state == "missing" and repos.blobs.get("bp1") is None
     assert repos.attachments.store_part("nope", "b", account.id, b"x", "x", b"d", NOW, 10) == ("gone", 0)
 
 

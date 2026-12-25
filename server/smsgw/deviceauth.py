@@ -1,7 +1,10 @@
 """Authentication of device -> server calls: bearer device_auth + per-request signature."""
 from __future__ import annotations
 
+import hashlib
 import hmac
+import threading
+from collections import OrderedDict
 from functools import wraps
 from typing import Callable, Mapping, Optional
 
@@ -15,12 +18,42 @@ BLOCKED_STATUSES = {"revoked", "unregistered", "disabled", "pending", "blocked"}
 # Repair-path policy (PUT /device/fcm-token only): an `unregistered` device (FCM said its token is gone) must be able
 # to push a fresh token, otherwise it could never recover. Every other status stays refused.
 REPAIR_BLOCKED_STATUSES = BLOCKED_STATUSES - {"unregistered"}
+# Task 71 (L1): a verified request signature is remembered until its timestamp leaves the skew window, and an exact
+# repeat of (device, signature) inside that window is refused with the generic 401 (the phone retries later with a
+# fresh timestamp and signature; a generic 401 never wipes it, docs/api.md). The Android key is ECDSA, whose
+# signatures are randomised, so two genuine requests never share one. Per process, like the rate limiters.
+SEEN_MAX = 200_000
+
+
+class SeenSignatures:
+    """Bounded, thread-safe memory of verified signatures: key -> expiry (unix seconds)."""
+
+    def __init__(self, max_entries: int = SEEN_MAX):
+        self._max = max_entries
+        self._seen: "OrderedDict[bytes, float]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def first_use(self, device_id: str, signature: str, expires: float, now: float) -> bool:
+        """True (and remembered) the first time; False for a repeat that has not expired yet."""
+        k = hashlib.sha256(f"{device_id}|{signature}".encode()).digest()
+        with self._lock:
+            while self._seen:                                   # drop expired entries from the oldest end
+                old_k, old_exp = next(iter(self._seen.items()))
+                if old_exp >= now and len(self._seen) < self._max:
+                    break
+                self._seen.popitem(last=False)
+            exp = self._seen.get(k)
+            if exp is not None and exp >= now:
+                return False
+            self._seen[k] = expires
+            return True
 
 
 class DeviceAuth:
     def __init__(self, devices: DeviceRepo, accounts: AccountRepo):
         self._devices = devices
         self._accounts = accounts
+        self._seen = SeenSignatures()
 
     def authenticate(self, headers: Mapping[str, str], method: str, path: str,
                      body: bytes, now: float,
@@ -68,6 +101,8 @@ class DeviceAuth:
         msg = f"{method.upper()}|{path}|{sha256_hex(body)}|{ts}".encode()
         if not verify_signature(key, sig, msg):
             return None, None
+        if not self._seen.first_use(dev.id, sig, t + SKEW_S, now):
+            return None, None                                   # replay of a request already accepted (L1)
         return (None, "device_revoked") if refused else (dev, None)
 
 

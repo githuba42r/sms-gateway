@@ -1,8 +1,8 @@
 """Send jobs: enqueue, lease (pull), report and expiry.
 
 Delivery semantics are at-most-once: a leased job whose lease runs out becomes ``unknown``
-and is never re-rung or requeued. A late device report may override ``unknown``/``expired``
-with the truth (sent/delivered/failed); the message is never resent.
+and is never re-rung or requeued. A late device report may override ``unknown`` with the truth
+(sent/delivered/failed); the message is never resent. ``expired`` (never leased) is final.
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ _TRANSITIONS = {
     "leased": {"sent", "failed"},
     "sent": {"delivered", "failed"},
     "unknown": {"sent", "delivered", "failed"},   # late truth overrides unknown
-    "expired": {"sent", "delivered", "failed"},
+    # Task 71 (N3): `expired` is only ever reached from `queued` (never leased: the phone never had the job), so no
+    # report can be true for it and it takes none
 }
 _REPORT_STATES = {"sent", "delivered", "failed"}
 
@@ -87,6 +88,11 @@ class DeviceLacksMms(JobError):
 
 class MmsDisabled(JobError):
     status, code = 403, "mms_disabled"
+
+
+class IdempotencyConflict(JobError):
+    """Task 71: a concurrent request with the same Idempotency-Key is still being written: retry with the same key."""
+    status, code = 409, "idempotency_conflict"
 
 
 @dataclass(frozen=True)
@@ -180,7 +186,7 @@ class JobService:
 
     def enqueue_ex(self, account: Account, to, text, device_id=None, sim=None,
                    idempotency_key=None, *, restrict_device_id=None, attachments=None,
-                   subject=None) -> tuple[list[Job], bool]:
+                   subject=None, _retry: bool = True) -> tuple[list[Job], bool]:
         """Returns (jobs, created). ``created`` is False when everything was an idempotent replay.
         ``attachments`` (staged upload ids) make it an MMS (one job per recipient sharing the blobs); text may then be empty."""
         if account.status != "active":
@@ -214,25 +220,45 @@ class JobService:
         if hasattr(self._bell, "configured") and not self._bell.configured():
             raise PushUnavailable()
 
-        jobs: list[Job] = []
-        created = False
-        for e164, key, prior in zip(recipients, keys, existing):
-            if prior is not None:
-                jobs.append(prior)
-                continue
+        # Task 71: all or nothing. Every recipient's job is built first, then written in ONE transaction (under the device
+        # row lock, MMS attachments included); only then are the phones rung. A status change, a lost idempotency race or a
+        # vanished staged upload writes nothing at all (before, the earlier recipients' jobs stood).
+        fresh = [(i, self._build(account, device, e164, text, sim_id, key, plan, subject or None))
+                 for i, (e164, key, prior) in enumerate(zip(recipients, keys, existing)) if prior is None]
+        new_jobs = [j for _, j in fresh]
+        try:
+            ok = (self._mms.create_jobs(new_jobs, plan) if plan is not None
+                  else self._r.jobs.create_all_if_device_active(new_jobs))
+        except Conflict:
+            # a concurrent request with the same Idempotency-Key won: answer with its jobs (a replay)
+            current = [self._r.jobs.by_idempotency_key(account.id, k) if k else None for k in keys]
+            if all(current):
+                return list(current), False
+            if _retry:
+                return self.enqueue_ex(account, to, text, device_id, sim, idempotency_key,
+                                       restrict_device_id=restrict_device_id, attachments=attachments,
+                                       subject=subject, _retry=False)
+            raise IdempotencyConflict() from None
+        if not ok:
+            raise DeviceNotConnected(detail="the phone is not connected; wait for it to come online or choose another")
+        if plan is not None:
+            self._r.jobs.announce([j.id for j in new_jobs])     # the live wrapper publishes job.updated (queued)
+        for j, e164 in ((j, recipients[i]) for i, j in fresh):
+            log.info("job %s queued device=%s to=%s", j.id, device.id, mask_number(e164))
+        if len(new_jobs) > 1:
+            log.info("enqueue: %d jobs queued in one transaction device=%s", len(new_jobs), device.id)
+
+        out: list[Optional[Job]] = list(existing)
+        for n, (i, job) in enumerate(fresh):
             try:
-                job = self._create(account, device, e164, text, sim_id, key, plan, subject or None)
-            except DeviceNotConnected:
-                if jobs:      # a multi-recipient send: the earlier jobs stand; the caller retries the rest by key
-                    log.warning("enqueue: device=%s left active mid-request, %d of %d queued", device.id,
-                                len(jobs), len(recipients))
+                out[i] = self._ring_new(device, job)
+            except PushUnavailable:
+                # FCM is not configured: the rest are failed too (same reason), never left queued behind the error
+                for _, rest in fresh[n + 1:]:
+                    self._r.jobs.set_state(rest.id, "failed", self._ts(), expect="queued",
+                                           failure_reason="fcm_not_configured")
                 raise
-            if job is None:  # lost an idempotency race
-                jobs.append(self._r.jobs.by_idempotency_key(account.id, key))
-                continue
-            created = True
-            jobs.append(self._ring_new(device, job))
-        return jobs, created
+        return [j for j in out if j is not None], bool(fresh)
 
     @staticmethod
     def _job_key(key, i, n):
@@ -254,7 +280,7 @@ class JobService:
                 raise BadRequest("bad_number") from None
         return out
 
-    def _create(self, account, device, e164, text, sim_id, key, plan=None, subject=None) -> Optional[Job]:
+    def _build(self, account, device, e164, text, sim_id, key, plan=None, subject=None) -> Job:
         jid, now = new_id(), self._ts()
         job = Job(id=jid, account_id=account.id, device_id=device.id,
                   to_enc=self._crypto.encrypt(e164.encode(), jid.encode()),
@@ -264,18 +290,6 @@ class JobService:
                   created_ts=now, updated_ts=now)
         if plan is not None:
             job = dataclasses.replace(job, kind="mms", subject_enc=self._mms.encrypt_subject(jid, subject))
-        try:
-            # Task 39: written only while the device is still `active` (it may have been blocked, unpaired or flagged
-            # unregistered since _resolve_device read it); never a queued job behind such a status change
-            created = (self._mms.create_job(job, plan) if plan is not None
-                       else self._r.jobs.create_if_device_active(job))
-            if created and plan is not None:
-                self._r.jobs.announce([job.id])        # the live wrapper publishes job.updated (queued)
-            if not created:
-                raise DeviceNotConnected(detail="the phone is not connected; wait for it to come online or choose another")
-        except Conflict:
-            return None
-        log.info("job %s queued device=%s to=%s", jid, device.id, mask_number(e164))
         return job
 
     def _ring_new(self, device: Device, job: Job) -> Job:
@@ -293,6 +307,35 @@ class JobService:
         return self._r.jobs.get(job.id)
 
     # ---- doorbell retries (scheduler: Task 12) ----
+    # Task 71 (M1 follow-up): a send doorbell's retries reuse push_id = job id, so they must seal byte-identical plaintext
+    # (Task 66 made challenge_key deterministic). The one remaining input that can change between rings is server_url
+    # (PUBLIC_URL, read at process start). The settings row below records since when the current PUBLIC_URL is in use;
+    # a job created before that is never re-rung (its first ring sealed the old URL under the same IV). Its phone still
+    # gets it from any other wake-up (heartbeat pull, another job's doorbell) within the job ttl.
+    PUBLIC_URL_KEY = "doorbell_public_url"
+
+    def note_public_url(self) -> None:
+        """At start: records since when the current PUBLIC_URL is in use (0 = no change ever seen)."""
+        cur = self._public_url_since()
+        if cur is None or cur[0] != self._settings.public_url:
+            since = 0 if cur is None else self._ts()
+            self._r.settings.set(self.PUBLIC_URL_KEY, json.dumps({"url": self._settings.public_url, "since": since}))
+
+    def _public_url_since(self) -> Optional[tuple]:
+        try:
+            d = json.loads(self._r.settings.get(self.PUBLIC_URL_KEY) or "null")
+            return (d["url"], int(d["since"])) if isinstance(d, dict) else None
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    def _sealed_other_url(self, job: Job) -> bool:
+        """True when the job's first doorbell may have sealed another server_url than the one a ring would seal now."""
+        cur = self._public_url_since()
+        if cur is None:
+            return False
+        url, since = cur
+        return url != self._settings.public_url or job.created_ts <= since
+
     def due_for_doorbell(self, now: int) -> list[Job]:
         return [j for j in self._r.jobs.list_due_doorbells(now)
                 if j.doorbell_attempts < DOORBELL_MAX_ATTEMPTS]
@@ -306,6 +349,11 @@ class JobService:
             return job
         if self._owner_inactive(job.account_id):
             self._r.jobs.set_state(job.id, "failed", now, expect="queued", failure_reason="owner_disabled")
+            return self._r.jobs.get(job.id)
+        if self._sealed_other_url(job):
+            log.warning("job %s: doorbell retry skipped: PUBLIC_URL changed since its first ring (same push id = same IV)",
+                        job.id)
+            self._r.jobs.record_doorbell(job.id, job.doorbell_attempts, None)
             return self._r.jobs.get(job.id)
         attempts = job.doorbell_attempts + 1
         res = self._bell.ring(device, "send", push_id=job.id)
@@ -349,20 +397,20 @@ class JobService:
             raise BadRequest("bad_mms_message_id")
         seg = self._parse_segments(segments)
         job = self._r.jobs.get(job_id)
-        if job is None:
-            raise NotFound()
+        if job is None or job.account_id != device.account_id:
+            raise NotFound()                     # Task 71: another account's job is not this phone's business: 404
         if job.device_id != device.id:
             raise Forbidden("not_leasing_device")
-        if mms_message_id is not None and job.kind == "mms" and self._mms is not None:
-            self._mms.record_mms_id(job, mms_message_id)       # stored as a blind index only (Sent-copy matching)
         target = self._target_state(state, seg)
         now = self._ts()
         if target is None:  # partial multipart progress: record counts, keep state
             if job.state not in ("leased", "sent"):
                 raise InvalidTransition(detail=f"{job.state} cannot take segment progress")
+            self._note_mms_id(job, mms_message_id)
             self._r.jobs.update_segments(job.id, now, **seg)
             return self._r.jobs.get(job.id)
         if target == job.state and job.state in ("sent", "delivered", "failed"):
+            self._note_mms_id(job, mms_message_id)
             if seg:
                 self._r.jobs.update_segments(job.id, now, **seg)
             return self._r.jobs.get(job.id)  # idempotent repeat
@@ -374,6 +422,7 @@ class JobService:
             note = (reason or "")[:200] or note or "device_reported_failure"
         if not self._r.jobs.set_state(job.id, target, now, expect=job.state, failure_reason=note):
             raise InvalidTransition(detail="state changed concurrently")
+        self._note_mms_id(job, mms_message_id)
         if seg:
             self._r.jobs.update_segments(job.id, now, **seg)
         if late:
@@ -381,6 +430,12 @@ class JobService:
         updated = self._r.jobs.get(job.id)
         self._emit(updated, late)
         return updated
+
+    def _note_mms_id(self, job: Job, mms_message_id: Optional[str]) -> None:
+        """Task 71 (N3): the MMS Message-ID (stored as a blind index only, for Sent-copy matching) is recorded only for a
+        report that was accepted, and only once: a later report can no longer rewrite it."""
+        if mms_message_id is not None and job.kind == "mms" and self._mms is not None:
+            self._mms.record_mms_id(job, mms_message_id)
 
     @staticmethod
     def _parse_segments(seg) -> dict:

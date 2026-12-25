@@ -44,6 +44,7 @@ ROUTES = {
     ("POST", "/api/v1/account/totp/begin"): "shared", ("POST", "/api/v1/account/totp/confirm"): "shared",
     ("POST", "/api/v1/account/totp/disable"): "shared", ("POST", "/api/v1/account/totp/recovery-codes"): "shared",
     ("GET", "/api/v1/account/email"): "shared", ("POST", "/api/v1/account/email"): "shared",
+    ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
     # ---- admin ----
     ("GET", "/admin"): "admin", ("GET", "/admin/users"): "admin", ("GET", "/admin/users/<account_id>"): "admin",
     ("GET", "/admin/accounts"): "admin", ("GET", "/admin/settings"): "admin", ("GET", "/admin/fcm"): "admin",

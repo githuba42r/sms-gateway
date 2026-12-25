@@ -70,6 +70,14 @@ class SqlBlobStore(Base):
             return int(c.execute(stmt).scalar_one())
 
 
+def _lock_quota(c, account_id) -> None:
+    """Task 71: serialises the quota check of one account. The no-op UPDATE takes the account row's write lock
+    (PostgreSQL / MariaDB) or the database write lock (SQLite) BEFORE the used-bytes sum is read, so two concurrent
+    uploads cannot both pass the check on the same total (each one overshot the quota by up to one body before)."""
+    ac = s.accounts
+    c.execute(update(ac).where(ac.c.id == account_id).values(created_ts=ac.c.created_ts))
+
+
 def _used(c, account_id) -> int:
     return int(c.execute(select(func.coalesce(func.sum(bl.c.size), 0)).where(bl.c.account_id == account_id)).scalar_one())
 
@@ -114,6 +122,7 @@ class SqlAttachmentRepo(Base):
         """Stores the ciphertext ``data`` and the staged row in ONE transaction; False (nothing written) when the
         account's stored ciphertext would exceed ``quota``."""
         with self.engine.begin() as c:
+            _lock_quota(c, row.account_id)
             if _used(c, row.account_id) + len(data) > quota:
                 return False
             c.execute(insert(bl).values(blob_id=row.blob_id, account_id=row.account_id, data=data, size=len(data),
@@ -154,35 +163,52 @@ class SqlAttachmentRepo(Base):
         the job, then either takes over the staged uploads ``consume`` (content ids; their staged thumbnails follow) or
         inserts ``copies`` (rows prepared by the service, sharing the blobs). False = device not active. Raises Conflict
         (idempotency key) or AttachmentGone (a staged upload was sent/deleted/expired meanwhile): nothing is written."""
+        return self.create_jobs([(job, consume, copies)], now)
+
+    def create_jobs(self, items: Sequence[tuple], now: int) -> bool:
+        """Task 71: several MMS jobs of ONE device ((job, consume, copies) each, as ``create_job``) in ONE transaction:
+        the multi-recipient send is all or nothing."""
         d, j = s.devices, s.jobs
-        clash = j.c.id == job.id
-        if job.idempotency_key is not None:
-            clash = clash | ((j.c.account_id == job.account_id) & (j.c.idempotency_key == job.idempotency_key))
+        items = list(items)
+        if not items:
+            return True
+        if len({it[0].device_id for it in items}) != 1:
+            raise ValueError("create_jobs: jobs of one device only")
         try:
             with self.engine.begin() as c:
-                if not c.execute(update(d).where(d.c.id == job.device_id, d.c.status == "active")
+                if not c.execute(update(d).where(d.c.id == items[0][0].device_id, d.c.status == "active")
                                  .values(status=d.c.status)).rowcount:
                     return False
-                c.execute(insert(j).values(**to_values(job, j)))
-                if consume:
-                    staged = and_(a.c.account_id == job.account_id, a.c.state == "staged", a.c.job_id.is_(None),
-                                  a.c.message_id.is_(None), or_(a.c.expires_ts.is_(None), a.c.expires_ts >= now))
-                    for i, aid in enumerate(consume):           # ordinal = the order the user chose
-                        if c.execute(update(a).where(a.c.id == aid, a.c.role == "content", staged)
-                                     .values(job_id=job.id, device_id=job.device_id, state="ready", expires_ts=None,
-                                             ordinal=i)).rowcount != 1:
-                            raise AttachmentGone()
-                        c.execute(update(a).where(a.c.thumb_of == aid, a.c.role == "thumb", staged)
-                                  .values(job_id=job.id, device_id=job.device_id, state="ready", expires_ts=None,
-                                          ordinal=i))
-                for row in copies:
-                    c.execute(insert(a).values(**to_values(row, a)))
+                for job, consume, copies in items:
+                    self._insert_job(c, job, consume, copies, now)
                 return True
         except IntegrityError as e:
             with self.engine.connect() as c:
-                if c.execute(select(j.c.id).where(clash)).first() is not None:
-                    raise Conflict(str(e.orig)) from e
+                for job, _, _ in items:
+                    clash = j.c.id == job.id
+                    if job.idempotency_key is not None:
+                        clash = clash | ((j.c.account_id == job.account_id) & (j.c.idempotency_key == job.idempotency_key))
+                    if c.execute(select(j.c.id).where(clash)).first() is not None:
+                        raise Conflict(str(e.orig)) from e
             raise
+
+    @staticmethod
+    def _insert_job(c, job: Job, consume: Sequence[str], copies: Sequence[Attachment], now: int) -> None:
+        j = s.jobs
+        c.execute(insert(j).values(**to_values(job, j)))
+        if consume:
+            staged = and_(a.c.account_id == job.account_id, a.c.state == "staged", a.c.job_id.is_(None),
+                          a.c.message_id.is_(None), or_(a.c.expires_ts.is_(None), a.c.expires_ts >= now))
+            for i, aid in enumerate(consume):           # ordinal = the order the user chose
+                if c.execute(update(a).where(a.c.id == aid, a.c.role == "content", staged)
+                             .values(job_id=job.id, device_id=job.device_id, state="ready", expires_ts=None,
+                                     ordinal=i)).rowcount != 1:
+                    raise AttachmentGone()
+                c.execute(update(a).where(a.c.thumb_of == aid, a.c.role == "thumb", staged)
+                          .values(job_id=job.id, device_id=job.device_id, state="ready", expires_ts=None,
+                                  ordinal=i))
+        for row in copies:
+            c.execute(insert(a).values(**to_values(row, a)))
 
     def job_by_mms_id(self, device_id, blind):
         j = s.jobs
@@ -191,7 +217,7 @@ class SqlAttachmentRepo(Base):
 
     def set_job_mms_id(self, job_id, blind):
         j = s.jobs
-        self._exec(update(j).where(j.c.id == job_id).values(mms_message_id_blind=blind))
+        self._exec(update(j).where(j.c.id == job_id, j.c.mms_message_id_blind.is_(None)).values(mms_message_id_blind=blind))
 
     def mms_tombstoned(self, device_id, blind):
         tb = s.message_tombstones
@@ -224,28 +250,32 @@ class SqlAttachmentRepo(Base):
 
     def store_part(self, attachment_id, blob_id, account_id, data, content_type, digest_enc, now, quota):
         """Stores one received part (ciphertext ``data``) and marks its row ready, ONE transaction.
-        Returns (status, parts_pending): stored | duplicate (already stored) | quota (refused; a pending row becomes
-        missing) | gone (row deleted meanwhile)."""
+        Returns (status, parts_pending): stored | duplicate (already stored) | not_requested (the row is ``missing``:
+        nothing stored) | quota (refused; the pending row becomes missing) | gone (row deleted meanwhile)."""
         with self.engine.begin() as c:
+            _lock_quota(c, account_id)
             row = c.execute(select(a).where(a.c.id == attachment_id)).first()
             if row is None:
                 return "gone", 0
-            if row.state not in ("pending", "missing"):
+            if row.state == "missing":
+                # Task 71 (L5): a part the server never requested (over MMS_MAX_PART_BYTES / MMS_MAX_MESSAGE_BYTES, MMS
+                # off), refused for quota, or reported gone by the phone is final: storing it would bypass those caps
+                return "not_requested", None
+            if row.state != "pending":
                 return "duplicate", 0
             if _used(c, account_id) + len(data) > quota:
                 pend = None
-                if row.state == "pending" and c.execute(update(a).where(a.c.id == attachment_id, a.c.state == "pending")
-                                                        .values(state="missing")).rowcount == 1:
+                if c.execute(update(a).where(a.c.id == attachment_id, a.c.state == "pending")
+                             .values(state="missing")).rowcount == 1:
                     pend = self._decrement(c, row.message_id)
                 return "quota", pend
             c.execute(insert(bl).values(blob_id=blob_id, account_id=account_id, data=data, size=len(data),
                                         created_ts=now))
-            if c.execute(update(a).where(a.c.id == attachment_id, a.c.state == row.state, a.c.blob_id.is_(None))
+            if c.execute(update(a).where(a.c.id == attachment_id, a.c.state == "pending", a.c.blob_id.is_(None))
                          .values(state="ready", blob_id=blob_id, content_type=content_type,
                                  digest_enc=digest_enc)).rowcount != 1:
                 raise AttachmentGone()
-            pend = self._decrement(c, row.message_id) if row.state == "pending" else None
-            return "stored", pend
+            return "stored", self._decrement(c, row.message_id)
 
     def mark_missing(self, attachment_id):
         """pending -> missing (the part is gone on the phone). Returns the message's parts still pending, None if the

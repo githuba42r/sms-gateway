@@ -51,9 +51,9 @@ console itself never lets the last active administrator be blocked, rejected, de
 act at the same instant (the check, the change and the audit entry are one transaction serialised on a lock row).
 
 The CLI opens the database directly with the server's environment, so it must run inside the container (or with the same
-environment) and as the same user. It names the database it opened on stderr. It clears the account lockout, but **does not
-end existing browser sessions** (cookie sessions are stateless; to invalidate them all you would have to replace the master key,
-which makes stored data unreadable, so do not). `admin create <username>` makes the first administrator without the web page
+environment) and as the same user. It names the database it opened on stderr. It clears the account lockout and **signs out every browser
+session** of that account (each account has a session epoch the cookie must match; `reset-password` bumps it). Users can also
+change their own password and "Sign out other sessions" on *Account security* (both end every other browser session). `admin create <username>` makes the first administrator without the web page
 (`--init` for a brand-new empty database).
 
 Use the Postgres variant instead with `docker-compose.postgres.example.yml` (set `POSTGRES_PASSWORD` in `.env`; it is placed
@@ -92,7 +92,7 @@ matter on day one:
 | `TRUST_PROXY` | `false` | See the reverse proxy section. |
 | `FCM_SERVICE_ACCOUNT` | unset | Path to a service-account JSON; the admin page can store the key in the database instead. |
 | `SMTP_*` | unset | See the SMTP section. |
-| `WAITRESS_THREADS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ACCOUNT` | `32`, `16`, `6` | Live updates (see *Live updates* below). Every open browser tab holds one live-update stream, and each stream holds one server worker thread; beyond the caps a new stream gets `429` and that tab falls back to polling. `WAITRESS_THREADS` must be at least `SSE_MAX_STREAMS + 8` (checked at start) so ordinary requests always find a free thread. `SSE_MAX_STREAMS=0` switches live updates off. |
+| `WAITRESS_THREADS`, `SSE_MAX_STREAMS`, `SSE_MAX_STREAMS_PER_ACCOUNT`, `SSE_MAX_STREAMS_PER_IP`, `SSE_RESERVED_STREAMS` | `32`, `16`, `6`, `8`, `4` | Live updates (see *Live updates* below). Per client address (IPv6: per /64) at most `SSE_MAX_STREAMS_PER_IP` streams; the last `SSE_RESERVED_STREAMS` slots (at most a quarter of `SSE_MAX_STREAMS`) only go to an account that has no stream open yet, so a few busy accounts cannot take them all. Every open browser tab holds one live-update stream, and each stream holds one server worker thread; beyond the caps a new stream gets `429` and that tab falls back to polling. `WAITRESS_THREADS` must be at least `SSE_MAX_STREAMS + 8` (checked at start) so ordinary requests always find a free thread. `SSE_MAX_STREAMS=0` switches live updates off. |
 | `SSE_KEEPALIVE_S`, `SSE_MAX_STREAM_S` | `10`, `1800` | Live updates: a `ping` event (and keepalive comment) every `SSE_KEEPALIVE_S` seconds while a stream is idle (1-25; pages count a stream silent for 30 s as down), and the longest a stream stays open before the server ends it and the browser reconnects and resumes (`0` = no limit). |
 | `MMS_*`, `LEASE_MMS_S` | see below | MMS (picture messages): see *MMS attachments* below. |
 
@@ -161,6 +161,13 @@ use Server-Sent Events on **one** path, `GET /api/v1/events`, which the proxy mu
 - **Do not log request paths for `/invite/`, `/verify-email/` and `/totp/recover/`.** Those URLs carry one-time tokens
   (invitation, email verification, authenticator recovery). A token in an access log is usable until it expires or is used.
   Either disable access logging for those prefixes or log only the first path segment. Also keep request bodies out of logs.
+- **Phone numbers and search terms reach the access log too.** The conversation page URL carries the number
+  (`/conversation/+61...`), and the web app reads threads, search and contacts with query strings
+  (`GET /api/v1/messages?conversation=+61...`, `GET /api/v1/search?q=...`, `GET /api/v1/contacts?q=...`). The copy-ready configs
+  below keep those lines (they skip only the token URLs). If your access logs must not hold personal data, log
+  `$uri` without the query string (nginx: a custom `log_format` with `$uri` instead of `$request`; Caddy: a `log` block
+  with a `filter` that deletes `request>uri` query values), skip `/conversation/` and `/api/v1/` entirely, or keep access
+  logs short-lived. The app itself never logs numbers in clear (masked) nor message text.
 - Forward the `Host` header. Request size limits of a few hundred kB are plenty.
 
 The two complete, copy-ready configs below are the same text that **Settings, Authentication, step 5** shows in its *nginx* and
@@ -199,7 +206,8 @@ text, numbers, contacts, codes or credentials); the page re-fetches through the 
 Behaviour worth knowing:
 
 - **Threads.** Each open stream holds one waitress worker thread; `SSE_MAX_STREAMS` (default 16 for the whole server) and
-  `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) cap them and `WAITRESS_THREADS` (default 32) leaves room for everything else. A
+  `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) cap them, as do `SSE_MAX_STREAMS_PER_IP` (default 8) and the
+  `SSE_RESERVED_STREAMS` (default 4) slots kept for accounts with no stream yet; `WAITRESS_THREADS` (default 32) leaves room for everything else. A
   closed tab frees its thread within about a second.
 - **Reconnects.** Every event has an `id`; a reconnecting browser sends the last one and gets what it missed from a small
   in-memory buffer (200 events per account), or a `resync` event (it then reloads what it shows) when the gap cannot be filled.
@@ -604,7 +612,8 @@ Send a test mail from that page. Credentials over `SMTP_SECURITY=none` to a non-
 while the server is running.
 
 There is no self-service "forgot password" flow: an administrator resends an invitation for not-yet-accepted accounts, and
-for active users the host-side CLI `admin reset-password` is the only reset path today.
+for active users the host-side CLI `admin reset-password` is the only reset path today (a signed-in user changes their own
+password on *Account security*).
 
 ## Pairing a phone
 

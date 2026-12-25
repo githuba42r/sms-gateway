@@ -439,6 +439,26 @@ class MmsService:
         except AttachmentGone:
             raise BadRequest("unknown_attachment", "an attachment was removed or already sent") from None
 
+    def create_jobs(self, jobs: Sequence[Job], plan: SendPlan) -> bool:
+        """Task 71: every recipient's MMS job of one request in ONE transaction (all or nothing). The first job takes over
+        the staged uploads (when the plan still consumes them), the others get copies sharing the blobs."""
+        from .jobs import BadRequest
+        now = self._ts()
+        items, consume = [], plan.consume
+        for job in jobs:
+            if consume:
+                items.append((job, plan.ids, ()))
+                consume = False
+            else:
+                items.append((job, (), self._copies(job, plan, now)))
+        try:
+            ok = self._r.attachments.create_jobs(items, now)
+        except AttachmentGone:
+            raise BadRequest("unknown_attachment", "an attachment was removed or already sent") from None
+        if ok and plan.consume and jobs:
+            plan.consume = False
+        return ok
+
     def _copies(self, job: Job, plan: SendPlan, now: int) -> list[Attachment]:
         out = []
         for src in plan.sources:
@@ -617,6 +637,10 @@ class MmsService:
         m, a = self._part_row(device, device_msg_id, ordinal)
         if a.state == "ready":
             return {"duplicate": True}
+        if a.state == "missing":
+            # Task 71 (L5): never requested (too large for MMS_MAX_PART_BYTES / MMS_MAX_MESSAGE_BYTES), refused for quota or
+            # reported gone: final. Answered like a repeat (the phone stops uploading it); nothing is stored.
+            return {"duplicate": True}
         if len(data) != a.size:
             raise MmsError(422, "size_mismatch", f"expected {a.size} bytes")
         ctype = inbound_type(a.content_type, data)
@@ -629,7 +653,7 @@ class MmsService:
             return {"duplicate": True}
         if status == "gone":
             raise MmsError(404, "not_found")
-        if status == "duplicate":
+        if status in ("duplicate", "not_requested"):
             return {"duplicate": True}
         self._parts_done(m, pending)
         if status == "quota":

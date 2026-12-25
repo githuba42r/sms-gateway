@@ -40,7 +40,7 @@ Contents: [Conventions](#conventions) | [Auth and session](#auth-and-session) | 
 | Kind | How | CSRF |
 |---|---|---|
 | **public** | none | none |
-| **session** | cookie set by `POST /api/v1/auth/login` (HttpOnly, SameSite=Lax, Secure when `PUBLIC_URL` is https, 7 days) | `X-CSRF-Token` header on every POST/PUT/PATCH/DELETE |
+| **session** | cookie set by `POST /api/v1/auth/login` (HttpOnly, SameSite=Lax, Secure when `PUBLIC_URL` is https, 7 days; revocable, see below) | `X-CSRF-Token` header on every POST/PUT/PATCH/DELETE |
 | **token** | `Authorization: Bearer smsgw_...` (an [API token](#api-tokens)) | not needed |
 | **device** | signed request, see [Device protocol](#device-protocol) | not applicable |
 | **link token** | one-time token in the JSON body (from an emailed link) | not needed (the token is the credential) |
@@ -49,6 +49,15 @@ Endpoints marked **session or token** accept either; with a token the scope must
 token is bound to one device, only that device's data is visible. Endpoints marked **session** never accept tokens.
 Missing or invalid credentials return `401 {"error":"authentication required"}`; a missing/wrong CSRF token on a session
 write returns `403 {"error":"invalid CSRF token"}`. An account must be `active`.
+
+**JSON bodies only.** Every endpoint reads a body only as a JSON object sent with `Content-Type: application/json`. The
+sign-in endpoints (`/setup`, `auth/login`, `auth/login/firebase`, `auth/login/totp`, `auth/signup`) treat a form-encoded,
+multipart or `text/plain` body as empty (`400`/`401`), so a cross-site HTML form can never sign a browser in (login CSRF).
+
+**Session revocation.** The session cookie carries the account's *session epoch*. `POST /api/v1/account/sessions/revoke`,
+a password change (`POST /api/v1/account/password`, or the CLI `reset-password`) and turning two-factor on or off (including
+the emailed recovery link and the administrator's `disable-totp`) bump it: every other browser's cookie stops working at once
+(`401`). The browser that made the change stays signed in. Logout clears only the calling browser's cookie.
 
 ## Auth and session
 
@@ -160,7 +169,10 @@ changed or TOTP was already off).
 
 ### `POST /api/v1/messages`
 
-Send an SMS. **session or token** (scope `send`). Rate limit `SEND_RATE_PER_MIN` (default 60) per account per minute.
+Send an SMS. **session or token** (scope `send`). Rate limit `SEND_RATE_PER_MIN` (default 60) **messages** per account per
+minute: each recipient counts (a request to 20 numbers takes 20 of the 60; a request to more numbers than the limit takes the
+whole minute's budget). A single-recipient send counts 1, as before. An MMS also counts each recipient against
+`MMS_SEND_RATE_PER_HOUR`. `429 rate_limited` with `Retry-After`; nothing is queued then.
 
 Headers: optional `Idempotency-Key` (1-128 chars; for several recipients the key is applied as `key#0`, `key#1`, ...).
 Body:
@@ -180,18 +192,20 @@ connected (pass that phone's `device_id` to use it, or change the default). With
 at all (none paired, or every phone unreachable) the answer is `409 no_connected_device`; its `detail` says whether no phone
 is paired or none is connected. `409 no_device` remains for a `device_id` that does not exist or belongs to another account.
 An idempotent replay (same `Idempotency-Key`) still returns the earlier jobs, even if the phone has since gone away.
-The connected check is repeated when each job row is written, under the device row lock (a phone blocked, removed or
-flagged `unregistered` between the check and the write gets `409 device_not_connected` and no job is left queued for it;
-in a multi-recipient send the jobs already written stand and a replay with the same `Idempotency-Key` returns them).
+The connected check is repeated when the job rows are written, under the device row lock (a phone blocked, removed or
+flagged `unregistered` between the check and the write gets `409 device_not_connected` and no job is left queued for it).
+**A multi-recipient send is all or nothing:** every recipient is validated first and all jobs (with their MMS attachments) are
+written in one transaction; on any refusal no job exists. `409 idempotency_conflict` (rare): a concurrent request with the same
+`Idempotency-Key` was being written; retry with the same key.
 
 `202 {"jobs": [{"id", "to_masked", "state": "queued"}]}` (`200` when everything was an idempotent replay).
 
-Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_connected_device` | `device_not_connected` | `no_device` (see above);
+Errors: `400` body not a JSON object; `403 token_device_restricted`; `409 no_connected_device` | `device_not_connected` | `no_device` | `idempotency_conflict` (see above);
 `422` with `error` in `bad_number`, `empty_text`, `text_too_long`, `too_many_recipients`, `bad_sim`, `bad_idempotency_key`;
 `503 push_unavailable` (Firebase not configured, see self-hosting).
 
 Job states: `queued` -> `leased` (phone pulled it) -> `sent` -> `delivered`, or `failed`; `expired` (queued past
-`JOB_TTL_S`); `unknown` (lease ran out with no report; **never re-sent**, a late report from the phone corrects it).
+`JOB_TTL_S`; never leased, so final: no phone report changes it); `unknown` (lease ran out with no report; **never re-sent**, a late report from the phone corrects it).
 
 **MMS**: with `"attachments": [staged ids]` (and optional `"subject"`) the job is an MMS; see [MMS](#mms-picture-messages).
 
@@ -279,6 +293,7 @@ wide or less it is a bottom sheet. Cancel has the focus first so a double click 
 ### `GET /api/v1/messages`
 
 List stored messages (inbound and outbound) **and the account's send jobs**, oldest first. **session or token** (scope `read`).
+Rate limit 600 per minute per account (`429 rate_limited` + `Retry-After`; the web app's live refreshes and polls stay far below).
 
 Query: `conversation` (number or sender id), `device_id`, `after` (cursor), `limit` (1-200, default 50), `order` (`asc`, the
 default, or `desc`; Task 54).
@@ -310,7 +325,7 @@ Search (`/api/v1/search`) covers stored messages and the gateway's own jobs (see
 
 ### `GET /api/v1/conversations`
 
-**session or token** (scope `read`). `200 {"conversations": [{"address","last_ts_ms","count","unread"}], "truncated": bool}`
+**session or token** (scope `read`). Rate limit 600 per minute per account. `200 {"conversations": [{"address","last_ts_ms","count","unread"}], "truncated": bool}`
 (newest first, at most 100). One entry per normalised address across received/uploaded messages **and send jobs** (a number you
 have only sent to is listed): `last_ts_ms` is the maximum over both, `count` is the visible messages plus jobs (duplicate uploads
 of gateway-sent texts, see `GET /api/v1/messages`, are not counted). Device-bound tokens count only their device.
@@ -454,8 +469,10 @@ Events never contain message text, phone numbers, contact data, pairing codes or
 clients re-fetch through the normal API. **Resume:** send the last id as `Last-Event-ID` (EventSource does this on its own
 reconnects) or as `?last_event_id=`: missed events are replayed from a 200-event buffer per account, or `resync` is sent when
 they are gone (buffer overflow, a restart, a different process, or events that happened while no stream of the account was
-open). **Limits:** `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6) and `SSE_MAX_STREAMS` (default 16) open streams; beyond them
-`429 {"error":"too_many_streams","scope":"account"|"server"}` with `Retry-After: 30`. The stream ends when the account is no
+open). **Limits:** `SSE_MAX_STREAMS_PER_ACCOUNT` (default 6), `SSE_MAX_STREAMS_PER_IP` (default 8, per client address; IPv6 per /64)
+and `SSE_MAX_STREAMS` (default 16) open streams, of which the last `SSE_RESERVED_STREAMS` (default 4, at most a quarter of
+`SSE_MAX_STREAMS`) are kept for accounts that have no stream open yet; beyond them
+`429 {"error":"too_many_streams","scope":"account"|"ip"|"server"}` with `Retry-After: 30`. The stream ends when the account is no
 longer active (blocked, disabled, deleted, made admin) or the token is revoked (checked every 15 s), after `SSE_MAX_STREAM_S`
 (default 1800 s; `0` = never: the client reconnects and resumes, which frees the thread of a client a proxy never
 disconnected), and on server shutdown. Every open and close is logged at INFO (`live stream opened: account=<first 8 chars>
@@ -508,7 +525,7 @@ The **merged contact book** (Task 58): every device's synced contacts plus the c
 edits and deletes already applied (an edited phone contact shows its edited version, a contact deleted in the web is absent).
 **session or token** (scope `read`; a device-bound token sees only its device's contacts, another `device_id` is
 `403 token_device_restricted`). Query: `device_id` (web-only contacts are left out then), `limit` (default 500, max 1000), `cursor`,
-`include_invalid=1`, `q`.
+`include_invalid=1`, `q`. Rate limit 600 per minute per account.
 `200 {"contacts": [{"id", "name", "numbers": [{"number": "+E164", "label"}], "source": "phone"|"web", "edited": <bool>,
 "device_id": "<id>"|null, "notes": "<text>", "sync_state": "on_phone"|"pending"|"failed"|"web_only", "sync_reason": "<code>"|null}],
 "synced": {"<device_id>": {"last_complete_ts": <ts|null>, "count": <n>}}, "next_cursor": "<opaque>"|null}`.
@@ -660,7 +677,8 @@ Tokens are for scripts and integrations. Scopes: `send`, `read`. A token may be 
 
 ## Account security
 
-Local (password) accounts only; Google-linked accounts get `404 not_applicable`. All **session**, rate limit 30/min per account.
+Local (password) accounts only (except `sessions/revoke`); Google-linked accounts get `404 not_applicable`. All **session**,
+rate limit 30/min per account.
 Re-authenticating calls need `{"password", "code"}` or `{"password", "recovery_code"}` and share the login lockout (wrong
 answers return `403 {"error":"invalid_credentials"}`).
 
@@ -683,6 +701,19 @@ Body: password plus code or recovery code. `200 {"ok": true}`; `403 invalid_cred
 ### `POST /api/v1/account/totp/recovery-codes`
 
 Regenerate recovery codes (old ones stop working). Body as for disable. `200 {"recovery_codes": [...]}`; `409 conflict`.
+
+### `POST /api/v1/account/password`
+
+Change the own password. Body `{"current_password","new_password","code"?|"recovery_code"?}` (a code is required when TOTP is
+on; the new password 8-1024 characters). Shares the login lockout. `200 {"ok":true}`: every **other** browser session of the
+account is signed out (this one stays); audit `account.password.change`. `403 invalid_credentials`; `422 invalid_password`
+(with `detail`, checked first).
+
+### `POST /api/v1/account/sessions/revoke`
+
+"Sign out other sessions": every other browser session of the account stops working at once; the calling one stays. Any
+account kind (local or Google-linked), empty body. API tokens are not sessions: revoke them under API tokens. `200 {"ok":true}`;
+audit `account.sessions.revoke`.
 
 ### `GET /api/v1/account/email`
 
@@ -1108,7 +1139,9 @@ METHOD|PATH|SHA256_HEX(body)|TIMESTAMP
 or `/path?x=1`; the path is percent-decoded, the query string is not, see the notes below); `SHA256_HEX` is the lowercase hex SHA-256 of the raw request body (of the empty string for no body);
 `TIMESTAMP` is the header value. See [Notes for client implementers](#notes-for-client-implementers) for exactly which
 path string the server signs. Failure of any check is a `401`; see [Device authentication errors](#device-authentication-errors)
-for the three possible bodies. The generic `{"error":"device authentication failed"}` (unregistered/blocked/disabled/pending device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature, missing headers) never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
+for the three possible bodies. **Replay:** a request whose signature the server already accepted (same device, same
+`X-Device-Signature`) is refused with the generic `401` while its timestamp is inside the 300 s window; sign every request
+afresh (the app's ECDSA signatures differ on every call, so a genuine retry with a new timestamp is never affected). The generic `{"error":"device authentication failed"}` (unregistered/blocked/disabled/pending device, an owner account that is not `active` (disabled, rejected, pending, ...), stale clock, bad signature, missing headers) never says which. Disabling a user therefore locks out their phones immediately; re-enabling restores access.
 
 ### Device authentication errors
 
@@ -1118,7 +1151,7 @@ Every device-authenticated endpoint (`heartbeat`, `jobs/pull`, `jobs/{id}/report
 |---|---|---|
 | `401 {"error":"device_unknown"}` | A well-formed request (Bearer, signature and timestamp headers present, timestamp within 300 s) whose bearer matches no device: the device was removed (or the server lost its database). | **Wipe the local pairing.** |
 | `401 {"error":"device_revoked"}` | The bearer belongs to a revoked device and the request signature verified with its key. | **Wipe the local pairing.** |
-| `401 {"error":"device authentication failed"}` | Everything else: bad signature, clock skew (> 300 s), missing/odd headers, blocked, unregistered, disabled or pending device, inactive owner. | Do **not** wipe. Retry later, check the phone clock. |
+| `401 {"error":"device authentication failed"}` | Everything else: bad signature, a replayed signature, clock skew (> 300 s), missing/odd headers, blocked, unregistered, disabled or pending device, inactive owner. | Do **not** wipe. Retry later, check the phone clock. |
 
 **Stable contract for the phone:** on exactly `device_unknown` or `device_revoked`, received over TLS validated against the
 paired server, the app wipes its pairing (and ledger, work, FCM token state) and shows "This phone was removed from the server".
@@ -1147,7 +1180,9 @@ The lease lasts `LEASE_S` (default 120 s); a job not reported in time becomes `u
 Report progress. **device.** Body `{"state":"sent"|"delivered"|"failed", "segments":{"total","sent","delivered","failed"}?, "reason"?}`.
 Segment counts roll up (`failed` if any segment failed, `delivered` when all delivered, `sent` when all sent; partial
 progress keeps the state). `200 {"id","state"}`. Repeats are idempotent. Late reports on `unknown`/`expired` jobs are
-accepted and set the truth. `400` body not a JSON object; `422 bad_state | bad_segments`; `403 not_leasing_device`, `404 not_found`,
+accepted and set the truth; an `expired` job (never leased) takes no report (`409 invalid_transition`). An `mms_message_id`
+is recorded only with an accepted report, and only the first time. `400` body not a JSON object; `422 bad_state | bad_segments`;
+`403 not_leasing_device` (another phone of the same account), `404 not_found` (unknown, or another account's job),
 `409 invalid_transition`.
 
 ### `POST /api/v1/device/messages`
@@ -1226,8 +1261,9 @@ HEIC/HEIF (and AVIF) are refused (`422 unsupported_type`, "convert it to JPEG").
 PNG, GIF, RIFF-WEBP, ISO-BMFF `ftyp` brands, ID3/MPEG frame sync, ADTS, `#!AMR`, `BEGIN:VCARD`, UTF-8 text; vectors in
 `docs/test-vectors-mms.json`) and never decodes media: the declared type must agree with the sniffed family, else
 `422 type_mismatch`. A received part is stored with its declared allow-listed type when the bytes agree, else the type the bytes
-clearly are, else `application/octet-stream`; SVG, HTML, XML and anything script-capable always end up as
-`application/octet-stream`. Names are encrypted at rest and pass the shared display sanitiser when listed or served (path
+clearly are, else `application/octet-stream`. A part declared as SVG, HTML, XML or anything else script-capable is stored
+as `application/octet-stream`; a part declared `text/plain` whose bytes are UTF-8 text stays `text/plain` even when that text is
+HTML or SVG markup (safe: parts are always served as an attachment with `nosniff` and a sandbox CSP, never rendered). Names are encrypted at rest and pass the shared display sanitiser when listed or served (path
 separators and control characters removed, at most 100 characters).
 
 **Limits** (environment, see docs/self-hosting.md): `MMS_MAX_ATTACHMENT_BYTES` (2 MiB, one upload), `MMS_MAX_ATTACHMENTS` (10 per
@@ -1346,7 +1382,10 @@ Raw body, at most `MMS_MAX_PART_BYTES` (checked from `Content-Length` first), le
 per minute per device (shared with `/missing`). `200 {"stored":true}` or `{"duplicate":true}` (already stored);
 `404 not_found` (unknown message or ordinal); `410 deleted` (the message was deleted from the gateway: drop it);
 `413 payload_too_large`; `422 size_mismatch`; `507 quota_exceeded` (the account is over `MMS_QUOTA_BYTES`: the text is kept, the
-part becomes `missing`; do not retry); `403 mms_disabled`.
+part becomes `missing`; do not retry); `403 mms_disabled`. A part that is `missing` (never requested because of
+`MMS_MAX_PART_BYTES` / `MMS_MAX_MESSAGE_BYTES` or MMS off, refused for quota, or reported gone) is final: an upload of it
+answers `200 {"duplicate":true}` and stores nothing, so those caps cannot be bypassed. The quota check is serialised per
+account (concurrent uploads cannot overshoot it).
 
 ### `PUT /api/v1/device/messages/{device_msg_id}/parts/{ordinal}/missing`
 

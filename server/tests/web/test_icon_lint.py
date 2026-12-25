@@ -49,6 +49,8 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "regen-codes": "replaces the recovery codes",
     "disable-2fa": "turns two-factor authentication off",
     "mobile-save": "changes a sign-in identifier (the account mobile number, phone sign-in)",
+    "password-save": "changes the password and signs out every other browser (Task 71)",
+    "sessions-revoke": "signs out every other browser of the account (Task 71)",
     # (4) Google sign-in: icon + the word 'Google' (brand-neutral hand-drawn mark)
     "google-signin": "login page Google button",
     "invite-google": "invitation page Google button",

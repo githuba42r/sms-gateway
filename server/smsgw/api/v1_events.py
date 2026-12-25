@@ -22,6 +22,7 @@ from typing import Callable
 from flask import Blueprint, Response, g, jsonify, request
 
 from ..live import LiveHub, TooManyStreams, frame, monotonic
+from ..ratelimit import client_key
 from .admin import Services, abort_json, forbid_admin, resolve_principal
 
 log = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ def make_events_blueprint(services: Services, hub: LiveHub,
         account_id = g.account.id
         last = request.headers.get("Last-Event-ID") or request.args.get("last_event_id") or None
         try:
-            sub, replay, resync = hub.subscribe(account_id, restrict, last)
+            sub, replay, resync = hub.subscribe(account_id, restrict, last, ip=client_key())
         except TooManyStreams as e:
             log.info("live stream refused: account=%s too many streams (%s)", account_id[:8], e.scope)
             resp = jsonify(error="too_many_streams", scope=e.scope)

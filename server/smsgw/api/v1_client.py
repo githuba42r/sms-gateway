@@ -6,7 +6,7 @@ from typing import Optional
 from flask import Blueprint, Response, g, jsonify, request
 
 from ..devices import DeviceError, DeviceService
-from ..jobs import JobError, JobService
+from ..jobs import MAX_RECIPIENTS, JobError, JobService
 from ..messages import DELETE_DAYS, MAX_QUERY_CHARS, SEARCH_WINDOW_DAYS, MessageError, MessageService
 from ..ratelimit import rate_limit
 from ..tokens import TokenService
@@ -36,19 +36,29 @@ def make_client_blueprint(services: Services, jobs: JobService,
     def _brief(job):
         return {"id": job.id, "to_masked": jobs.masked_to(job), "state": job.state}
 
+    # Task 71: the decrypt-heavy reads (each page decrypts up to 200 rows; contacts and q= scan) get a generous per-account
+    # budget. The web app's SSE-driven refreshes and 5-60 s polls stay far below it.
+    READ_RATE_PER_MIN = 600
+
+    def _read_limit(name: str) -> None:
+        rate_limit(services, f"{name}:acct:{g.account.id}", READ_RATE_PER_MIN, 60)
+
     @bp.post("/api/v1/messages")
     def send():
-        rate_limit(services, f"send:acct:{g.account.id}", services.settings.send_rate_per_min, 60)
+        b = request.get_json(silent=True)
+        # Task 71 (L7): SEND_RATE_PER_MIN counts recipients (messages), not requests: a request to 20 numbers takes 20
+        n = len(b["to"]) if isinstance(b, dict) and isinstance(b.get("to"), list) else 1
+        n = max(1, min(n, MAX_RECIPIENTS))
+        per_min = services.settings.send_rate_per_min
+        rate_limit(services, f"send:acct:{g.account.id}", per_min, 60, cost=max(1, min(n, per_min)))
         if g.auth_via == "token" and "send" not in g.api_token.scopes:
             abort_json(403, "token lacks send scope")
-        b = request.get_json(silent=True)
         if not isinstance(b, dict):
             abort_json(400, "JSON object body required")
         restrict = g.api_token.device_id if g.auth_via == "token" else None
         if b.get("attachments"):        # MMS: carriers block bulk MMS, so on top of the per-minute send limit
-            n = len(b["to"]) if isinstance(b.get("to"), list) else 1
-            for _ in range(max(1, min(n, 20))):
-                rate_limit(services, f"mmssend:acct:{g.account.id}", services.settings.mms_send_rate_per_hour, 3600)
+            per_h = services.settings.mms_send_rate_per_hour
+            rate_limit(services, f"mmssend:acct:{g.account.id}", per_h, 3600, cost=max(1, min(n, per_h)))
         try:
             created_jobs, created = jobs.enqueue_ex(
                 g.account, b.get("to"), b.get("text"), b.get("device_id"), b.get("sim"),
@@ -109,6 +119,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
     @bp.get("/api/v1/messages")
     def list_messages():
         restrict = _read_scope()
+        _read_limit("msglist")
         device_id = request.args.get("device_id") or None
         if device_id and restrict and device_id != restrict:
             abort_json(403, "token_device_restricted")
@@ -214,6 +225,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
     @bp.get("/api/v1/conversations")
     def conversations():
         restrict = _read_scope()
+        _read_limit("convlist")
         convs, truncated = messages.conversations(g.account.id, restrict)
         return jsonify(conversations=convs, truncated=truncated)
 

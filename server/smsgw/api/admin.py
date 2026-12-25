@@ -96,9 +96,20 @@ def start_session(acct: Account) -> str:
     """Replaces the cookie session with a fresh one for ``acct``; returns its CSRF token."""
     session.clear()
     session["account_id"] = acct.id
+    session["epoch"] = acct.session_epoch
     session["csrf"] = secrets.token_urlsafe(32)
     session.permanent = True
     return session["csrf"]
+
+
+def revoke_sessions(services: "Services", account_id: str, *, keep_current: bool = True) -> int:
+    """Task 71 (L3): signs out every cookie session of the account (all browsers) by bumping its session epoch. With
+    ``keep_current`` the calling browser's own session moves to the new epoch (same CSRF token), so only the OTHER
+    sessions end. Returns the new epoch."""
+    epoch = services.repos.accounts.bump_session_epoch(account_id)
+    if keep_current and session.get("account_id") == account_id:
+        session["epoch"] = epoch
+    return epoch
 
 
 def derive_session_key(master_key: bytes) -> bytes:
@@ -126,7 +137,9 @@ def resolve_principal(services: Services) -> None:
     aid = session.get("account_id")
     if aid:
         acct = services.repos.accounts.get(aid)
-        if acct and acct.status == "active":
+        # a cookie issued before the account's sessions were revoked (sign out others, password or 2FA change) is dead;
+        # cookies from before migration 0017 carry no epoch and count as 0
+        if acct and acct.status == "active" and session.get("epoch", 0) == acct.session_epoch:
             g.account, g.auth_via = acct, "session"
 
 
@@ -140,10 +153,13 @@ def enforce_csrf() -> None:
 
 
 def _body() -> dict[str, Any]:
+    """JSON object bodies only (Task 71, L2 login CSRF): a cross-site HTML form can only send form-encoded,
+    multipart or text/plain bodies, never ``Content-Type: application/json`` without a CORS preflight this server
+    never grants. So a form POST to /setup, login (password, Google, TOTP) or signup reads as an empty body and can
+    never sign the victim's browser into an attacker's account. Every first-party client (web app, extension) sends
+    JSON."""
     data = request.get_json(silent=True)
-    if isinstance(data, dict):
-        return data
-    return request.form.to_dict()
+    return data if isinstance(data, dict) else {}
 
 
 def forbid_admin() -> None:

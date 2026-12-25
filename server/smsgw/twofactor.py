@@ -120,6 +120,7 @@ class TwoFactorService:
         if not self._accounts.enable_totp(acct.id, expected_secret_enc=acct.totp_secret_enc,
                                           last_step=step, recovery_hashes=blob):
             raise EnrolmentConflict()
+        self._accounts.bump_session_epoch(acct.id)     # Task 71 (L3): every other browser signs in again, with the code
         self._on_event("totp_enabled", acct)
         return codes
 
@@ -140,6 +141,7 @@ class TwoFactorService:
         acct = self._accounts.get(account_id)
         self._accounts.disable_totp(account_id)
         if acct is not None and acct.totp_enabled:
+            self._accounts.bump_session_epoch(account_id)   # Task 71 (L3): a 2FA change ends every cookie session
             self._on_event(event, acct)
 
     # ---- second factor check (shared by login, disable and regenerate) ----

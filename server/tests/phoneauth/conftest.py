@@ -154,6 +154,13 @@ class PhoneWorld:
         secret, _ = tf.begin(acct)
         codes = tf.confirm(self.ns.repos.accounts.get(acct.id), totp.code_at(secret, self.clock.t))
         assert codes
+        # Task 71: turning 2FA on ends every cookie session; the account's own test browser made the change (as the
+        # Account security page does), so it moves to the new session epoch like that page's browser
+        c = getattr(self, "user_client", None)
+        if c is not None:
+            with c.session_transaction() as s:
+                if s.get("account_id") == acct.id:
+                    s["epoch"] = self.ns.repos.accounts.get(acct.id).session_epoch
         return secret, codes
 
     def audit(self, action):

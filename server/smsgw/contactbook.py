@@ -470,6 +470,15 @@ class ContactBook:
             book.update_change(c.id, offered_ts=now)
         return {"changes": out, "next_cursor": str(ok[-1].seq) if more and ok else None, "server_time": now}
 
+    def _closed_as(self, device, cid, state, unknown: list) -> bool:
+        """A racing result post closed the change first: the same answer is an idempotent repeat (True), a different
+        one is ignored and listed as unknown (False), as for a change that was already closed."""
+        cur = self._r.contact_book.get_change(device.id, cid)
+        if cur is None or cur.state != state:
+            unknown.append(cid)
+            return False
+        return True
+
     def record(self, device, results) -> dict:
         if not isinstance(results, list) or not results or len(results) > RESULTS_MAX:
             raise ContactError(422, "bad_results", f"1 to {RESULTS_MAX} results")
@@ -499,13 +508,17 @@ class ContactBook:
             if state == "applied":
                 if c.op == "add" and nk is None:
                     raise ContactError(422, "new_lookup_key_required", cid)
-                book.update_change(c.id, state="applied", applied_ts=now, updated_ts=now, reason=None)
+                if not book.close_change_if_pending(c.id, state="applied", applied_ts=now, updated_ts=now, reason=None):
+                    self._closed_as(device, cid, state, unknown)
+                    continue
                 if c.op == "add" and c.web_contact_id:
                     book.set_web_key(c.web_contact_id, nk)
                 elif c.op == "delete" and c.web_contact_id:
                     book.delete_web(c.web_contact_id)
             else:
-                book.update_change(c.id, state=state, reason=reason or "failed", updated_ts=now)
+                if not book.close_change_if_pending(c.id, state=state, reason=reason or "failed", updated_ts=now):
+                    self._closed_as(device, cid, state, unknown)
+                    continue
                 if c.op == "add" and c.web_contact_id:
                     for d in book.changes_for_account(c.account_id):
                         if d.web_contact_id == c.web_contact_id and d.state == "pending" and d.id != c.id:

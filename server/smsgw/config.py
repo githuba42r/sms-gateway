@@ -66,6 +66,9 @@ class Settings:
     waitress_threads: int = 32
     sse_max_streams: int = 16
     sse_max_streams_per_account: int = 6
+    # Task 71 (L9): per client address (IPv6: /64), and slots kept for accounts with no stream yet (<= a quarter of the cap)
+    sse_max_streams_per_ip: int = 8
+    sse_reserved_streams: int = 4
     # Task 50: a named `ping` event (also the keepalive) every this many seconds while a stream is idle; the web app
     # treats a stream that stayed silent for 30 s as down. A stream is ended after sse_max_stream_s (0 = never); the
     # browser reconnects and resumes, which frees the thread of a client a proxy forgot to disconnect.
@@ -86,6 +89,8 @@ class Settings:
     def __post_init__(self):
         if self.sse_max_streams < 0 or self.sse_max_streams_per_account < 1:
             raise ValueError("SSE_MAX_STREAMS must be >= 0 and SSE_MAX_STREAMS_PER_ACCOUNT >= 1")
+        if self.sse_max_streams_per_ip < 1 or self.sse_reserved_streams < 0:
+            raise ValueError("SSE_MAX_STREAMS_PER_IP must be >= 1 and SSE_RESERVED_STREAMS >= 0")
         if not 1 <= self.sse_keepalive_s <= 25:
             raise ValueError("SSE_KEEPALIVE_S must be between 1 and 25 (the web app expects a ping within 30 s)")
         if self.sse_max_stream_s < 0:
@@ -147,6 +152,8 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         waitress_threads=_int(env, "WAITRESS_THREADS", 32),
         sse_max_streams=_int(env, "SSE_MAX_STREAMS", 16),
         sse_max_streams_per_account=_int(env, "SSE_MAX_STREAMS_PER_ACCOUNT", 6),
+        sse_max_streams_per_ip=_int(env, "SSE_MAX_STREAMS_PER_IP", 8),
+        sse_reserved_streams=_int(env, "SSE_RESERVED_STREAMS", 4),
         sse_keepalive_s=_int(env, "SSE_KEEPALIVE_S", 10),
         sse_max_stream_s=_int(env, "SSE_MAX_STREAM_S", 1800),
         mms_enabled=_bool(env, "MMS_ENABLED", True),

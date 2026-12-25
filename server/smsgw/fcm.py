@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,27 @@ SETTING_KEY = "fcm_service_account"
 CLIENT_OPTIONS_KEY = "fcm_client_options"
 CLIENT_OPTION_FIELDS = ("projectId", "applicationId", "apiKey", "gcmSenderId")
 _REQUIRED = ("type", "project_id", "private_key", "client_email")
+# Task 71 (L4): the service-account JSON is admin-supplied and google-auth POSTs a signed JWT to its ``token_uri``. Pinned
+# to Google's OAuth token endpoints (the current one and the two older ones Google still issues in key files), so a key
+# file cannot make the server send requests to an internal address. ``project_id`` goes into the FCM URL path: only
+# Google project-id characters (plus the legacy ``domain.com:project`` form) are accepted.
+GOOGLE_TOKEN_URIS = ("https://oauth2.googleapis.com/token",
+                     "https://accounts.google.com/o/oauth2/token",
+                     "https://www.googleapis.com/oauth2/v4/token")
+_PROJECT_ID = re.compile(r"^(?:[a-z0-9][a-z0-9.-]{0,62}:)?[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def check_endpoints(info: dict) -> dict:
+    """Returns ``info`` with ``token_uri`` set (Google's default when absent). Raises ValueError (ServiceAccountError
+    from validate_service_account) for a foreign token_uri or a project_id that could alter the FCM URL path."""
+    uri = info.get("token_uri")
+    if uri is not None and uri not in GOOGLE_TOKEN_URIS:
+        raise ValueError("token_uri must be Google's OAuth token endpoint (" + GOOGLE_TOKEN_URIS[0] + ")")
+    pid = info.get("project_id")
+    if not isinstance(pid, str) or not _PROJECT_ID.match(pid):
+        raise ValueError("project_id is not a valid Google Cloud project id")
+    return info if uri is not None else {**info, "token_uri": GOOGLE_TOKEN_URIS[0]}
+
 
 def client_options_complete(raw) -> bool:
     """True iff the stored client-options JSON holds all four values (the 'Step 1 is done' state)."""
@@ -62,7 +84,7 @@ def bounded_request(session=None):
 
 def google_token_source(info: dict) -> TokenSource:
     from google.oauth2 import service_account
-    creds = service_account.Credentials.from_service_account_info(info, scopes=[SCOPE])
+    creds = service_account.Credentials.from_service_account_info(check_endpoints(info), scopes=[SCOPE])
 
     def source() -> str:
         if not creds.valid:
@@ -78,7 +100,7 @@ def google_token_source(info: dict) -> TokenSource:
 class FcmClient:
     def __init__(self, service_account_info: dict, transport: Transport = default_transport,
                  token_source: Optional[TokenSource] = None):
-        self.project_id = service_account_info["project_id"]
+        self.project_id = check_endpoints(service_account_info)["project_id"]
         self._transport = transport
         self._token = token_source or google_token_source(service_account_info)
         self._url = f"https://fcm.googleapis.com/v1/projects/{self.project_id}/messages:send"
@@ -247,6 +269,10 @@ def validate_service_account(src, token_source_factory: Callable[[dict], TokenSo
     if info["type"] != "service_account":
         raise ServiceAccountError("service account type must be 'service_account'")
     try:
+        info = check_endpoints(info)
+    except ValueError as e:
+        raise ServiceAccountError(str(e)) from e
+    try:
         source = token_source_factory(info)
     except Exception as e:  # noqa: BLE001
         raise describe_mint_error(e) from e
@@ -263,6 +289,8 @@ def _describe_load_error(stage: str, e: BaseException, source: str = "db") -> st
                 "data damaged?): " + fix)
     if stage == "fields":
         return ("the service account is missing required fields (" + ", ".join(_REQUIRED) + "): " + fix)
+    if stage == "endpoints":
+        return "the service account is not usable: " + str(e) + ": " + fix
     if stage == "load":
         return str(e) if isinstance(e, ValueError) else "the service account file could not be read"
     return describe_mint_error(e).args[0]
@@ -340,6 +368,8 @@ class FcmProvider:
             missing = [k for k in _REQUIRED if not info.get(k)]
             if missing:
                 raise ValueError("missing fields: " + ", ".join(missing))
+            stage = "endpoints"
+            info = check_endpoints(info)
             stage = "key"
             self._client = FcmClient(info, self._transport, self._factory(info))
         except Exception as e:  # noqa: BLE001

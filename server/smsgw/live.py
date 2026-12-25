@@ -54,6 +54,7 @@ class Subscriber:
     queue: deque = field(default_factory=deque)
     resync: bool = False
     closed: bool = False
+    ip: Optional[str] = None
 
     def allows(self, ev: _Event) -> bool:
         return self.restrict_device is None or (ev.device_id is not None and ev.device_id == self.restrict_device)
@@ -89,8 +90,12 @@ Payload = Union[dict, Callable[[], Optional[dict]]]
 class LiveHub:
     def __init__(self, *, max_streams: int = 16, per_account: int = 6, ring_size: int = RING_SIZE,
                  queue_max: int = QUEUE_MAX, keepalive_s: float = 10.0, tick_s: float = 1.0,
-                 recheck_s: float = 15.0, max_age_s: float = 1800.0):
+                 recheck_s: float = 15.0, max_age_s: float = 1800.0, per_ip: int = 8, reserved: int = 4):
         self.max_streams, self.per_account = max_streams, per_account
+        # Task 71 (L9): at most per_ip streams per client address (IPv6: its /64), and the last ``reserved`` slots (never
+        # more than a quarter of max_streams) only for an account that has no stream yet, so a few busy accounts
+        # cannot push every other user to polling
+        self.per_ip, self.reserved = per_ip, reserved
         self.ring_size, self.queue_max = ring_size, queue_max
         self.keepalive_s, self.tick_s, self.recheck_s = keepalive_s, tick_s, recheck_s
         self.max_age_s = max_age_s       # 0 = streams are never ended by the server (Task 50)
@@ -102,6 +107,7 @@ class LiveHub:
         self._floor: dict[str, int] = {}
         self._subs: dict[str, set[Subscriber]] = {}
         self._total = 0
+        self._by_ip: dict[str, int] = {}
         self._pairings: dict[str, tuple[str, int]] = {}     # pairing_id -> (account_id, expires_ts)
 
     # ---- ids ----
@@ -171,15 +177,21 @@ class LiveHub:
 
     # ---- subscribe ----
     def subscribe(self, account_id: str, restrict_device: Optional[str] = None,
-                  last_event_id: Optional[str] = None) -> tuple[Subscriber, list[_Event], bool]:
-        """Registers a stream. Returns (subscriber, replay events, resync_needed). Raises TooManyStreams."""
-        sub = Subscriber(account_id, restrict_device)
+                  last_event_id: Optional[str] = None, ip: Optional[str] = None) -> tuple[Subscriber, list[_Event], bool]:
+        """Registers a stream. Returns (subscriber, replay events, resync_needed). Raises TooManyStreams
+        (scope ``server`` | ``account`` | ``ip``)."""
+        sub = Subscriber(account_id, restrict_device, ip=ip)
         last = self._parse_id(last_event_id)
         with self._lock:
             if self._total >= self.max_streams:
                 raise TooManyStreams("server")
-            if len(self._subs.get(account_id, ())) >= self.per_account:
+            held = len(self._subs.get(account_id, ()))
+            if held >= self.per_account:
                 raise TooManyStreams("account")
+            if ip is not None and self._by_ip.get(ip, 0) >= self.per_ip:
+                raise TooManyStreams("ip")
+            if held and self._total >= self.max_streams - min(self.reserved, self.max_streams // 4):
+                raise TooManyStreams("server")              # the reserved slots: for accounts without a stream
             replay, resync = [], False
             if last is not None:
                 floor = max(self._floor.get(account_id, 0), self._global_floor)
@@ -189,6 +201,8 @@ class LiveHub:
                     replay = [e for e in self._rings.get(account_id, ()) if e.seq > last and sub.allows(e)]
             self._subs.setdefault(account_id, set()).add(sub)
             self._total += 1
+            if ip is not None:
+                self._by_ip[ip] = self._by_ip.get(ip, 0) + 1
         return sub, replay, resync
 
     def unsubscribe(self, sub: Subscriber) -> None:
@@ -197,6 +211,10 @@ class LiveHub:
             if subs is not None and sub in subs:
                 subs.discard(sub)
                 self._total -= 1
+                if sub.ip is not None and sub.ip in self._by_ip:
+                    self._by_ip[sub.ip] -= 1
+                    if self._by_ip[sub.ip] <= 0:
+                        del self._by_ip[sub.ip]
                 if not subs:
                     del self._subs[sub.account_id]
         sub.close()
@@ -265,6 +283,13 @@ class LiveJobRepo:
         ok = self._inner.create_if_device_active(job)
         if ok:
             self._emit(job)
+        return ok
+
+    def create_all_if_device_active(self, jobs):
+        ok = self._inner.create_all_if_device_active(jobs)
+        if ok:
+            for job in jobs:
+                self._emit(job)
         return ok
 
     def announce(self, job_ids) -> None:

@@ -46,7 +46,8 @@ def _get(port, path, token, timeout=3.0):
 
 @pytest.fixture
 def served(tmp_path):
-    w = LiveWorld(tmp_path, settings={"sse_max_streams_per_account": 16})
+    w = LiveWorld(tmp_path, settings={"sse_max_streams_per_account": 16, "sse_max_streams_per_ip": 16,
+                                      "sse_reserved_streams": 0})
     w.hub.keepalive_s, w.hub.tick_s = 1.0, 0.1
     assert w.app.extensions["smsgw"].live.max_streams == 16
     srv = make_server(w.app, w.ns.services.settings, host="127.0.0.1", port=0)

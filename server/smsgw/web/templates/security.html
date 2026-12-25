@@ -57,6 +57,16 @@
   </div>
 </form>
 </section>
+<section class="card" id="password-card">
+<h2>Password</h2>
+<p>Changing the password signs out every other browser signed in to this account; this one stays signed in.</p>
+<form id="password-form" autocomplete="off">
+  <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+  <label>New password (at least 8 characters) <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+  <label id="password-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
+  {{ icon_button("password-save", "key", "Change password now", kind="primary", type="submit", text="Change password") }}
+</form>
+</section>
 <section class="card" id="email-card">
 <h2>Email address</h2>
 <p>Current address: <strong id="email-current">...</strong> <span class="muted" id="email-state"></span></p>
@@ -88,8 +98,14 @@
 </section>
 {% endif %}
 {% endif %}
+<section class="card" id="sessions-card">
+<h2>Sessions</h2>
+<p>Signed in somewhere you no longer use, or on a computer that is not yours? Sign out every other browser signed in to this account. This browser stays signed in. API tokens are separate: revoke them under API tokens.</p>
+{{ icon_button("sessions-revoke", "log-out", "Sign out other sessions: every other browser", kind="danger", text="Sign out other sessions") }}
+</section>
 {% endblock %}
-{% block scripts %}{% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='sessionsecurity.js') }}"></script>
+{% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
 <script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setupgate.js') }}"></script>
 <script src="{{ url_for('web.static', filename='security.js') }}"></script>

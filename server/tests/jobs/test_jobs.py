@@ -249,7 +249,7 @@ def test_stale_queued_expires(repos, jobs, account, device, clock, settings):
     assert e.state == "expired" and e.failure_reason == "ttl"
 
 
-def test_late_report_overrides_unknown_and_expired(repos, jobs, account, device, clock, settings, events):
+def test_late_report_overrides_unknown_but_expired_is_final(repos, jobs, account, device, clock, settings, events):
     jid = leased(jobs, account, device)
     jobs.expire_sweep(int(clock.t) + settings.lease_s + 1)
     j = jobs.report(device, jid, "delivered", {"total": 1, "sent": 1, "delivered": 1})
@@ -257,7 +257,11 @@ def test_late_report_overrides_unknown_and_expired(repos, jobs, account, device,
     assert events.events[-1][0] == "message.delivered" and events.events[-1][1]["late"] is True
     [k] = jobs.enqueue(account, "0412345678", "hi")
     jobs.expire_sweep(int(clock.t) + settings.job_ttl_s)
-    assert jobs.report(device, k.id, "sent").state == "sent"
+    # Task 71 (N3): an expired job was never leased, so the phone never had it: no report can change it
+    for st in ("sent", "delivered", "failed"):
+        with pytest.raises(InvalidTransition):
+            jobs.report(device, k.id, st)
+    assert repos.jobs.get(k.id).state == "expired"
     assert jobs.pull(device) is None                              # still never resent
 
 

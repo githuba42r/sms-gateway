@@ -43,6 +43,34 @@ class SqlJobRepo(Base):
                     raise Conflict(str(e.orig)) from e
             raise
 
+    def create_all_if_device_active(self, jobs) -> bool:
+        """Task 71: the jobs of one multi-recipient send (all for ONE device), all or nothing: one transaction under the
+        device row lock, as ``create_if_device_active``. False (nothing written) when the device is not ``active``;
+        Conflict (nothing written) when any idempotency key is taken meanwhile."""
+        jobs = list(jobs)
+        if not jobs:
+            return True
+        if len({j.device_id for j in jobs}) != 1:
+            raise ValueError("create_all_if_device_active: jobs of one device only")
+        d = s.devices
+        try:
+            with self.engine.begin() as c:
+                if not c.execute(update(d).where(d.c.id == jobs[0].device_id, d.c.status == "active")
+                                 .values(status=d.c.status)).rowcount:
+                    return False
+                for job in jobs:
+                    c.execute(insert(t).values(**to_values(job, t)))
+                return True
+        except IntegrityError as e:
+            with self.engine.connect() as c:
+                for job in jobs:
+                    clash = t.c.id == job.id
+                    if job.idempotency_key is not None:
+                        clash = clash | ((t.c.account_id == job.account_id) & (t.c.idempotency_key == job.idempotency_key))
+                    if c.execute(select(t.c.id).where(clash)).first() is not None:
+                        raise Conflict(str(e.orig)) from e
+            raise
+
     def announce(self, job_ids) -> None:
         """Jobs changed inside another repository's transaction (see SqlDeviceRepo.transition): no-op here; the live
         wrapper publishes ``job.updated`` for them."""

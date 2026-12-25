@@ -198,7 +198,8 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         audit.warning("totp recovered by email link for account %s", acct.id)
         return jsonify(account={"id": acct.id, "username": acct.username, "role": acct.role,
                                 "status": acct.status, "created_ts": acct.created_ts},
-                       csrf_token=start_session(acct), next="/account/security?setup=1")
+                       csrf_token=start_session(services.repos.accounts.get(acct.id)),   # the epoch reset() bumped
+                       next="/account/security?setup=1")
 
     # ---------------- admin action ----------------
     @bp.post("/api/v1/admin/users/<account_id>/disable-totp")

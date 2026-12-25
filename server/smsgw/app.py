@@ -117,6 +117,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     # live updates (Task 48): job state changes are published by a thin repository wrapper (every transition, whoever
     # makes it); the services publish the rest after their own writes
     live = LiveHub(max_streams=settings.sse_max_streams, per_account=settings.sse_max_streams_per_account,
+                   per_ip=settings.sse_max_streams_per_ip, reserved=settings.sse_reserved_streams,
                    keepalive_s=settings.sse_keepalive_s, max_age_s=settings.sse_max_stream_s)
     repos = dataclasses.replace(repos, jobs=LiveJobRepo(repos.jobs, live))
 
@@ -138,6 +139,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     mms = MmsService(repos, services.crypto, settings, clock, live=live)
     webhooks.mms = mms
     jobs = JobService(repos, services.crypto, settings, bell, events, server_key, clock, mms=mms)
+    jobs.note_public_url()          # Task 71: the send doorbell's retries never seal a changed server_url (M1 follow-up)
     messages = MessageService(repos, services.crypto, settings, events, bell, clock, live=live, mms=mms)
     devsvc = DeviceService(repos, services.crypto, settings, events, bell, clock, services.audit, live=live)
     live_sink.devices = devsvc

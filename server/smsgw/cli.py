@@ -179,7 +179,8 @@ def run(argv: list[str], env: Optional[Mapping[str, str]] = None, *, stdin: Opti
     accounts.set_password_hash(acct.id, hash_password(pw))
     accounts.set_locked_until(acct.id, None)
     accounts.reset_failed_logins(acct.id)
-    out(f"password updated for {acct.username}; lockout cleared")
+    accounts.bump_session_epoch(acct.id)        # Task 71 (L3): every browser signed in to this account signs in again
+    out(f"password updated for {acct.username}; lockout cleared; every browser session signed out")
     return OK
 
 

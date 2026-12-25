@@ -109,6 +109,8 @@ def make_contacts_blueprint(services: Services, contacts: ContactService, book: 
     @bp.get("/api/v1/contacts")
     def list_contacts():
         restrict = _need("read")
+        # Task 71: decrypts O(N) per page and q= scans the book: a generous per-account budget (far above the web's use)
+        rate_limit(services, f"contactlist:acct:{g.account.id}", 600, 60)
         device_id = request.args.get("device_id") or None
         if device_id:
             if restrict and device_id != restrict:

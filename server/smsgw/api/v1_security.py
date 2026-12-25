@@ -1,17 +1,18 @@
 """Session-only account security endpoints: TOTP enrolment, disable, recovery-code regeneration."""
 from __future__ import annotations
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, session
 
-from ..identity import verify_password
+from ..identity import AccountService, verify_password
 from ..mail import normalise_email
 from ..ratelimit import rate_limit
 from ..twofactor import EnrolmentConflict
-from .admin import Services, abort_json, enforce_csrf, resolve_principal
+from .admin import Services, abort_json, enforce_csrf, resolve_principal, revoke_sessions
 
 
 def make_security_blueprint(services: Services) -> Blueprint:
     bp = Blueprint("v1_security", __name__)
+    ANY_ACCOUNT = {"sessions_revoke"}               # also for Google-linked accounts
     tf = services.twofactor
     accounts = services.repos.accounts
 
@@ -22,7 +23,7 @@ def make_security_blueprint(services: Services) -> Blueprint:
         if g.auth_via != "session":
             abort_json(401, "authentication required")
         rate_limit(services, f"totp:acct:{g.account.id}", 30, 60)
-        if not tf.is_local(g.account):
+        if not tf.is_local(g.account) and (request.endpoint or "").split(".")[-1] not in ANY_ACCOUNT:
             abort_json(404, "not_applicable")        # Firebase accounts: Google handles 2FA
 
     def _body() -> dict:
@@ -74,7 +75,13 @@ def make_security_blueprint(services: Services) -> Blueprint:
             return jsonify(error="enrolment_changed", detail="start the setup again"), 409
         if codes is None:
             return jsonify(error="invalid_code"), 422
+        _keep_this_session()
         return jsonify(recovery_codes=codes)                  # shown once
+
+    def _keep_this_session():
+        """A 2FA or password change bumped the session epoch (every browser signs in again): this browser, which
+        proved the password (+ code) just now, stays signed in under the new epoch."""
+        session["epoch"] = _fresh().session_epoch
 
     @bp.post("/api/v1/account/totp/disable")
     def disable():
@@ -82,6 +89,41 @@ def make_security_blueprint(services: Services) -> Blueprint:
         if err:
             return err
         tf.reset(g.account.id)
+        _keep_this_session()
+        return jsonify(ok=True)
+
+    # ---- Task 71 (L3): sessions and password ----
+    @bp.post("/api/v1/account/sessions/revoke")
+    def sessions_revoke():
+        """Signs out every OTHER browser of this account (their cookies stop working at once); this one stays."""
+        revoke_sessions(services, g.account.id, keep_current=True)
+        services.audit.record(g.account.id, "account.sessions.revoke", "user", g.account.id, "via=web")
+        return jsonify(ok=True)
+
+    @bp.post("/api/v1/account/password")
+    def password_change():
+        """Change the own password: the current password, plus a TOTP or recovery code when two-factor is on, from the
+        shared login lockout window. Every other browser is signed out; this one stays."""
+        b = _body()
+        acct = _fresh()
+        new = b.get("new_password")
+        try:
+            AccountService.check_password(new)
+        except ValueError as e:
+            return jsonify(error="invalid_password", detail=str(e)), 422
+        denied = (jsonify(error="invalid_credentials"), 403)
+        if not tf.reserve(acct):
+            return denied
+        pw = b.get("current_password")
+        if not isinstance(pw, str) or not verify_password(pw, acct.password_hash):
+            return denied
+        if acct.totp_enabled and not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"),
+                                              reserved=True).ok:
+            return denied
+        tf.clear_failures(acct.id)
+        accounts.set_password_hash(acct.id, services.accounts.hash_password(new))
+        revoke_sessions(services, acct.id, keep_current=True)
+        services.audit.record(acct.id, "account.password.change", "user", acct.id, "via=web")
         return jsonify(ok=True)
 
     @bp.post("/api/v1/account/totp/recovery-codes")

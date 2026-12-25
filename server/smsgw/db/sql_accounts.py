@@ -215,6 +215,12 @@ class SqlAccountRepo(Base):
                 c.execute(insert(s.audit_log).values(**to_values(audit, s.audit_log)))
         return "ok"
     def set_password_hash(self, account_id, password_hash): self._set(account_id, password_hash=password_hash)
+
+    def bump_session_epoch(self, account_id) -> int:
+        t = s.accounts
+        with self.engine.begin() as c:
+            c.execute(update(t).where(t.c.id == account_id).values(session_epoch=t.c.session_epoch + 1))
+            return int(c.execute(select(t.c.session_epoch).where(t.c.id == account_id)).scalar_one_or_none() or 0)
     def set_default_device(self, account_id, device_id): self._set(account_id, default_device_id=device_id)
 
     def swap_default_device(self, account_id, expected, new):

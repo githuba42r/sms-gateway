@@ -63,6 +63,10 @@ class SqlContactBookRepo(Base):
     def update_change(self, change_id, **values):
         self._exec(update(ch).where(ch.c.id == change_id).values(**values))
 
+    def close_change_if_pending(self, change_id, **values) -> bool:
+        """Task 71 (N5): compare-and-swap on ``pending``: of two racing result posts only one closes the change."""
+        return self._exec(update(ch).where(ch.c.id == change_id, ch.c.state == "pending").values(**values)) == 1
+
     def delete_changes(self, ids):
         ids = list(ids)
         with self.engine.begin() as c:

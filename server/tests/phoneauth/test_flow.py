@@ -85,7 +85,11 @@ def test_replay_of_the_same_signed_decision_is_409(pw):
                        "chosen_number": ring["n"], "decided_ts": int(pw.clock.t), "uv": True}).encode()
     h = pw.phone.dev.headers("POST", path, body)
     assert pw.phone.dev.c.post(path, data=body, headers=h).json == {"status": "approved"}
+    # Task 71 (L1): the byte-identical signed request is a replay: the generic 401 before the route runs
     r = pw.phone.dev.c.post(path, data=body, headers=h)
+    assert r.status_code == 401 and r.json == {"error": "device authentication failed"}
+    # the phone re-signs every attempt: the same decision sent again is 409 already_decided
+    r = pw.phone.dev.c.post(path, data=body, headers=pw.phone.dev.headers("POST", path, body))
     assert r.status_code == 409 and r.json["error"] == "already_decided"
 
 

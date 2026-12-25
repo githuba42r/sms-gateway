@@ -257,6 +257,10 @@ class AccountService:
         self._requires_approval = requires_approval
         self._iterations = iterations
 
+    def hash_password(self, password: str) -> str:
+        """A PBKDF2 hash of ``password`` at this server's iteration count (Task 71: self-service password change)."""
+        return hash_password(password, self._iterations)
+
     @staticmethod
     def check_password(password: str) -> str:
         """The local password policy (signup, setup, CLI reset). Returns the password or raises ValueError."""
