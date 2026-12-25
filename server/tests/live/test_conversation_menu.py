@@ -346,8 +346,13 @@ def test_bulk_delete_audit_and_event_have_no_content(lw):
 
 
 def test_rate_limit_on_bulk_delete(lw):
-    codes = [cdel(lw, dry=True, confirm=False).status_code for _ in range(32)]
-    assert codes.count(429) >= 1 and codes[0] == 200
+    codes = [cdel(lw).status_code for _ in range(125)]
+    assert codes.count(429) >= 1 and codes[0] == 200 and codes[:120].count(429) == 0
+
+
+def test_dry_run_previews_do_not_use_the_delete_allowance(lw):
+    assert all(cdel(lw, dry=True, confirm=False).status_code == 200 for _ in range(130))
+    assert cdel(lw).status_code == 200
 
 
 def test_delete_keys_hook_gets_the_phone_message_keys(lw):

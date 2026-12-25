@@ -117,7 +117,7 @@ def make_client_blueprint(services: Services, jobs: JobService,
         """Task 55: removes one message/job entry from the gateway (never from the phone). Browser session only."""
         if g.auth_via != "session":
             abort_json(403, "session_required")
-        rate_limit(services, f"msgdel:acct:{g.account.id}", 60, 60)
+        rate_limit(services, f"msgdel:acct:{g.account.id}", 600, 60)
         b = request.get_json(silent=True)
         if not isinstance(b, dict) or b.get("confirm") != "delete":
             return jsonify(error="confirmation_required", detail='send {"confirm": "delete"} to confirm'), 422
@@ -168,8 +168,12 @@ def make_client_blueprint(services: Services, jobs: JobService,
     def conversation_delete():
         """Task 56: bulk delete from the gateway only (never from the phone); starred entries are kept. Browser session only."""
         _session_only()
-        rate_limit(services, f"convdel:acct:{g.account.id}", 30, 60)
         b = request.get_json(silent=True)
+        # a count preview (dry run) is read-only and cheap: its own, larger bucket, so previews never eat the delete allowance
+        if isinstance(b, dict) and b.get("dry_run") is True:
+            rate_limit(services, f"convdry:acct:{g.account.id}", 300, 60)
+        else:
+            rate_limit(services, f"convdel:acct:{g.account.id}", 120, 60)
         addr = _address(b)
         scope = b.get("scope")
         if scope not in ("all", "older_than_days"):
