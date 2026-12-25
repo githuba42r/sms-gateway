@@ -203,6 +203,7 @@ class SendRunnerTest {
             override suspend fun report(jobId: String, state: String, segments: Segments?, reason: String?): ReportOutcome = throw PairingInvalidException()
             override suspend fun uploadMessages(items: List<com.a42r.smsgateway.net.UploadItem>) = com.a42r.smsgateway.net.MessagesOutcome.RetryLater(null)
             override suspend fun syncCursor() = com.a42r.smsgateway.net.CursorOutcome.RetryLater(null)
+            override suspend fun account() = com.a42r.smsgateway.net.AccountOutcome.Failed("none")
         }
         assertEquals(FlushResult.Done, JobReporter(bad, ledger, state).flush())
     }
