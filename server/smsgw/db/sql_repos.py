@@ -6,6 +6,7 @@ from sqlalchemy import Engine
 from .repos import Repos
 from .sql_accounts import SqlAccountRepo, SqlAuditRepo, SqlDeviceRepo, SqlSettingsRepo
 from .sql_mail import SqlAccountTokenRepo, SqlOutboxRepo
+from .sql_attachments import SqlAttachmentRepo, SqlBlobStore
 from .sql_contacts import SqlContactRepo
 from .sql_jobs import SqlJobRepo
 from .sql_messages import SqlMessageRepo
@@ -18,5 +19,5 @@ def build_repos(engine: Engine) -> Repos:
         messages=SqlMessageRepo(engine), webhooks=SqlWebhookRepo(engine), tokens=SqlTokenRepo(engine),
         pairing=SqlPairingRepo(engine), settings=SqlSettingsRepo(engine),
         account_tokens=SqlAccountTokenRepo(engine), outbox=SqlOutboxRepo(engine), audit=SqlAuditRepo(engine),
-        contacts=SqlContactRepo(engine),
+        contacts=SqlContactRepo(engine), attachments=SqlAttachmentRepo(engine), blobs=SqlBlobStore(engine),
     )

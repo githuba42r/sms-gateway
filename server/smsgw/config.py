@@ -70,6 +70,17 @@ class Settings:
     # browser reconnects and resumes, which frees the thread of a client a proxy forgot to disconnect.
     sse_keepalive_s: int = 10
     sse_max_stream_s: int = 1800
+    # MMS (docs/superpowers/specs/2026-12-25-mms-design.md §3.2)
+    mms_enabled: bool = True
+    mms_max_attachment_bytes: int = 2 * 1024 * 1024
+    mms_max_attachments: int = 10
+    mms_send_fallback_limit: int = 300 * 1024
+    mms_max_part_bytes: int = 8 * 1024 * 1024
+    mms_max_message_bytes: int = 16 * 1024 * 1024
+    mms_quota_bytes: int = 1024 ** 3
+    mms_staged_ttl_s: int = 86400
+    lease_mms_s: int = 600
+    mms_send_rate_per_hour: int = 30
 
     def __post_init__(self):
         if self.sse_max_streams < 0 or self.sse_max_streams_per_account < 1:
@@ -78,6 +89,11 @@ class Settings:
             raise ValueError("SSE_KEEPALIVE_S must be between 1 and 25 (the web app expects a ping within 30 s)")
         if self.sse_max_stream_s < 0:
             raise ValueError("SSE_MAX_STREAM_S must be >= 0 (0 = no limit)")
+        for name in ("mms_max_attachment_bytes", "mms_max_attachments", "mms_send_fallback_limit", "mms_max_part_bytes",
+                     "mms_max_message_bytes", "mms_quota_bytes", "mms_staged_ttl_s", "lease_mms_s",
+                     "mms_send_rate_per_hour"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name.upper()} must be >= 1")
         if self.waitress_threads < self.sse_max_streams + SSE_SPARE_THREADS:
             raise ValueError(f"WAITRESS_THREADS ({self.waitress_threads}) must be at least SSE_MAX_STREAMS "
                              f"({self.sse_max_streams}) + {SSE_SPARE_THREADS}: live-update streams each hold a "
@@ -131,4 +147,14 @@ def load_settings(env: Mapping[str, str]) -> Settings:
         sse_max_streams_per_account=_int(env, "SSE_MAX_STREAMS_PER_ACCOUNT", 6),
         sse_keepalive_s=_int(env, "SSE_KEEPALIVE_S", 10),
         sse_max_stream_s=_int(env, "SSE_MAX_STREAM_S", 1800),
+        mms_enabled=_bool(env, "MMS_ENABLED", True),
+        mms_max_attachment_bytes=_int(env, "MMS_MAX_ATTACHMENT_BYTES", 2 * 1024 * 1024),
+        mms_max_attachments=_int(env, "MMS_MAX_ATTACHMENTS", 10),
+        mms_send_fallback_limit=_int(env, "MMS_SEND_FALLBACK_LIMIT", 300 * 1024),
+        mms_max_part_bytes=_int(env, "MMS_MAX_PART_BYTES", 8 * 1024 * 1024),
+        mms_max_message_bytes=_int(env, "MMS_MAX_MESSAGE_BYTES", 16 * 1024 * 1024),
+        mms_quota_bytes=_int(env, "MMS_QUOTA_BYTES", 1024 ** 3),
+        mms_staged_ttl_s=_int(env, "MMS_STAGED_TTL_S", 86400),
+        lease_mms_s=_int(env, "LEASE_MMS_S", 600),
+        mms_send_rate_per_hour=_int(env, "MMS_SEND_RATE_PER_HOUR", 30),
     )

@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import schema as s
 from .repos import Conflict, Job, Message
+from .sql_attachments import blob_ids_where, drop_unreferenced_blobs
 from .sql_common import Base, new_id, now_s, to_entity
 
 t = s.messages
@@ -166,8 +167,10 @@ class SqlMessageRepo(Base):
             if row is None:
                 return None
             m = to_entity(Message, row)
+            blobs = blob_ids_where(c, s.attachments.c.message_id == message_id)      # MMS parts cascade with the row
             if c.execute(delete(t).where(t.c.id == message_id)).rowcount != 1:
                 return None
+            drop_unreferenced_blobs(c, blobs)
             self._tomb_msg(c, account_id, m.device_id, m.device_msg_id, now)
             return m
 
@@ -184,18 +187,23 @@ class SqlMessageRepo(Base):
             job = to_entity(Job, row)
             if job.state not in TERMINAL_JOB_STATES:
                 return "not_deletable", job
+            blobs = blob_ids_where(c, s.attachments.c.job_id == job_id)
             if c.execute(delete(j).where(j.c.id == job_id, j.c.state.in_(TERMINAL_JOB_STATES))).rowcount != 1:
                 return "not_deletable", job
+            drop_unreferenced_blobs(c, blobs)
             if job.matched_device_msg_id:
                 self._tomb_msg(c, account_id, job.device_id, job.matched_device_msg_id, now)
             else:
                 c.execute(insert(tb).values(id=new_id(), account_id=account_id, device_id=job.device_id, kind="job",
                                             address_blind=job.to_blind, body_blind=body_blind,
-                                            ts_ms=job.created_ts * 1000, deleted_ts=now))
+                                            ts_ms=job.created_ts * 1000, deleted_ts=now,
+                                            mms_message_id_blind=job.mms_message_id_blind))
             for mid in hidden_message_ids:
                 r = c.execute(select(t).where(t.c.id == mid, t.c.account_id == account_id)).first()
                 if r is not None:
                     m = to_entity(Message, r)
+                    blobs = blob_ids_where(c, s.attachments.c.message_id == mid)
                     c.execute(delete(t).where(t.c.id == mid))
+                    drop_unreferenced_blobs(c, blobs)
                     self._tomb_msg(c, account_id, m.device_id, m.device_msg_id, now)
             return "deleted", job

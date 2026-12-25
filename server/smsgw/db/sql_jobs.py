@@ -53,8 +53,8 @@ class SqlJobRepo(Base):
     def by_idempotency_key(self, account_id, key):
         return self._one(Job, select(t).where(t.c.account_id == account_id, t.c.idempotency_key == key))
 
-    def lease_next(self, device_id, now, lease_s):
-        """Claim the oldest queued job for the device.
+    def lease_next(self, device_id, now, lease_s, *, allow_mms=True, mms_lease_s=None):
+        """Claim the oldest queued job for the device (MMS: only when ``allow_mms``, with ``mms_lease_s``).
 
         Optimistic: pick a candidate id, then ``UPDATE ... WHERE id=:id AND state='queued'``.
         Only one concurrent caller can see rowcount==1 for a given job, so a job is leased
@@ -64,14 +64,17 @@ class SqlJobRepo(Base):
             # Separate transactions: a snapshot taken by the SELECT must not be reused by the
             # UPDATE (MariaDB/MySQL REPEATABLE READ raises 1020 "record has changed" otherwise).
             with self.engine.connect() as c:
-                cand = c.execute(
-                    select(t.c.id).where(t.c.device_id == device_id, t.c.state == "queued")
-                    .order_by(t.c.created_ts, t.c.id).limit(1)).scalar_one_or_none()
-            if cand is None:
+                q = select(t.c.id, t.c.kind).where(t.c.device_id == device_id, t.c.state == "queued")
+                if not allow_mms:
+                    q = q.where(t.c.kind != "mms")
+                row = c.execute(q.order_by(t.c.created_ts, t.c.id).limit(1)).first()
+            if row is None:
                 return None
+            cand = row.id
+            secs = mms_lease_s if row.kind == "mms" and mms_lease_s else lease_s
             won = self._exec(
                 update(t).where(t.c.id == cand, t.c.state == "queued")
-                .values(state="leased", lease_expires_ts=now + lease_s, updated_ts=now))
+                .values(state="leased", lease_expires_ts=now + secs, updated_ts=now))
             if won == 1:
                 return self.get(cand)
 
