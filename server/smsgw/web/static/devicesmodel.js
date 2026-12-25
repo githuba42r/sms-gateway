@@ -31,7 +31,20 @@
   function contactsLine(line) { return line || "No contacts synced yet"; }
   function noteClass(kind) { return "small " + (kind === "ok" ? "ok" : kind === "error" ? "danger" : "muted"); }
 
-  var api = { syncLabel: syncLabel, forgetLabel: forgetLabel, contactsLine: contactsLine, noteClass: noteClass, removeRequest: removeRequest, removeDoneText: removeDoneText, reasonHint: reasonHint, removeCopy: removeCopy,
+  // Task 74b: device alerts from GET /api/v1/devices (`alerts`). Only known kinds are shown; the text names nobody.
+  var ALERT_TEXT = {
+    number_conflict: "Someone tried to register this phone's number on another account on this server. " +
+                     "If this was you, remove this device from your account first."
+  };
+  function alertsOf(d) {
+    return ((d && Array.isArray(d.alerts)) ? d.alerts : []).filter(function (a) { return a && alertText(a.kind) !== ""; });
+  }
+  function alertText(kind) { return Object.prototype.hasOwnProperty.call(ALERT_TEXT, kind) ? ALERT_TEXT[kind] : ""; }
+  function dismissRequest(id, kind) {
+    return { method: "DELETE", path: "/api/v1/devices/" + encodeURIComponent(id) + "/alerts/" + encodeURIComponent(kind) };
+  }
+
+  var api = { alertsOf: alertsOf, alertText: alertText, dismissRequest: dismissRequest, syncLabel: syncLabel, forgetLabel: forgetLabel, contactsLine: contactsLine, noteClass: noteClass, removeRequest: removeRequest, removeDoneText: removeDoneText, reasonHint: reasonHint, removeCopy: removeCopy,
               NOT_NOTIFIED: NOT_NOTIFIED };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; } else { root.SGDevices = api; }
 })(this);

@@ -104,6 +104,7 @@ th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(-
 .banner { display: flex; gap: .75rem; align-items: center; justify-content: space-between; padding: .5rem 1rem;
           background: var(--card); border-bottom: 2px solid var(--warn); color: var(--fg); font-size: .9rem; }
 .banner[hidden] { display: none; }
+.card .device-alert { border: 1px solid var(--warn); border-radius: 6px; margin: 0 0 .6rem; padding: .4rem .6rem; }
 .codes { font: 1rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; columns: 2; margin: .5rem 0; white-space: pre; }
 
 /* admin console (Task 23) */
