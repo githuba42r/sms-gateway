@@ -1,5 +1,6 @@
 package com.a42r.smsgateway.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 
 /** Tiny synchronous key/value seam so state logic is JVM-testable. `put`/`remove` return false when the write was not made durable. */
@@ -26,7 +27,8 @@ class MemoryKv : KeyValueStore {
 class PrefsKv(context: Context, name: String) : KeyValueStore {
     private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     override fun get(key: String): String? = prefs.getString(key, null)
+    @SuppressLint("UseKtx") // KTX edit(commit = true) hides the commit() result, which put/remove must return
     override fun put(key: String, value: String): Boolean = prefs.edit().putString(key, value).commit()
-    override fun remove(key: String): Boolean = prefs.edit().remove(key).commit()
+    @SuppressLint("UseKtx") override fun remove(key: String): Boolean = prefs.edit().remove(key).commit()
     override fun keys(): Set<String> = prefs.all.keys.toSet()
 }

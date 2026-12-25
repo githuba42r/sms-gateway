@@ -27,13 +27,16 @@ class MmsCursorStore(private val kv: KeyValueStore) {
     private val json = Json { ignoreUnknownKeys = true }
     fun liveDateMs(): Long? = kv.get(LIVE)?.toLongOrNull()
     fun saveLive(dateMs: Long) { kv.put(LIVE, dateMs.toString()) }
+    /** The highest provider `_id` the live scan has handled: a second watermark that does not depend on `date` (M6). Null until seeded. */
+    fun liveId(): Long? = kv.get(LIVE_ID)?.toLongOrNull()
+    fun saveLiveId(id: Long) { kv.put(LIVE_ID, id.toString()) }
 
     @Serializable data class Progress(val request: String, val sinceMs: Long, val afterDateMs: Long = -1, val afterId: Long = -1, val queued: Int = 0)
     fun progress(): Progress? = kv.get(HIST)?.let { runCatching { json.decodeFromString(Progress.serializer(), it) }.getOrNull() }
     fun saveProgress(p: Progress) { kv.put(HIST, json.encodeToString(Progress.serializer(), p)) }
     fun finishHistory() { kv.remove(HIST) }
 
-    private companion object { const val LIVE = "in_mms_live_ms"; const val HIST = "in_mms_hist" }
+    private companion object { const val LIVE = "in_mms_live_ms"; const val LIVE_ID = "in_mms_live_id"; const val HIST = "in_mms_hist" }
 }
 
 /** What one live scan found. [waiting]: MMS notifications the default app has not downloaded (yet): scan again later. */
@@ -68,14 +71,31 @@ class MmsScanner(
         val cursor = cursors.liveDateMs() ?: (t - INITIAL_LOOKBACK_MS)
         val since = (cursor - LOOKBACK_MS).coerceAtLeast(0)
         var afterDate = -1L; var afterId = -1L; var added = 0; var newest = cursor
-        while (true) {
+        var maxId = cursors.liveId() ?: -1L
+        var pages = 0
+        while (pages++ < MAX_LIVE_PAGES) {
             val heads = source.heads(since, afterDate, afterId, pageSize)
             if (heads.isEmpty()) break
             added += record(deviceId, heads, live = true, reconsider = false)
-            heads.forEach { if (it.dateMs > newest) newest = it.dateMs }
+            heads.forEach { if (it.dateMs > newest) newest = it.dateMs; if (it.id > maxId) maxId = it.id }
             val last = heads.last(); afterDate = last.dateMs; afterId = last.id
             if (heads.size < pageSize) break
         }
+        // M6: rows behind the date window (downloaded late, original date kept) are found by `_id`, which only grows. Seeded from the
+        // date scan on the first run, so an old provider is never walked from the start. An unsupported provider (null) keeps the date window.
+        val seeded = cursors.liveId()
+        if (seeded != null) {
+            var idPages = 0; var idAfter: Long = seeded
+            while (idPages++ < MAX_LIVE_PAGES) {
+                val heads = source.headsAfterId(idAfter, pageSize) ?: break
+                if (heads.isEmpty()) break
+                added += record(deviceId, heads, live = true, reconsider = false)
+                heads.forEach { if (it.id > maxId) maxId = it.id }
+                idAfter = heads.maxOf { it.id }
+                if (heads.size < pageSize) break
+            }
+        }
+        if (maxId >= 0 && maxId != seeded) cursors.saveLiveId(maxId)
         cursors.saveLive(newest.coerceAtMost(t + MAX_FUTURE_MS))
         val waiting = source.waitingNotifications(t - GIVE_UP_MS)
         if (added > 0) Log.i(TAG, "mms stored count=$added")
@@ -147,6 +167,8 @@ class MmsScanner(
 
     companion object {
         const val PAGE = 50
+        /** One live scan reads at most this many pages per query (the next scan continues): bounded work in a receiver or worker. */
+        const val MAX_LIVE_PAGES = 40
         const val HIGH_WATER = 500
         /** A first-ever scan reads this far back (the push that woke us may be for an MMS a few minutes old). */
         const val INITIAL_LOOKBACK_MS = 60 * 60_000L

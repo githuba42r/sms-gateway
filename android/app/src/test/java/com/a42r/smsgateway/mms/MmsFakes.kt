@@ -38,7 +38,15 @@ class FakeMmsSource(var rows: List<MmsRow> = emptyList(), val partData: MutableM
     val loaded = mutableListOf<Long>()
     val opened = mutableListOf<Long>()
     var failOpen: Throwable? = null
+    /** false = a provider that cannot answer the `_id` query (the real one returns null on any failure). */
+    var idQuery = true
+    var idCalls = 0
     override fun canRead() = readable
+    override fun headsAfterId(afterId: Long, limit: Int): List<MmsHead>? {
+        idCalls++
+        if (!idQuery) return null
+        return rows.map { it.head }.filter { it.id > afterId }.sortedBy { it.id }.take(limit)
+    }
     override fun heads(sinceMs: Long, afterDateMs: Long, afterId: Long, limit: Int): List<MmsHead> {
         headCalls++
         return rows.map { it.head }.filter { it.dateMs >= sinceMs && (it.dateMs > afterDateMs || (it.dateMs == afterDateMs && it.id > afterId)) }

@@ -194,7 +194,12 @@ class PairViewModel @Inject constructor(
 
     private companion object { const val REPAIRED_NOTICE = "Re-paired existing device" }
 
-    private fun describe(e: Throwable): String = when ((e as? PairingFailure)?.error) {
+    private fun describe(e: Throwable): String = PairErrors.describe(e)
+}
+
+/** Pairing failures in words for the pairing screen. Pure: unit tested. */
+object PairErrors {
+    fun describe(e: Throwable): String = when ((e as? PairingFailure)?.error) {
         PairingError.Expired -> "This pairing code has expired. Create a new one in the web UI."
         PairingError.CodeUsedOrExpired -> "This pairing code was already used or has expired. Create a new one in the web UI."
         PairingError.UnknownCode -> "The server does not recognise this pairing code."

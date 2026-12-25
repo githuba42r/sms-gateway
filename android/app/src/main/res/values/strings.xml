@@ -22,7 +22,7 @@
     <string name="interval_3h">Every 3 hours</string>
     <string name="interval_6h">Every 6 hours</string>
     <string name="interval_24h">Every 24 hours</string>
-    <string name="interval_other">Every %1$d minutes</string>
+    <plurals name="interval_other"><item quantity="one">Every %1$d minute</item><item quantity="other">Every %1$d minutes</item></plurals>
     <string name="send_heartbeat_now">Send heartbeat now</string>
     <string name="send_heartbeat_queued">Heartbeat requested. The result appears below in a few seconds.</string>
     <string name="settings_last_heartbeat">Last heartbeat</string>
@@ -176,7 +176,7 @@
     <string name="history_not_queued">Nothing was started: check the permission and the pairing.</string>
     <plurals name="history_running"><item quantity="one">Uploading… %1$d message so far</item><item quantity="other">Uploading… %1$d messages so far</item></plurals>
     <plurals name="history_count"><item quantity="one">%1$d message</item><item quantity="other">%1$d messages</item></plurals>
-    <string name="history_done">Last upload: %1$s, %2$d skipped · %3$s</string>
+    <plurals name="history_done"><item quantity="one">Last upload: %1$s, %2$d skipped · %3$s</item><item quantity="other">Last upload: %1$s, %2$d skipped · %3$s</item></plurals>
     <string name="history_cancelled">Last upload cancelled after %1$s · %2$s</string>
     <string name="history_failed">Last upload stopped: %1$s · %2$s</string>
     <string name="history_err_permission">Read existing messages is not allowed</string>

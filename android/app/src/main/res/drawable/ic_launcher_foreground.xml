@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From docs/brand/logo.svg (512 box), scaled into the 66dp safe zone of the 108dp adaptive-icon canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.13" android:scaleY="0.13" android:translateX="20.07" android:translateY="22.67">
+        <path android:fillColor="#1f5f8b"
+            android:pathData="M92 150H288A52 52 0 0 1 340 202V318A52 52 0 0 1 288 370H178L92 452V370A52 52 0 0 1 40 318V202A52 52 0 0 1 92 150Z" />
+        <path android:fillColor="#f7f4ee"
+            android:pathData="M110 212H270A14 14 0 0 1 270 240H110A14 14 0 0 1 110 212Z" />
+        <path android:fillColor="#f7f4ee"
+            android:pathData="M110 278H200A14 14 0 0 1 200 306H110A14 14 0 0 1 110 278Z" />
+        <path android:strokeColor="#a8701c" android:strokeWidth="22" android:strokeLineCap="round" android:pathData="M360 114A50 50 0 0 1 410 164" />
+        <path android:strokeColor="#a8701c" android:strokeWidth="22" android:strokeLineCap="round" android:pathData="M360 78A86 86 0 0 1 446 164" />
+        <path android:strokeColor="#a8701c" android:strokeWidth="22" android:strokeLineCap="round" android:pathData="M360 42A122 122 0 0 1 482 164" />
+        <path android:fillColor="#a8701c"
+            android:pathData="M360 146A18 18 0 1 1 360 182A18 18 0 1 1 360 146Z" />
+    </group>
+</vector>

@@ -1,5 +1,6 @@
 package com.a42r.smsgateway.pairing
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.provider.Settings
 import com.a42r.smsgateway.data.KeyValueStore
@@ -30,6 +31,8 @@ fun interface HardwareIdSource { fun get(): String? }
  * (allowBackup=false plus the extraction rules) and survives pairing wipes, but not an uninstall.
  */
 class AndroidHardwareIdSource(private val context: Context) : HardwareIdSource {
+    // Intended: ANDROID_ID is only ever sent salted and hashed (see HardwareId.compute); it is the stable re-register key, never shown or logged.
+    @SuppressLint("HardwareIds")
     override fun get(): String? = try {
         HardwareId.compute(Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)) { installId(encryptedKv(context, "gw_install")) }
     } catch (e: Exception) { null }          // no id: register without one (the server then inserts a new row)

@@ -1,6 +1,7 @@
 package com.a42r.smsgateway.sms
 
 import android.Manifest
+import androidx.core.net.toUri
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -60,7 +61,7 @@ class AndroidSmsManagerGateway(private val context: Context) : SmsManagerGateway
      */
     private fun pending(jobId: String, kind: String, index: Int, count: Int): PendingIntent {
         val intent = Intent(SmsResultReceiver.ACTION).setClass(context, SmsResultReceiver::class.java)
-            .setData(Uri.parse("smsgw://job/$jobId/$kind/$index"))
+            .setData("smsgw://job/$jobId/$kind/$index".toUri())
             .putExtra(SmsResultReceiver.EXTRA_JOB, jobId).putExtra(SmsResultReceiver.EXTRA_KIND, kind)
             .putExtra(SmsResultReceiver.EXTRA_INDEX, index).putExtra(SmsResultReceiver.EXTRA_COUNT, count)
         val code = (jobId.hashCode() * 31 + index) * 2 + if (kind == "sent") 0 else 1

@@ -110,6 +110,14 @@ class DoorbellAuthTest {
         assertEquals(DoorbellResult.Ignored("auth_decided"), bell(authJson("r4", mapOf("rid" to "\"rq_Zzzzzzzzzzzzzzzzzzzz\""))))
     }
 
+    @Test fun aRingThatCouldNotBeStoredCountsAsStoreUnavailableNotDecided() {
+        val failing = object : DoorbellActions by actions { override fun requestAuth(ring: AuthRing) = false }
+        val q = DoorbellProcessor(store, state, failing, inbox) { clock.now() }
+        assertEquals(DoorbellResult.Ignored("auth_store_unavailable"), q.process(DoorbellSealer.doorbell(key, authJson())))
+        assertEquals(1, state.counter("doorbell_auth_store_unavailable"))
+        assertEquals(0, state.counter("doorbell_auth_decided"))
+    }
+
     @Test fun authDroppedWhileApproveSettingIsOff() {
         enabled = false
         assertEquals(DoorbellResult.Ignored("auth_disabled"), bell(authJson()))

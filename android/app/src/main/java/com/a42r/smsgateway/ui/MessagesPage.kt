@@ -92,7 +92,7 @@ fun MessagesPage(e: SettingsEnv, vm: InboundViewModel = hiltViewModel()) {
             Text(pluralStringResource(R.plurals.history_running, h.uploaded, h.uploaded), modifier = Modifier.testTag("history_status"))
             OutlinedButton(onClick = { vm.cancelHistory() }, modifier = Modifier.fillMaxWidth().testTag("history_cancel")) { Text(stringResource(R.string.cancel)) }
         }
-        is HistoryLine.Finished -> Text(stringResource(R.string.history_done, pluralStringResource(R.plurals.history_count, h.uploaded, h.uploaded), h.skipped, relativeText(now, h.timeMs)), modifier = Modifier.testTag("history_status"))
+        is HistoryLine.Finished -> Text(pluralStringResource(R.plurals.history_done, h.skipped, pluralStringResource(R.plurals.history_count, h.uploaded, h.uploaded), h.skipped, relativeText(now, h.timeMs)), modifier = Modifier.testTag("history_status"))
         is HistoryLine.Cancelled -> Text(stringResource(R.string.history_cancelled, pluralStringResource(R.plurals.history_count, h.uploaded, h.uploaded), relativeText(now, h.timeMs)), modifier = Modifier.testTag("history_status"))
         is HistoryLine.Failed -> Text(stringResource(R.string.history_failed, historyError(h.error), relativeText(now, h.timeMs)), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("history_status"))
         null -> {}

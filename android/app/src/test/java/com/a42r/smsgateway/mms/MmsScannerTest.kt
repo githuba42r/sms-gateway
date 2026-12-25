@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.a42r.smsgateway.data.MemoryKv
 import org.junit.Test
 
 class MmsScannerTest {
@@ -40,7 +41,47 @@ class MmsScannerTest {
         source.rows = source.rows + mmsRow(2, t0 / 1000 - 20 * 60)           // downloaded now, dated 20 minutes ago
         assertEquals(1, scanner().scanLive()!!.added)
         source.rows = source.rows + mmsRow(3, t0 / 1000 - 3 * 3600)
-        assertEquals(0, scanner().scanLive()!!.added)                          // older than the look-back: only a history run finds it
+        assertEquals(1, scanner().scanLive()!!.added)                          // older than the look-back: found by its higher _id (M6)
+    }
+
+    @Test fun aMessageDownloadedHoursLateIsFoundByIdBehindTheDateWindow() = runTest {
+        source.rows = listOf(mmsRow(1, t0 / 1000 - 10))
+        scanner().scanLive(); assertEquals(1L, cursors.liveId())
+        source.rows = source.rows + mmsRow(2, t0 / 1000 - 3 * 3600)           // original date kept, but a new, higher _id
+        val r = scanner().scanLive()!!
+        assertEquals(1, r.added); assertEquals(2L, cursors.liveId())
+        assertEquals(0, scanner().scanLive()!!.added)
+    }
+
+    @Test fun theFirstScanSeedsTheIdWatermarkFromTheDateWindowAndNeverWalksOldRows() = runTest {
+        source.rows = listOf(mmsRow(1, t0 / 1000 - 90 * 86400), mmsRow(2, t0 / 1000 - 30))
+        assertEquals(1, scanner().scanLive()!!.added)
+        assertEquals(0, source.idCalls); assertEquals(2L, cursors.liveId())
+        val empty = FakeMmsSource(listOf(mmsRow(1, t0 / 1000 - 90 * 86400)))
+        val c2 = MmsCursorStore(MemoryKv())
+        MmsScanner(empty, env.store, c2, { paired }, { emptyList() }, api, { env.clock.now() }, kotlinx.coroutines.Dispatchers.Unconfined).scanLive()
+        assertNull(c2.liveId()); assertEquals(0, empty.idCalls)
+    }
+
+    @Test fun aProviderWithoutTheIdQueryKeepsTheOldDateWindow() = runTest {
+        source.idQuery = false
+        source.rows = listOf(mmsRow(1, t0 / 1000 - 10)); scanner().scanLive()
+        source.rows = source.rows + mmsRow(2, t0 / 1000 - 20 * 60) + mmsRow(3, t0 / 1000 - 3 * 3600)
+        assertEquals(1, scanner().scanLive()!!.added)             // 2 is inside the look-back, 3 only a history run finds
+        assertEquals(2L, cursors.liveId())
+    }
+
+    @Test fun oneLiveScanIsBoundedInPages() = runTest {
+        source.rows = (1..60).map { mmsRow(it.toLong(), t0 / 1000 - 1000 + it) }
+        val r = scanner(page = 1).scanLive()!!
+        assertEquals(MmsScanner.MAX_LIVE_PAGES, r.added)
+        assertEquals(60, run { scanner(page = 1).scanLive(); env.store.count() })   // the next scan continues
+    }
+
+    @Test fun aBoundedTextReadStopsAtTheCap() {
+        val big = ByteArray(MmsText.MAX_BYTES * 3) { 'a'.code.toByte() }
+        assertEquals(MmsText.MAX_BYTES, MmsText.readBounded(java.io.ByteArrayInputStream(big)).length)
+        assertEquals("hi", MmsText.readBounded(java.io.ByteArrayInputStream("hi".toByteArray())))
     }
 
     @Test fun pagesAreWalkedUntilEmpty() = runTest {

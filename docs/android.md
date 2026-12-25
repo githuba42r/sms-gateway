@@ -587,6 +587,11 @@ your messages app's own download fail), and nothing in the phone's messages is e
   Besides that a change observer reacts while the app process is alive, the app looks once whenever it starts, and the web Resync or
   the settings button "Upload existing messages" run a history scan. Typically an MMS reaches your server 15 to 90 seconds after the
   phone shows it. Without the optional permission the later looks still find it.
+- *A message downloaded late (Task 73).* Each look reads the rows from 35 minutes before the newest date seen, and also every row with a
+  higher provider `_id` than the last one handled (`in_mms_live_id`, seeded from the first look, never from the start of the storage).
+  So an MMS that your messages app finishes downloading hours after its date is still found, as long as the provider gives it a new row id.
+  One look reads at most 40 pages per query; a provider that cannot answer the id query keeps the date window only.
+  Text parts are read one by one (a very long text can no longer abort the whole look; it is read as a capped stream instead).
 - *Not possible without being the default SMS app* (stage 2 of the project): seeing an MMS your messages app has **not downloaded**
   (auto-download off, roaming, mobile data off: only the notification exists, and it is looked for again for a day); delivery and read
   reports; marking read or deleting on the phone; reading **end-to-end encrypted RCS** (RCS chats are not MMS and are **not a supported
@@ -726,3 +731,15 @@ or server host.
 
 **Battery and Doze**: the request is a high-priority push, which wakes the app even in Doze; the app only checks, stores and notifies
 (milliseconds). On Samsung, a phone with the app in "Deep sleeping apps" may not get it: remove the app from that list.
+
+## Task 73 notes
+
+- **Approval screen and screenshots.** The approval screen sets `FLAG_SECURE`: the number and the choices do not appear in screenshots,
+  screen recordings or the recents thumbnail (they show black). A debug `screencap` of that screen is black too.
+- **Counters.** A sign-in ring that could not be stored (the encrypted sign-in store was unavailable, for example right after a restart
+  before the first unlock) counts `doorbell_auth_store_unavailable`; `doorbell_auth_decided` now means only "already answered".
+- **Icon.** The launcher icon is an adaptive icon drawn from `docs/brand/logo.svg` (vector drawables, with a monochrome layer for themed icons).
+- **TLS.** No certificate pinning (decision, Task 73): servers are self-hosted with certificates of any CA, so a built-in pin would
+  break valid setups; trust stays the system store (user CAs are not trusted on this target) plus the signed job manifest.
+- **Main thread.** The main screen's heartbeat card state is read on a background thread; the first frame shows an empty card for a moment.
+

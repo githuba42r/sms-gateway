@@ -99,7 +99,9 @@ class DoorbellProcessor(
         }
         if (auth.isSpent(ring.rid, ring.st)) return drop("auth_decided")
         val shown = try { actions.requestAuth(ring) } catch (e: Exception) { return drop("enqueue_failed") }
-        if (!shown) return drop("auth_decided")
+        // False here means the ring could not be stored (the encrypted gw_auth store is unavailable, for example right after a cold start
+        // before the user unlocked the phone), not "already decided": that case was dropped above. Counter doorbell_auth_store_unavailable.
+        if (!shown) return drop("auth_store_unavailable")
         return accepted(type, pushId)
     }
 

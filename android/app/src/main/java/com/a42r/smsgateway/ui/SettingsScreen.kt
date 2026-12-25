@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -41,7 +42,7 @@ internal fun intervalLabel(s: Int): String = when (s) {
     10_800 -> stringResource(R.string.interval_3h)
     21_600 -> stringResource(R.string.interval_6h)
     86_400 -> stringResource(R.string.interval_24h)
-    else -> stringResource(R.string.interval_other, s / 60)
+    else -> pluralStringResource(R.plurals.interval_other, s / 60, s / 60)
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package com.a42r.smsgateway.mms
 
 import android.graphics.Bitmap
+import androidx.core.graphics.scale
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -20,7 +21,7 @@ class AndroidThumbnails : ThumbnailMaker {
         val bmp = open()?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
         try {
             val scale = ThumbnailMaker.MAX_SIDE.toFloat() / maxOf(bmp.width, bmp.height)
-            val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bmp, maxOf(1, (bmp.width * scale).toInt()), maxOf(1, (bmp.height * scale).toInt()), true) else bmp
+            val scaled = if (scale < 1f) bmp.scale(maxOf(1, (bmp.width * scale).toInt()), maxOf(1, (bmp.height * scale).toInt())) else bmp
             try {
                 for (q in intArrayOf(70, 50, 35)) {
                     val out = ByteArrayOutputStream()

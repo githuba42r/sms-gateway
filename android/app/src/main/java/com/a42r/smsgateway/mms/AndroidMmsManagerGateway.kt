@@ -1,6 +1,7 @@
 package com.a42r.smsgateway.mms
 
 import android.app.PendingIntent
+import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -41,7 +42,7 @@ class AndroidMmsManagerGateway(private val context: Context, private val sms: An
      */
     private fun resultIntent(jobId: String): PendingIntent {
         val intent = Intent(SmsResultReceiver.ACTION).setClass(context, SmsResultReceiver::class.java)
-            .setData(Uri.parse("smsgw://job/$jobId/mms/0"))
+            .setData("smsgw://job/$jobId/mms/0".toUri())
             .putExtra(SmsResultReceiver.EXTRA_JOB, jobId).putExtra(SmsResultReceiver.EXTRA_KIND, SmsResultReceiver.KIND_MMS)
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         return PendingIntent.getBroadcast(context, jobId.hashCode(), intent, mutable or PendingIntent.FLAG_UPDATE_CURRENT)

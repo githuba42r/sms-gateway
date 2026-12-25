@@ -20,6 +20,12 @@ interface MmsSource {
     fun canRead(): Boolean
     /** Downloaded MMS only (inbox `m_type` 132, sent `m_type` 128), ordered (date, _id): rows with date >= [sinceMs] after ([afterDateMs], [afterId]). */
     fun heads(sinceMs: Long, afterDateMs: Long, afterId: Long, limit: Int): List<MmsHead>
+    /**
+     * The same kind of rows, ordered by `_id` only: rows with `_id` > [afterId]. The live scan uses it as a second, date-independent
+     * watermark (a message the default app finished downloading hours after its provider date still gets a new, higher `_id`).
+     * Null = this provider cannot answer (or the query failed): the caller falls back to the date window alone.
+     */
+    fun headsAfterId(afterId: Long, limit: Int): List<MmsHead>? = null
     /** The full row; null if it is gone. */
     fun load(id: Long): MmsRow?
     /** Notifications (`m_type` 130) newer than [sinceMs]: MMS the default app has not downloaded (yet). */
@@ -120,4 +126,19 @@ object MmsMapper {
     /** The server's 5,000 character body limit (a longer text is cut, never refused). */
     fun truncate(s: String, max: Int = com.a42r.smsgateway.sms.MessageLimits.MAX_BODY_CHARS): String =
         if (s.length <= max) s else s.substring(0, if (Character.isHighSurrogate(s[max - 1])) max - 1 else max)
+}
+
+/** Reads a text part from a stream without ever holding more than the server can use (the body is cut at 5,000 characters anyway). */
+object MmsText {
+    const val MAX_BYTES = 64 * 1024
+    fun readBounded(input: java.io.InputStream): String {
+        val buf = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (buf.size() < MAX_BYTES) {
+            val n = input.read(chunk, 0, minOf(chunk.size, MAX_BYTES - buf.size()))
+            if (n < 0) break
+            buf.write(chunk, 0, n)
+        }
+        return String(buf.toByteArray(), Charsets.UTF_8)
+    }
 }

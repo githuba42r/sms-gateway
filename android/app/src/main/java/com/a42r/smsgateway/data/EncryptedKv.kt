@@ -1,5 +1,6 @@
 package com.a42r.smsgateway.data
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.UserManager
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -16,8 +17,9 @@ class EncryptedPrefsKv(context: Context, name: String, alias: String) : KeyValue
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
     override fun get(key: String): String? = prefs.getString(key, null)
+    @SuppressLint("UseKtx") // KTX edit(commit = true) hides the commit() result, which put/remove must return
     override fun put(key: String, value: String) = prefs.edit().putString(key, value).commit()
-    override fun remove(key: String) = prefs.edit().remove(key).commit()
+    @SuppressLint("UseKtx") override fun remove(key: String) = prefs.edit().remove(key).commit()
     override fun keys(): Set<String> = prefs.all.keys.toSet()
 }
 
