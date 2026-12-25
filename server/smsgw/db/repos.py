@@ -37,6 +37,9 @@ class Account:
     email_norm: Optional[str] = None        # lower-cased; unique (NULL allowed, many accounts have none)
     email_verified: bool = False
     activated_ts: Optional[int] = None      # set once when the account first becomes active
+    mobile_enc: Optional[bytes] = None      # phone sign-in: optional account mobile (E.164, encrypted)
+    mobile_bidx: Optional[str] = None       # server-wide login lookup index of it (unique)
+    phone_auth_suspended_until: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,7 @@ class Sim:
     label: Optional[str] = None
     is_default: bool = False
     mms_max_bytes: Optional[int] = None     # MMS: carrier limit reported by the phone (None = unknown)
+    login_bidx: Optional[str] = None        # phone sign-in: server-wide lookup index of the E.164 number
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,42 @@ class Attachment:
     digest_enc: Optional[bytes] = None
     blob_id: Optional[str] = None
     expires_ts: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class LoginRequest:
+    """A phone sign-in request (spec §8). account_id None = phantom."""
+    id: str
+    client: str
+    poll_secret_hash: str
+    number: int
+    via: str
+    status: str
+    requester_ip: str
+    created_ts: int
+    expires_ts: int
+    account_id: Optional[str] = None
+    label: Optional[str] = None
+    binding_hash: Optional[str] = None
+    reason: Optional[str] = None
+    uv: Optional[bool] = None
+    requester_ua: Optional[str] = None
+    rings: int = 0
+    last_ring_ts: Optional[int] = None
+    decided_ts: Optional[int] = None
+    completed_ts: Optional[int] = None
+    code_deadline_ts: Optional[int] = None
+    decided_device_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class LoginTarget:
+    request_id: str
+    device_id: str
+    state_hash: str
+    state_enc: bytes
+    mobile_enc: Optional[bytes] = None
+    used: bool = False
 
 
 @dataclass(frozen=True)
@@ -336,6 +376,31 @@ class AccountRepo(Protocol):
     def disable_totp(self, account_id: str) -> None: ...  # clears secret, step and recovery hashes
     def advance_totp_step(self, account_id: str, step: int) -> bool: ...  # atomic; False if step <= stored
     def replace_recovery_hashes(self, account_id: str, expected: Optional[str], new: str) -> bool: ...  # CAS
+
+
+    # phone sign-in: account mobile (unique blind index; Conflict when another account holds it) and the suspension
+    def set_mobile(self, account_id: str, mobile_enc: Optional[bytes], mobile_bidx: Optional[str]) -> None: ...
+    def ids_by_mobile_bidx(self, bidx: str) -> list[str]: ...
+    def ids_by_sim_bidx(self, bidx: str) -> list[str]: ...   # accounts owning a non-revoked device with that SIM number
+    def set_phone_auth_suspended(self, account_id: str, until: Optional[int]) -> None: ...
+
+
+class LoginRequestRepo(Protocol):
+    """Phone sign-in requests (spec §8). Every status change is a compare-and-swap on the current status."""
+    # inserts the request and its targets in ONE transaction; for a real request (account_id set) every other pending
+    # request of the account becomes ``superseded`` in the same transaction (one active request per account); returns
+    # the superseded request ids
+    def create(self, req: LoginRequest, targets: Sequence[LoginTarget]) -> list[str]: ...
+    def get(self, request_id: str) -> Optional[LoginRequest]: ...
+    def transition(self, request_id: str, expect: Sequence[str], new: str, **values) -> bool: ...
+    def ring(self, request_id: str, now: int, cooldown_s: int, max_rings: int) -> bool: ...  # CAS rings+1 (resend)
+    def target(self, request_id: str, device_id: str) -> Optional[LoginTarget]: ...
+    def targets(self, request_id: str) -> list[LoginTarget]: ...
+    def mark_target_used(self, request_id: str, device_id: str) -> bool: ...  # CAS used false -> true
+    def pending_for_device(self, device_id: str, now: int) -> list[LoginRequest]: ...
+    def count_recent(self, account_id: str, since: int) -> tuple[int, int]: ...  # (rings, refusals) since ``since``
+    def count_pending(self, now: int) -> int: ...  # server-wide, unexpired pending requests (phantoms included)
+    def purge_before(self, ts: int) -> int: ...
 
 
 class AccountTokenRepo(Protocol):
@@ -623,3 +688,4 @@ class Repos:
     contact_book: ContactBookRepo = None  # type: ignore[assignment]
     attachments: AttachmentRepo = None  # type: ignore[assignment]
     blobs: BlobStore = None  # type: ignore[assignment]
+    login_requests: LoginRequestRepo = None  # type: ignore[assignment]

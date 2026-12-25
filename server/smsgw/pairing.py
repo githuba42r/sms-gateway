@@ -170,6 +170,7 @@ class PairingService:
         self._pem = server_public_pem
         self._now = now
         self.live = None           # LiveHub (Task 48), attached by create_app
+        self.region = "AU"         # DEFAULT_REGION for the SIM login index (phone sign-in), set by Services.build
 
     def _publish(self, account_id: str, event: str, data: dict, device_id: Optional[str] = None) -> None:
         if self.live is not None:
@@ -338,9 +339,11 @@ class PairingService:
     def _sim_rows(self, device_id: str, sims, default: Optional[int], limits=None) -> list[Sim]:
         aad = device_id.encode()
         limits = limits or {}
+        from .loginindex import sim_login_bidx
         return [Sim(device_id=device_id, subscription_id=sid,
                     number_enc=self._crypto.encrypt(num.encode(), aad) if num else None,
-                    label=label, is_default=(sid == default), mms_max_bytes=limits.get(sid))
+                    label=label, is_default=(sid == default), mms_max_bytes=limits.get(sid),
+                    login_bidx=sim_login_bidx(self._crypto, num, self.region))
                 for sid, num, label in sims]
 
     @staticmethod
