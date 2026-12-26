@@ -1,3 +1,4 @@
+from pathlib import Path
 import hashlib
 import hmac
 import json
@@ -112,10 +113,15 @@ def test_lease_expiry_is_at_most_once_through_scheduler(tmp_path):
     assert dev.post("/api/v1/device/jobs/pull").status_code == 204
 
 
+def _project_version():
+    props = dict(l.split("=", 1) for l in (Path(__file__).resolve().parents[2] / "version.properties").read_text().split() if "=" in l)
+    return f"{props['MAJOR']}.{props['MINOR']}.{props['PATCH']}"
+
+
 def test_healthz(tmp_path):
     app, *_ = make_app(tmp_path, Clock())
     r = app.test_client().get("/healthz")
-    assert r.status_code == 200 and r.json["ok"] is True and r.json["version"] == "0.1.0"
+    assert r.status_code == 200 and r.json["ok"] is True and r.json["version"] == _project_version()
     assert set(r.json) == {"ok", "version"}
 
 
