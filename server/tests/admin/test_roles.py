@@ -12,7 +12,7 @@ import pytest
 #   user    = users only (403 admin_cannot_use_user_features for administrators)
 ROUTES = {
     # ---- public ----
-    ("GET", "/healthz"): "public", ("GET", "/login"): "public", ("GET", "/setup"): "public",
+    ("GET", "/healthz"): "public", ("GET", "/login"): "public", ("GET", "/admin/login"): "public", ("GET", "/setup"): "public",
     ("POST", "/setup"): "public", ("GET", "/signup"): "public", ("GET", "/invite/<token>"): "public",
     ("GET", "/totp/recover/<token>"): "public", ("GET", "/verify-email/<token>"): "public",
     ("POST", "/api/v1/auth/login"): "public", ("POST", "/api/v1/auth/login/firebase"): "public",
@@ -50,6 +50,8 @@ ROUTES = {
     ("POST", "/api/v1/account/totp/disable"): "shared", ("POST", "/api/v1/account/totp/recovery-codes"): "shared",
     ("GET", "/api/v1/account/email"): "shared", ("POST", "/api/v1/account/email"): "shared",
     ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
+    ("GET", "/api/v1/account/google"): "shared", ("POST", "/api/v1/account/google"): "shared",
+    ("DELETE", "/api/v1/account/google/<link_id>"): "shared",
     # ---- admin ----
     ("GET", "/admin"): "admin", ("GET", "/admin/users"): "admin", ("GET", "/admin/users/<account_id>"): "admin",
     ("GET", "/admin/accounts"): "admin", ("GET", "/admin/settings"): "admin", ("GET", "/admin/fcm"): "admin",

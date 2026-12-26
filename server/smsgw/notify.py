@@ -31,6 +31,11 @@ _NOTICES = {
                                "an hour, so sign-in with your phone is paused for one hour. Signing in with your password "
                                "still works. If you did not start these sign-ins, someone may know your email address "
                                "or mobile number: review your account security."),
+    "google_linked": ("A Google account was linked to your account",
+                      "A Google account was linked to your account {name} from its Account security page. It can now be "
+                      "used to sign in."),
+    "google_unlinked": ("A Google account was unlinked from your account",
+                        "A Google account was unlinked from your account {name}. It can no longer be used to sign in."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
 }

@@ -8,7 +8,7 @@ import pytest
 
 from e2e_helpers import admin_session, make_app
 from jobs.conftest import Clock
-from smsgw.db.repos import Conflict
+from smsgw.db.repos import Conflict, GoogleLink
 from smsgw.mail import FakeMailer
 
 LINK = re.compile(r"https?://sms\.example\.com/invite/([A-Za-z0-9_-]+)")
@@ -174,7 +174,11 @@ def test_different_verified_google_email_links_and_activates(tmp_path):
     r = google_login(c)
     assert r.status_code == 200 and r.json["account"]["username"] == "ivy"
     a = w.repos.accounts.get(uid)
-    assert (a.status, a.external_id, a.password_hash) == ("active", "g-gina", None)
+    assert (a.status, a.password_hash) == ("active", None) and w.repos.accounts.by_google_uid("g-gina").id == uid
+    (link,) = w.repos.google_links.list_for_account(uid)                    # the link is recorded, with the Google email
+    assert (link.uid, link.via) == ("g-gina", "invitation") and w.ns.services.links.email(link) == "gina@gmail.com"
+    assert link.email_enc and b"gina" not in link.email_enc
+    assert [e["detail"] for e in w.ns.services.audit.list(action="google.linked")] == ["via=invitation"]
     assert a.email == "ivy@example.com" and a.email_verified is True       # emailed invitation; Google email NOT copied
     assert cookie_header(r) and ("Max-Age=0" in cookie_header(r)[0] or "1970" in cookie_header(r)[0])
     # token consumed: the link no longer works, and later logins match by uid
@@ -264,19 +268,26 @@ def test_dead_invitation_between_claim_and_login(tmp_path, how):
     r = google_login(c)
     assert r.status_code == 403 and r.json["error"] == "invitation_expired"
     acct = w.repos.accounts.get(uid)
-    assert acct is None or acct.external_id is None
+    assert acct is None or not acct.google_linked
 
 
-def test_uid_already_linked_logs_in_normally_and_stray_claim_is_cleared(tmp_path):
+@pytest.mark.parametrize("owner_role", ["user", "admin"])
+def test_claim_with_a_uid_linked_elsewhere_is_refused_and_keeps_the_invitation(tmp_path, owner_role):
+    """A Google account belongs to ONE account server-wide: it cannot accept an invitation for another one (one generic
+    409, no hint which account holds it), nothing is consumed, and without the claim it signs in to its one owner."""
     w = build(tmp_path)
     uid, tok = invite(w)
-    w.repos.accounts.create("gina", status="active", external_id="g-gina", now=1)
+    gina = w.repos.accounts.create("gina", role=owner_role, status="active", now=1, google_link=GoogleLink(
+        id="l" * 32, account_id="", uid="g-gina", via="signup", linked_ts=1))
     c = claimed_client(w, tok)
     r = google_login(c)
-    assert r.status_code == 200 and r.json["account"]["username"] == "gina"
+    assert r.status_code == 409 and r.json == {"error": "google_already_linked"}
+    assert "gina" not in r.get_data(as_text=True) and "csrf_token" not in r.json
     assert cookie_header(r)                                                    # cleared
-    assert w.repos.accounts.get(uid).status == "invited" and w.repos.accounts.get(uid).external_id is None
+    assert w.repos.accounts.get(uid).status == "invited" and not w.repos.accounts.get(uid).google_linked
     assert claim(w.app.test_client(), tok).status_code == 200                  # the invitation is still usable
+    r = google_login(w.app.test_client())                                     # no claim: the uid's one owner
+    assert r.status_code == 200 and r.json["account"]["id"] == gina.id
 
 
 def test_conflict_during_activation_restores_the_token_and_answers_generically(tmp_path, monkeypatch):
@@ -315,7 +326,7 @@ def test_two_concurrent_logins_with_one_claim_have_exactly_one_winner(tmp_path):
     assert codes == [200, 403], codes
     loser = [r for r in out if r.status_code == 403][0]
     assert loser.json["error"] == "invitation_expired"
-    assert w.repos.accounts.get(uid).external_id in ("g-a", "g-b")
+    assert [x.uid for x in w.repos.google_links.list_for_account(uid)] in (["g-a"], ["g-b"])
 
 
 def test_no_claim_no_match_closed_signup_names_masked_google_address(tmp_path):
@@ -338,7 +349,7 @@ def test_email_equal_path_and_unverified_still_work_without_a_claim(tmp_path):
     assert google_login(w.app.test_client()).status_code == 403
     w.claims["tok-gina"] = {"user_id": "g-i", "email": "IVY@example.com", "email_verified": True}
     r = google_login(w.app.test_client())
-    assert r.status_code == 200 and w.repos.accounts.get(uid).external_id == "g-i"
+    assert r.status_code == 200 and w.repos.accounts.by_google_uid("g-i").id == uid
 
 
 def test_claim_does_not_open_signup_for_anyone_else(tmp_path):
@@ -531,7 +542,7 @@ def test_http_named_cookie_is_ignored_when_public_url_is_https(tmp_path):
     assert "invite-claim-banner" not in planted.get("/login").get_data(as_text=True)
     r = google_login(planted)
     assert r.status_code in (401, 403) and w.repos.accounts.get(uid).status == "invited"
-    assert w.repos.accounts.get(uid).external_id is None
+    assert not w.repos.accounts.get(uid).google_linked
     ok = w.app.test_client()                                                  # the prefixed name does work
     ok.set_cookie(COOKIE, value)
     assert "invite-claim-banner" in ok.get("/login").get_data(as_text=True)
