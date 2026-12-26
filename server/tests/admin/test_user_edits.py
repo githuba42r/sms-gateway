@@ -161,10 +161,10 @@ def test_name_notice_goes_to_the_verified_address(menv):
     assert _put(menv, uid, {"username": "alice2"}).status_code == 200
     assert _setpw(menv, uid).status_code == 200
     menv.deliver()
-    subjects = [m["subject"] for m in menv.fm.to("alice@example.com")]
-    assert subjects == ["[SMS Gateway] An administrator changed your account",
-                        "[SMS Gateway] An administrator set a new password for your account"]
-    assert "the username of your account alice2" in menv.fm.to("alice@example.com")[0]["text"]
+    mails = {m["subject"]: m["text"] for m in menv.fm.to("alice@example.com")}     # queued in the same second: any order
+    assert sorted(mails) == ["[SMS Gateway] An administrator changed your account",
+                             "[SMS Gateway] An administrator set a new password for your account"]
+    assert "the username of your account alice2" in mails["[SMS Gateway] An administrator changed your account"]
     assert NEW_PW not in str(menv.fm.sent)
 
 
