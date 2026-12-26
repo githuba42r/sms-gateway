@@ -73,5 +73,7 @@
       });
     });
   }
+  var own = byId("acct-open-here");          // your own record: the same "Your account" dialog the header opens
+  if (own) { own.addEventListener("click", function () { var o = byId("account-open"); if (o) { o.click(); } }); }
   load();
 })();

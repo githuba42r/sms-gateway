@@ -121,3 +121,13 @@ def test_dialog_script_uses_no_browser_dialogs_and_restores_focus():
     for f in ("password_reset.js", "login.js", "totpflow.js", "accountmodel.js"):
         t = (STATIC / f).read_text()
         assert "innerHTML" not in t and "window.confirm" not in t and not re.search(r"(?<![\w.])alert\(", t), f
+
+
+def test_admin_user_detail_offers_the_edit_button_only_on_the_own_record(env, user_client):
+    app, c, _ = env
+    repos = app.extensions["smsgw"].repos
+    own, other = repos.accounts.by_username("boss"), repos.accounts.by_username("normal")
+    mine = c.get(f"/admin/users/{own.id}").get_data(as_text=True)
+    theirs = c.get(f"/admin/users/{other.id}").get_data(as_text=True)
+    assert 'id="acct-open-here"' in mine and 'id="own-account"' in mine
+    assert 'id="acct-open-here"' not in theirs
