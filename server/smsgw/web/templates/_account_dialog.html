@@ -26,7 +26,8 @@
     </dl>
     <p class="notice" id="acct-email-hint" hidden></p>
     {% if f.manage %}
-    <div class="actions">
+    <p class="muted" id="acct-actions-caption">Change your settings: <strong>key</strong> password, <strong>envelope</strong> email address, <strong>shield</strong> two-factor authentication. Hover or focus a button to read its name.</p>
+    <div class="actions" aria-describedby="acct-actions-caption">
       {{ icon_button("acct-open-password", "key", "Change your password") }}
       {{ icon_button("acct-open-email", "mail", "Set or change your email address") }}
       {{ icon_button("acct-open-2fa", "shield", "Two-factor authentication: switch it on or off") }}

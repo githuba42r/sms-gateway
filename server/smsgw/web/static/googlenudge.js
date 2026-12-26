@@ -6,8 +6,9 @@
 (function (root) {
   "use strict";
   var KEY = "sg.googleNudge";
-  // never on the sign-in / link pages, nor on Account security (the card itself is there)
-  var SKIP = ["", "login", "setup", "signup", "invite", "verify-email", "totp-recover", "google-link", "security"];
+  // never on the sign-in / link pages, nor on Account security (the card itself is there), nor on a page about another user
+  var SKIP = ["", "login", "setup", "signup", "invite", "verify-email", "totp-recover", "google-link", "security",
+              "admin-user-detail"];     // an administrator reading ANOTHER person's page must not be asked about their own account
 
   function store(storage) {
     return {
@@ -28,10 +29,13 @@
 
   var SG = root.SG, doc = root.document;
   if (!SG || !doc || !doc.body || !shouldAsk(doc.body.getAttribute("data-page"), s)) { return; }
+  s.set("shown");        // once per sign-in: the first page after it, never on every page
   SG.api("GET", "/api/v1/account/google").then(function (r) {
     if (!r.ok || !shouldShow(r.data)) { return; }
+    var who = doc.querySelector(".who-name .btn-text"), name = who && who.textContent ? who.textContent.trim() : "";
     var box = SG.el("div", { class: "notice google-nudge", role: "region", "aria-label": "Link a Google account" },
-                    SG.el("p", { text: "Sign in with Google next time: link a Google account to this account." }));
+                    SG.el("p", { text: "You are signed in" + (name ? " as " + name : "") + ". Link a Google account to your own account" +
+                                       " to sign in with Google next time." }));
     box.appendChild(SG.iconButton({ icon: "google", label: "Link a Google account on the Account security page",
                                     href: "/account/security#google-accounts" }));
     box.appendChild(doc.createTextNode(" "));

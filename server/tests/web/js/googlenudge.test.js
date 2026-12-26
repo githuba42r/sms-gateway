@@ -15,7 +15,7 @@ test("armed by a local sign-in, asked on app pages only, until dismissed", () =>
   assert.strictEqual(raw.m[N.KEY], "armed");
   assert.strictEqual(N.shouldAsk("home", s), true);
   assert.strictEqual(N.shouldAsk("admin-users", s), true);
-  for (const p of ["login", "invite", "signup", "setup", "verify-email", "totp-recover", "google-link", "security", "", null]) {
+  for (const p of ["login", "invite", "signup", "setup", "verify-email", "totp-recover", "google-link", "security", "admin-user-detail", "", null]) {
     assert.strictEqual(N.shouldAsk(p, s), false, String(p));
   }
   s.set("dismissed");
