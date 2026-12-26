@@ -58,7 +58,18 @@
   <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   {{ icon_button("login-submit", "log-in", "Sign in", kind="primary", type="submit", text="Sign in") }}
+  {% if forgot %}<p class="muted"><a href="#forgot-form" id="forgot-link">Forgot password?</a></p>{% endif %}
 </form>
+{% if forgot %}
+{# Forgotten password (only offered when this server can send email). The answer is the same whether or not an account matches. #}
+<form id="forgot-form" autocomplete="on" hidden>
+  <h2 id="forgot-title" tabindex="-1">Reset your password</h2>
+  <p>Enter your username or email address. If the account has a verified email address, a link to choose a new password is sent to it. It is valid for 30 minutes.</p>
+  <label>Username or email address <input name="identifier" autocomplete="username" required></label>
+  <div class="actions">{{ icon_button("forgot-send", "mail", "Email me a password reset link", kind="primary", type="submit", text="Email me a password reset link") }} {{ icon_button("forgot-back", "arrow-left", "Back to sign in") }}</div>
+  <p id="forgot-sent" class="notice" role="status" hidden></p>
+</form>
+{% endif %}
 <form id="totp-form" autocomplete="off" hidden>
   <p>Two-factor authentication: enter the 6-digit code from your authenticator app.</p>
   <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>

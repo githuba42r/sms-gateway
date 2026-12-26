@@ -31,6 +31,9 @@ _NOTICES = {
                                "an hour, so sign-in with your phone is paused for one hour. Signing in with your password "
                                "still works. If you did not start these sign-ins, someone may know your email address "
                                "or mobile number: review your account security."),
+    "password_reset": ("The password of your account was reset",
+                       "The password of your account {name} was reset with an emailed link, and every browser "
+                       "signed in to the account was signed out."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
 }

@@ -119,7 +119,7 @@ const SGApi = require(path.join(__dirname, "../../../smsgw/web/static/api.js"));
 
 test("public-page rule: exactly the sign-in, setup, signup and emailed-link pages", () => {
   assert.deepStrictEqual([...SGApi.PUBLIC_PAGES].sort(),
-    ["invite", "login", "setup", "signup", "totp-recover", "verify-email"]);
+    ["invite", "login", "password-reset", "setup", "signup", "totp-recover", "verify-email"]);
   for (const p of SGApi.PUBLIC_PAGES) { assert.ok(SGApi.isPublic(p), p); }
 });
 

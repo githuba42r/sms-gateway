@@ -35,6 +35,8 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "recovery-continue": "the one action after a recovery code was accepted",
     "recover-go": "the one action of the e-mailed TOTP recovery page (turns 2FA off)",
     "verify-go": "the one action of the e-mailed address verification page",
+    "reset-submit": "primary submit of the e-mailed password reset page",
+    "forgot-send": "the one action of the login page's forgotten-password panel",
     "gate-confirm-skip": "final confirmation of skipping the 2FA setup gate",
     # phone sign-in (docs/superpowers/specs/2026-12-25-phone-auth-design.md §4.1)
     "phone-submit": "primary submit of the phone sign-in form",
@@ -143,7 +145,8 @@ def lint_html(html, where):
 USER_PAGES = ["/", "/conversation/%2B61412345678", "/contacts", "/devices", "/devices/pair", "/webhooks", "/tokens", "/account/security"]
 ADMIN_PAGES = ["/admin/settings", "/admin/fcm", "/admin/auth", "/admin/audit", "/admin/firebase-guide", "/admin/email",
                "/admin/users", "/account/security"]
-PUBLIC = ["/login", "/signup", "/invite/" + "A" * 43, "/totp/recover/" + "A" * 43, "/verify-email/" + "A" * 43]
+PUBLIC = ["/login", "/signup", "/invite/" + "A" * 43, "/totp/recover/" + "A" * 43, "/verify-email/" + "A" * 43,
+          "/password-reset/" + "A" * 43]
 
 
 def test_every_rendered_page_has_only_labelled_icon_buttons(env, user_client):

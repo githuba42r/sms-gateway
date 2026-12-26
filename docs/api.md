@@ -166,6 +166,29 @@ change); `400 invalid_or_expired`.
 `200 {"account", "csrf_token", "next": "/account/security?setup=1"}`; `400 invalid_or_expired` (also when the password
 changed or TOTP was already off).
 
+### `POST /api/v1/auth/password-reset/request`
+
+**public.** "Forgot password?" on the login page. Body `{"identifier"}`: a username or an email address. Always
+`200 {"ok": true, "message": "If an account with a verified email address matches, ..."}`, the same body whether or not an
+account matches, has a local password and a verified email, is active, and whether or not SMTP is configured (no account
+oracle). A one-time link `https://<PUBLIC_URL>/password-reset/<token>` is emailed only when all of those hold; it lasts 30
+minutes, works once, is stored as a SHA-256 hash only (kind `password_reset`), and dies when a newer link is issued or the
+password or email of the account changes. Administrators are included (their verified email is the recovery address);
+accounts without a password (Google-only) never get one. `422 invalid` (missing, empty or longer than 254 characters);
+`429 rate_limited` per IP (10/hour) and per identifier (3/hour, case-insensitive); at most 3 links an hour per account
+(silently: the answer stays the same); `409 setup_required` while no administrator exists.
+
+### `POST /api/v1/auth/password-reset/complete`
+
+**link token.** Rate limit 30/min per IP. Body `{"token","new_password","confirm_password","code"?|"recovery_code"?}`.
+`200 {"ok": true, "next": "/login"}`: the password is set, **every** browser session of the account ends (also the calling
+one), the login lockout is cleared, the link is used up, the owner gets a notice email and the audit log records
+`account.password.reset` (never the password or token). Checked in this order: `400 invalid_or_expired` (bad, used or expired
+link, or the password, email or status of the account changed since); `422 password_mismatch` (missing or different
+`confirm_password`); `422 invalid_password` (policy, with `detail`). With TOTP on: `401 totp_required` (no code sent: the
+page then asks for it) and `403 invalid_code` (wrong code, or the shared login lockout is active); these leave the link
+usable.
+
 ## Messages
 
 ### `POST /api/v1/messages`
@@ -743,7 +766,8 @@ Regenerate recovery codes (old ones stop working). Body as for disable. `200 {"r
 Change the own password. Body `{"current_password","new_password","code"?|"recovery_code"?}` (a code is required when TOTP is
 on; the new password 8-1024 characters). Shares the login lockout. `200 {"ok":true}`: every **other** browser session of the
 account is signed out (this one stays); audit `account.password.change`. `403 invalid_credentials`; `422 invalid_password`
-(with `detail`, checked first).
+(with `detail`, checked first). An optional `"confirm_password"` must equal `new_password`, else `422 password_mismatch`
+(checked before anything else; the account dialog sends it).
 
 ### `POST /api/v1/account/sessions/revoke`
 

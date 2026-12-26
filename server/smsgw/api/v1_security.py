@@ -103,10 +103,13 @@ def make_security_blueprint(services: Services) -> Blueprint:
     @bp.post("/api/v1/account/password")
     def password_change():
         """Change the own password: the current password, plus a TOTP or recovery code when two-factor is on, from the
-        shared login lockout window. Every other browser is signed out; this one stays."""
+        shared login lockout window. Every other browser is signed out; this one stays. An optional
+        ``confirm_password`` must equal the new one."""
         b = _body()
         acct = _fresh()
         new = b.get("new_password")
+        if "confirm_password" in b and b["confirm_password"] != new:      # optional: the account dialog sends it
+            return jsonify(error="password_mismatch", detail="the two new passwords differ"), 422
         try:
             AccountService.check_password(new)
         except ValueError as e:

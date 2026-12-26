@@ -1,5 +1,5 @@
 """One-time emailed links and the account lifecycle built on them: signup verification, admin invitations,
-email change, TOTP email recovery tokens.
+email change, TOTP email recovery and forgotten-password tokens.
 
 Tokens are 32 random bytes (urlsafe); only their SHA-256 is stored. Consumption is one atomic UPDATE
 (``used_ts IS NULL AND expires_ts > now``), so a link works once even under concurrent requests, and issuing a
@@ -29,8 +29,9 @@ SQUAT_AFTER_S = VERIFY_TTL_S          # an unverified/rejected holder this old (
 PURGE_UNVERIFIED_AFTER_S = 48 * 3600
 ROLES = ("admin", "user")
 
+RESET_TTL_S = 30 * 60
 PATHS = {"invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
-         "totp_recover": "totp/recover"}
+         "totp_recover": "totp/recover", "password_reset": "password-reset"}
 
 
 def hash_token(raw: str) -> str:
@@ -251,6 +252,65 @@ class AccountLifecycle:
                                "Using it turns off two-factor authentication and all recovery codes, then you set "
                                "up a new authenticator. If it was not you, ignore this email (and consider changing "
                                "your password).\n")
+
+    # ---- forgotten password ----
+    @staticmethod
+    def _email_tag(acct: Account) -> str:
+        """Short hash of the address the reset link went to: a link dies when the account email changes."""
+        return hashlib.sha256((acct.email or "").strip().lower().encode()).hexdigest()[:16]
+
+    @staticmethod
+    def password_resettable(acct: Optional[Account]) -> bool:
+        """Only an active account with a local password and a VERIFIED email gets a reset link (Google-only
+        accounts have no password to reset; an unverified address may not be the owner's)."""
+        return (acct is not None and acct.status == "active" and bool(acct.password_hash)
+                and bool(acct.email) and bool(acct.email_verified))
+
+    def find_for_reset(self, identifier: str) -> Optional[Account]:
+        """The account named by a username or an email address, else None."""
+        ident = identifier.strip()
+        acct = self._repos.accounts.by_username(ident)
+        if acct is None and "@" in ident:
+            try:
+                acct = self._repos.accounts.by_email(normalise_email(ident))
+            except ValueError:
+                acct = None
+        return acct
+
+    def send_password_reset(self, acct: Account) -> bool:
+        """Mails a one-time reset link (30 min) bound to the current password and email; True if it was queued.
+        Issuing kills any older reset link of the account. The caller checks ``password_resettable``."""
+        raw = self.tokens.issue(acct.id, "password_reset", RESET_TTL_S,
+                                meta={"h": TwoFactorService.password_tag(acct), "m": self._email_tag(acct)})
+        return self._mail.send(acct.email, "[SMS Gateway] Reset your password",
+                               f"Someone asked to reset the password of your SMS Gateway account {acct.username}. "
+                               f"If that was you, open this link and choose a new password:\n\n"
+                               f"{self.link('password_reset', raw)}\n\nIt works once and expires in 30 minutes. "
+                               "Setting a new password signs out every browser signed in to the account. If it was "
+                               "not you, ignore this email: your password stays unchanged.\n")
+
+    def password_reset_target(self, raw: object) -> Optional[tuple[Account, AccountToken]]:
+        """Read-only: the account and live reset token behind a link, else None. Nothing is consumed (a wrong
+        authenticator code must not burn the link). The link is dead once the password or the email changed."""
+        if not isinstance(raw, str) or not 20 <= len(raw) <= 200:
+            return None
+        tok = self._repos.account_tokens.live_by_hash(hash_token(raw), ("password_reset",), int(self._now()))
+        acct = self._repos.accounts.get(tok.account_id) if tok else None
+        if tok is None or not self.password_resettable(acct):
+            return None
+        meta = meta_of(tok)
+        if meta.get("h") != TwoFactorService.password_tag(acct) or meta.get("m") != self._email_tag(acct):
+            return None
+        return acct, tok
+
+    def consume_password_reset(self, tok: AccountToken) -> bool:
+        """Uses the link up: True for exactly one caller, even under concurrent requests."""
+        return self._repos.account_tokens.consume_by_id(tok.id, "password_reset", int(self._now())) is not None
+
+    def finish_password_reset(self, acct: Account, password: str) -> None:
+        """Stores the new password (the caller consumed the link and checked the policy) and tells the owner."""
+        self._repos.accounts.set_password_hash(acct.id, hash_password(password, self._iterations))
+        self._on_event("password_reset", self._repos.accounts.get(acct.id))
 
 
 def user_view(a: Account) -> dict:

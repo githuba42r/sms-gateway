@@ -25,7 +25,8 @@ _SETUP_OPEN = ("/setup", "/healthz")
 _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/api/v1/auth/login/totp",
                         "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup",
                         "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover",
-                        "/api/v1/auth/phone/start"}
+                        "/api/v1/auth/phone/start", "/api/v1/auth/password-reset/request",
+                        "/api/v1/auth/password-reset/complete"}
 
 
 _NEXT = re.compile(r"^/[\x21-\x7e]{0,2047}$")
@@ -139,7 +140,7 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         phone = (not setup) and phoneauth is not None and phoneauth.enabled()
         resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
                                           needs_setup=setup, google=google, claimed_email=claimed, phone=phone,
-                                          next_url=nxt))
+                                          next_url=nxt, forgot=(not setup) and services.mail.configured()))
         if cookie and claimed is None:
             services.claims.clear(resp)
         return resp
@@ -159,9 +160,10 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         return _public_page("signup.html", requires_approval=services.auth.requires_approval(),
                             verifies_email=services.mail.configured())
 
-    # Link pages (invitation, email verification). A GET has NO side effects and never looks the token up, so a
-    # mail scanner that prefetches the link cannot consume it: the token only travels in a data attribute and is
-    # POSTed to the API when the person presses the button. (Referrer-Policy: no-referrer applies to every page.)
+    # Link pages (invitation, email verification, TOTP recovery, password reset). A GET has NO side effects and never
+    # looks the token up, so a mail scanner that prefetches the link cannot consume it: the token only travels in a data
+    # attribute and is POSTed to the API when the person presses the button. (Referrer-Policy: no-referrer applies to
+    # every page.)
     def _link_page(template: str, token: str, **ctx):
         if not _TOKEN_RE.match(token):
             abort(404)
@@ -178,6 +180,10 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
     @bp.get("/verify-email/<token>")
     def verify_email_page(token):
         return _link_page("verify_email.html", token)
+
+    @bp.get("/password-reset/<token>")
+    def password_reset_page(token):
+        return _link_page("password_reset.html", token)
 
     @bp.get("/")
     def home():

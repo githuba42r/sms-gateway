@@ -21,6 +21,8 @@ ROUTES = {
     ("POST", "/api/v1/auth/signup"): "public", ("POST", "/api/v1/auth/invite/accept"): "public",
     ("POST", "/api/v1/auth/invite/claim"): "public", ("DELETE", "/api/v1/auth/invite/claim"): "public",
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
+    ("GET", "/password-reset/<token>"): "public", ("POST", "/api/v1/auth/password-reset/request"): "public",
+    ("POST", "/api/v1/auth/password-reset/complete"): "public",
     ("GET", "/static/<path:filename>"): "public", ("GET", "/pair"): "public",
     # phone sign-in (spec docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.1): the poll secret is the credential
     ("GET", "/api/v1/auth/methods"): "public", ("POST", "/api/v1/auth/phone/start"): "public",
