@@ -58,6 +58,7 @@
       res.data.users.forEach(function (u) {
         body.appendChild(SG.el("tr", {},
           SG.el("td", {}, SG.el("a", { href: "/admin/users/" + u.id, text: SG.clean(label(u)) }),
+            u.display_name ? SG.el("div", { text: SG.clean(u.display_name) }) : null,
             u.type === "local" && u.email ? SG.el("div", { class: "muted", text: SG.clean(u.email) + (u.email_verified ? "" : " (unverified)") }) : null,
             u.google_linked ? SG.el("div", { class: "muted", text: "Google linked" + (u.google_links > 1 ? " (" + u.google_links + ")" : "") }) : null),
           chip(u.type), chip(u.role), chip(window.SGAdminLogic.statusLabel(u), statusKind(u)),

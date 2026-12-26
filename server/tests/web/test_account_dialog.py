@@ -133,6 +133,39 @@ def test_admin_user_detail_offers_the_edit_button_only_on_the_own_record(env, us
     assert 'id="acct-open-here"' not in theirs
 
 
+def test_admin_user_detail_has_the_edit_details_card_for_other_accounts(env, user_client):
+    app, c, _ = env
+    repos = app.extensions["smsgw"].repos
+    other = repos.accounts.by_username("normal")
+    admin2 = repos.accounts.create("boss2", role="admin", status="active", now=1000)
+    own = repos.accounts.by_username("boss")
+    for target in (other, admin2):                                         # other administrators too (owner ruling)
+        r = c.get(f"/admin/users/{target.id}")
+        html = r.get_data(as_text=True)
+        card = re.search(r'<section class="card" id="edit-details".*?</section>', html, re.S).group(0)
+        for ident in ("ue-profile", "ue-profile-save", "ue-open-password", "ue-password", "ue-password-save",
+                      "ue-totp-reset-open", "ue-totp-reset-panel", "ue-totp-reset-confirm", "ue-google-list",
+                      "ue-google-reset-panel", "ue-google-reset-confirm"):
+            assert f'id="{ident}"' in card, ident
+        for name in ('name="display_name"', 'name="username"', 'name="email"', 'name="next"', 'name="confirm"'):
+            assert name in card, name
+        assert "the current address stays until it is confirmed" in card
+        assert 'id="own-account"' not in html
+        assert r.headers["Content-Security-Policy"] == CSP and not INLINE.search(html)
+    mine = c.get(f"/admin/users/{own.id}").get_data(as_text=True)
+    assert 'id="edit-details"' not in mine and 'id="own-account"' in mine
+
+
+def test_admin_user_detail_script_uses_in_page_confirmations():
+    js = (STATIC / "admin_user_detail.js").read_text()
+    edit = js[js.index("// ---------------- Edit details"):]
+    assert "window.confirm" not in edit and "window.prompt" not in edit and "innerHTML" not in js
+    for path in ('base + "/profile"', 'base + "/password"', 'base + "/totp"', 'base + "/google/"'):
+        assert path in edit, path
+    assert "pw.reset()" in edit                                             # typed passwords are cleared
+    assert "u.display_name" in js and "textContent" in js
+
+
 def test_dialog_has_the_name_panel_and_the_google_row(env, user_client):
     uc, csrf = user_client
     assert uc.put("/api/v1/account/profile", headers=csrf, json={"display_name": "<b>Norm</b>"}).status_code == 200

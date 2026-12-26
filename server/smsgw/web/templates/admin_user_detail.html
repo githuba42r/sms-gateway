@@ -18,11 +18,61 @@
 <dl id="u-facts" class="facts"></dl>
 <div class="actions" id="u-actions"></div>
 </section>
+{% if not account or account.id != account_id %}
+{# Administrator edits of this account (smsgw/useredits.py; any account but your own). static/admin_user_detail.js wires it from
+   accountmodel.js; every confirmation is in-page (no browser dialog boxes). Passwords are never shown. #}
+<section class="card" id="edit-details" aria-labelledby="ue-title">
+<h2 id="ue-title">Edit details</h2>
+<p class="muted" id="ue-caption">Save the form with the <strong>save</strong> button. <strong>key</strong> sets a new password, <strong>shield</strong> turns two-factor authentication off, <strong>unlink</strong> removes a Google account. Every change is logged (which fields, never the values) and the account's verified address is told. A new email address gets a verification link; the current address stays until it is confirmed.</p>
+<form id="ue-profile" autocomplete="off">
+  <label>Display name <input name="display_name" maxlength="100" autocomplete="off"></label>
+  <label>Username <input name="username" maxlength="150" autocomplete="off" required></label>
+  <label>Email address <input name="email" type="email" autocomplete="off"></label>
+  <p class="muted" id="ue-email-pending" role="status" hidden></p>
+  <p class="form-error" role="alert"></p>
+  <div class="actions" aria-describedby="ue-caption">
+    {{ icon_button("ue-profile-save", "save", "Save the display name, username and email address of this account", kind="primary", type="submit") }}
+    {{ icon_button("ue-open-password", "key", "Set a new password for this account") }}
+    {{ icon_button("ue-totp-reset-open", "shield-off", "Turn off two-factor authentication for this account", kind="danger", extra_attrs={"hidden": true}) }}
+  </div>
+</form>
+<form id="ue-password" autocomplete="off" hidden aria-labelledby="ue-password-title">
+  <h3 id="ue-password-title" tabindex="-1">Set a new password</h3>
+  <p class="muted">Every browser signed in to this account is signed out. Tell the person the new password yourself; it is not shown again.</p>
+  <label>New password (at least 8 characters) <input name="next" type="password" autocomplete="new-password" minlength="8" required></label>
+  <label>Confirm the new password <input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label>
+  <p class="form-error" role="alert"></p>
+  <div class="actions">
+    {{ icon_button("ue-password-save", "key", "Set this new password now", kind="primary", type="submit") }}
+    {{ icon_button("ue-password-cancel", "x", "Cancel, keep the current password") }}
+  </div>
+</form>
+<div class="reset-panel" id="ue-totp-reset-panel" role="group" aria-labelledby="ue-totp-reset-title" tabindex="-1" hidden>
+  <h3 id="ue-totp-reset-title">Turn off two-factor authentication?</h3>
+  <p>The account then signs in with its password alone until a new authenticator is set up, its recovery codes stop working and every browser signed in to it is signed out.</p>
+  <div class="actions">
+    {{ icon_button("ue-totp-reset-confirm", "shield-off", "Yes, turn off two-factor authentication for this account", kind="danger-solid", text="Turn off") }}
+    {{ icon_button("ue-totp-reset-cancel", "x", "Cancel, keep two-factor authentication on") }}
+  </div>
+</div>
+<h3>Google accounts</h3>
+<ul id="ue-google-list" class="plain" tabindex="-1"></ul>
+<p id="ue-google-none" class="muted" hidden>No Google account is linked.</p>
+<div class="reset-panel" id="ue-google-reset-panel" role="group" aria-labelledby="ue-google-reset-title" tabindex="-1" hidden>
+  <h3 id="ue-google-reset-title">Unlink this Google account?</h3>
+  <p><strong id="ue-google-reset-name">The Google account</strong> can then no longer be used to sign in to this account.</p>
+  <div class="actions">
+    {{ icon_button("ue-google-reset-confirm", "unlink", "Yes, unlink the Google account", kind="danger-solid", text="Unlink") }}
+    {{ icon_button("ue-google-reset-cancel", "x", "Cancel, keep the Google account linked") }}
+  </div>
+</div>
+</section>
+{% endif %}
 <section class="card"><h2>Devices</h2>
 <p class="muted">Metadata only. Message content, SIM numbers, webhooks and API keys are never shown to administrators.</p>
 <div class="scroll"><table id="devices"><thead><tr><th>Name</th><th>Status</th><th>Last heartbeat</th><th>App</th><th>Battery</th><th>SIMs</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div>
 <p id="devices-empty" class="muted" hidden>This user has no devices.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>{# accountmodel.js (window.SGAccount) comes with the account dialog from base.html #}
 <script src="{{ url_for('web.static', filename='admin_user_detail.js') }}"></script>{% endblock %}
