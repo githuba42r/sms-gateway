@@ -41,6 +41,20 @@ _NOTICES = {
                         "A Google account was unlinked from your account {name}. It can no longer be used to sign in."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
+    "username_changed": ("The username of your account was changed",
+                         "Your account is now called {name}: sign in with this username."),
+    # administrator edits of a user account (useredits.py): sent to the address verified BEFORE the change
+    "changed_by_admin": ("An administrator changed your account",
+                         "An administrator of this server changed the {fields} of your account {name}."),
+    "password_set_by_admin": ("An administrator set a new password for your account",
+                              "An administrator of this server set a new password for your account {name}, and every "
+                              "browser signed in to the account was signed out. Ask the administrator for the new password."),
+    "totp_reset_by_admin": ("Two-factor authentication was turned off by an administrator",
+                            "An administrator of this server turned off two-factor authentication for your account {name}, "
+                            "and every browser signed in to the account was signed out. Set up an authenticator again."),
+    "google_unlinked_by_admin": ("A Google account was unlinked from your account by an administrator",
+                                 "An administrator of this server unlinked a Google account from your account {name}. It can "
+                                 "no longer be used to sign in."),
 }
 _FOOTER = ("\n\nIf this was not you, sign in and review your account security, or contact the administrator "
            "of {url} immediately.\n")
@@ -68,7 +82,7 @@ class SecurityNotifier:
         if kind == "email_changed" and new and new.strip().lower() != (acct.email or "").strip().lower():
             to.append(new)                                 # the new address is told even if the old was unverified
         subject, body = notice
-        text = body.format(name=acct.username, new_email=new or "",
+        text = body.format(name=acct.username, new_email=new or "", fields=info.get("fields") or "details",
                                                     google_email=info.get("google_email") or "") + \
             _FOOTER.format(url=self._settings.public_url.rstrip("/"))
         for addr in to:

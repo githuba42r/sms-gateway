@@ -402,11 +402,10 @@ class AccountRepo(Protocol):
                google_link: Optional[GoogleLink] = None) -> Account: ...  # raises Conflict (username, Google uid, email)
     def by_email(self, email: str) -> Optional[Account]: ...  # case-insensitive
     def set_email(self, account_id: str, email: str, *, verified: bool) -> None: ...  # raises Conflict
-    # profile edit (own account dialog, administrator edits of a user) in ONE transaction; only the fields passed (not KEEP)
-    # change. ``email``: None clears it; a new address is stored UNVERIFIED (an unchanged one keeps its verified flag).
-    # Raises Conflict (username taken) or EmailTaken (nothing written). False when the account does not exist.
-    def update_profile(self, account_id: str, *, display_name: Any = KEEP, username: Any = KEEP,
-                       email: Any = KEEP) -> bool: ...
+    # profile edit (own account dialog, administrator edits) in ONE transaction; only the fields passed (not KEEP) change.
+    # Raises Conflict (username taken; nothing written). False when the account does not exist. (The email never changes
+    # here: a new address is always confirmed by its emailed link, AccountLifecycle.request_email_change.)
+    def update_profile(self, account_id: str, *, display_name: Any = KEEP, username: Any = KEEP) -> bool: ...
     def set_status_if(self, account_id: str, expected: str, new: str) -> bool: ...  # CAS
     def delete_if_status(self, account_id: str, status: str) -> bool: ...  # remove only while in that status
     # invited -> active in one transaction (CAS on status); sets the password and/or inserts the Google link (its

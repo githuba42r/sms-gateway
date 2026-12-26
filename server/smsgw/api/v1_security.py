@@ -1,10 +1,12 @@
-"""Session-only account security endpoints: TOTP enrolment, disable, recovery-code regeneration."""
+"""Session-only account security endpoints: TOTP enrolment, disable, recovery-code regeneration, password, email, profile."""
 from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request, session
 
+from ..db.repos import Conflict
 from ..identity import AccountService, verify_password
 from ..mail import normalise_email
+from ..notify import SecurityNotifier
 from ..ratelimit import rate_limit
 from ..twofactor import EnrolmentConflict
 from .admin import Services, abort_json, enforce_csrf, resolve_principal, revoke_sessions
@@ -12,9 +14,10 @@ from .admin import Services, abort_json, enforce_csrf, resolve_principal, revoke
 
 def make_security_blueprint(services: Services) -> Blueprint:
     bp = Blueprint("v1_security", __name__)
-    ANY_ACCOUNT = {"sessions_revoke"}               # also for Google-linked accounts
+    ANY_ACCOUNT = {"sessions_revoke", "profile_update"}      # also for Google-linked accounts
     tf = services.twofactor
     accounts = services.repos.accounts
+    notify = SecurityNotifier(services.mail, services.settings)
 
     @bp.before_request
     def _auth():
@@ -138,6 +141,48 @@ def make_security_blueprint(services: Services) -> Blueprint:
             return jsonify(recovery_codes=tf.regenerate_recovery_codes(_fresh()))
         except EnrolmentConflict:
             return jsonify(error="conflict", detail="recovery codes changed concurrently; nothing was replaced, retry"), 409
+
+    # ---- profile: display name and username ----
+    @bp.put("/api/v1/account/profile")
+    def profile_update():
+        """The own display name and/or username. A rename needs the current password when the account has one, plus a TOTP or
+        recovery code when two-factor is on (the shared login lockout); a Google-only account renames with its live session
+        alone. The audit entry names the changed fields only."""
+        b = _body()
+        rate_limit(services, f"profile:acct:{g.account.id}", 10, 300)
+        acct = _fresh()
+        kw = {}
+        try:
+            if "display_name" in b:
+                kw["display_name"] = AccountService.check_display_name(b["display_name"])
+            if "username" in b:
+                kw["username"] = AccountService.check_username(b["username"])
+        except ValueError as e:
+            return jsonify(error="invalid", detail=str(e)), 422
+        if not kw:
+            return jsonify(error="nothing_to_change", detail="send display_name and/or username"), 400
+        changed = [k for k in ("display_name", "username") if k in kw and kw[k] != getattr(acct, k)]
+        if "username" in changed and (acct.password_hash or acct.totp_enabled):
+            denied = (jsonify(error="invalid_credentials"), 403)
+            if not tf.reserve(acct):
+                return denied
+            pw = b.get("password")
+            if acct.password_hash and (not isinstance(pw, str) or not verify_password(pw, acct.password_hash)):
+                return denied
+            if acct.totp_enabled and not tf.check(acct.id, code=b.get("code"), recovery_code=b.get("recovery_code"),
+                                                  reserved=True).ok:
+                return denied
+            tf.clear_failures(acct.id)
+        if changed:
+            try:
+                accounts.update_profile(acct.id, **{k: kw[k] for k in changed})
+            except Conflict:
+                return jsonify(error="username_taken"), 409
+            services.audit.record(acct.id, "account.profile.update", "user", acct.id, "fields=" + ",".join(changed))
+            if "username" in changed:
+                notify("username_changed", _fresh())
+        a = _fresh()
+        return jsonify(ok=True, changed=changed, username=a.username, display_name=a.display_name)
 
     # ---- account email ----
     @bp.get("/api/v1/account/email")

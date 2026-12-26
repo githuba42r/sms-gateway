@@ -43,29 +43,13 @@ def test_update_profile_changes_only_the_fields_passed(repos, account):
     assert repos.accounts.update_profile(account.id) is True                  # nothing to change
 
 
-def test_update_profile_email_is_stored_unverified_and_can_be_cleared(repos, account):
-    repos.accounts.set_email(account.id, "alice@example.com", verified=True)
-    assert repos.accounts.update_profile(account.id, email=" Alice@Example.com ") is True
-    a = repos.accounts.get(account.id)
-    assert a.email == "Alice@Example.com" and a.email_verified is True        # the same address keeps its verified flag
-    assert repos.accounts.update_profile(account.id, email="new@example.com") is True
-    a = repos.accounts.get(account.id)
-    assert (a.email, a.email_norm, a.email_verified) == ("new@example.com", "new@example.com", False)
-    assert repos.accounts.update_profile(account.id, email=None) is True
-    a = repos.accounts.get(account.id)
-    assert (a.email, a.email_norm, a.email_verified) == (None, None, False)
-
-
 def test_update_profile_conflicts_write_nothing(repos, account):
-    bob = repos.accounts.create("bob", status="active", now=1, email="bob@example.com")
+    repos.accounts.create("bob", status="active", now=1)
     with pytest.raises(Conflict) as e:
         repos.accounts.update_profile(account.id, username="bob", display_name="Changed")
     assert not isinstance(e.value, EmailTaken)
-    with pytest.raises(EmailTaken):
-        repos.accounts.update_profile(account.id, email="BOB@example.com", display_name="Changed")
     a = repos.accounts.get(account.id)
-    assert (a.username, a.display_name, a.email) == ("alice", None, None)
-    assert repos.accounts.get(bob.id).email == "bob@example.com"
+    assert (a.username, a.display_name) == ("alice", None)
 
 
 @pytest.mark.parametrize("raw,want", [(None, None), ("", None), ("   ", None), ("  Ann  ", "Ann"), ("x" * 100, "x" * 100),

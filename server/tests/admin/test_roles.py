@@ -53,7 +53,7 @@ ROUTES = {
     ("GET", "/api/v1/account/email"): "shared", ("POST", "/api/v1/account/email"): "shared",
     ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
     ("GET", "/api/v1/account/google"): "shared", ("POST", "/api/v1/account/google"): "shared",
-    ("DELETE", "/api/v1/account/google/<link_id>"): "shared",
+    ("DELETE", "/api/v1/account/google/<link_id>"): "shared", ("PUT", "/api/v1/account/profile"): "shared",
     # ---- admin ----
     ("GET", "/admin"): "admin", ("GET", "/admin/users"): "admin", ("GET", "/admin/users/<account_id>"): "admin",
     ("GET", "/admin/accounts"): "admin", ("GET", "/admin/settings"): "admin", ("GET", "/admin/fcm"): "admin",
@@ -69,6 +69,10 @@ ROUTES = {
     ("POST", "/api/v1/admin/users/<account_id>/disable-totp"): "admin",
     ("POST", "/api/v1/admin/users/<account_id>/resend-invite"): "admin",
     ("DELETE", "/api/v1/admin/users/<account_id>/invite"): "admin",
+    # edits of another account (smsgw/useredits.py)
+    ("PUT", "/api/v1/admin/users/<account_id>/profile"): "admin", ("POST", "/api/v1/admin/users/<account_id>/password"): "admin",
+    ("DELETE", "/api/v1/admin/users/<account_id>/totp"): "admin", ("GET", "/api/v1/admin/users/<account_id>/google"): "admin",
+    ("DELETE", "/api/v1/admin/users/<account_id>/google/<link_id>"): "admin",
     ("POST", "/api/v1/admin/devices/<device_id>/block"): "admin",
     ("POST", "/api/v1/admin/devices/<device_id>/unblock"): "admin",
     ("DELETE", "/api/v1/admin/devices/<device_id>"): "admin",

@@ -79,37 +79,24 @@ class SqlAccountRepo(Base):
         except Conflict:
             raise EmailTaken("email") from None
 
-    def update_profile(self, account_id, *, display_name=KEEP, username=KEEP, email=KEEP) -> bool:
-        """The current email is read in the same transaction (MySQL evaluates SET assignments left to right, so a CASE on the
-        old email_norm in the UPDATE itself is not portable)."""
+    def update_profile(self, account_id, *, display_name=KEEP, username=KEEP) -> bool:
         t = s.accounts
         vals: dict = {}
         if display_name is not KEEP:
             vals["display_name"] = display_name
         if username is not KEEP:
             vals["username"] = username
-        norm = email.strip().lower() if isinstance(email, str) else None
         try:
             with self.engine.begin() as c:
-                row = c.execute(select(t.c.email_norm).where(t.c.id == account_id)).first()
-                if row is None:
+                if c.execute(select(t.c.id).where(t.c.id == account_id)).first() is None:
                     return False
-                if email is None:
-                    vals.update(email=None, email_norm=None, email_verified=False)
-                elif norm is not None and norm != row[0]:
-                    vals.update(email=email.strip(), email_norm=norm, email_verified=False)
-                elif norm is not None:
-                    vals["email"] = email.strip()                  # same address (maybe other case): verified flag stays
                 if vals:
                     c.execute(update(t).where(t.c.id == account_id).values(**vals))
         except IntegrityError as e:
-            with self.engine.connect() as c:
-                if "username" in vals and c.execute(select(t.c.id).where(
-                        t.c.username == username, t.c.id != account_id)).first() is not None:
-                    raise Conflict("username") from e
-                if norm is not None and c.execute(select(t.c.id).where(
-                        t.c.email_norm == norm, t.c.id != account_id)).first() is not None:
-                    raise EmailTaken("email") from None
+            if "username" in vals:
+                with self.engine.connect() as c:
+                    if c.execute(select(t.c.id).where(t.c.username == username, t.c.id != account_id)).first() is not None:
+                        raise Conflict("username") from e
             raise
         return True
 
