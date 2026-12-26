@@ -24,3 +24,13 @@ body.options{width:auto;max-width:420px}
 #adv{margin:0 0 8px} #adv summary{cursor:pointer;color:var(--mut)} #adv label{display:block;margin-top:6px} #adv select{width:100%}
 
 #ext-version{color:var(--mut);font-size:.75em;margin-left:auto;padding:0 6px;align-self:center}
+
+/* Pictures (MMS): the Attach / Paste icon buttons, thumbnails with a remove button each, the size/count summary, the drop outline */
+.pic-tools{display:flex;gap:6px;align-items:center;margin:-2px 0 8px} button.icon{padding:2px 7px;line-height:1.2}
+.pic-sum{color:var(--mut);font-size:.85em;flex:1;min-width:0} .pic-sum.over{color:var(--err)} #reply-summary{display:block;margin-top:6px}
+.pics{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px} .pics[hidden]{display:none}
+.pics li{position:relative;width:56px;height:56px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--in);display:flex;align-items:center;justify-content:center}
+.pics li img{width:100%;height:100%;object-fit:cover} .pics li[aria-busy="true"]{opacity:.6}
+.pics .pic-rm{position:absolute;top:1px;right:1px;padding:0 5px;line-height:1.2;border-radius:10px;background:var(--bg);font-size:.9em}
+#view-send.dropping,#view-thread.dropping{outline:2px dashed var(--acc);outline-offset:-4px}
+.reply input{flex:1;min-width:0} input[type=file]{display:none}
