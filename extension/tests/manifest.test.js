@@ -94,7 +94,8 @@ test("no page has a token input or a manual API token option (popup, options, si
       assert.ok(!/token|bearer|smsgw_/i.test(m[0]), page + ": " + m[0]);
       assert.ok(!/type="password"/.test(m[0]), page + ": " + m[0]);
     }
-    assert.ok(!/API token|use-token|paste/i.test(h), page + " offers a manual API token");
+    // "Paste picture from clipboard" (roadmap E1) is fine; pasting a token is not
+    assert.ok(!/API token|use-token|paste (?:an? |your )?(?:API |access )?token/i.test(h), page + " offers a manual API token");
   }
   const o = fs.readFileSync(path.join(root, "src", "options.html"), "utf8");
   assert.ok(!/<input\b/.test(o), "no server or token field in options");

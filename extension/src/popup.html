@@ -23,6 +23,13 @@
   <label>To <input id="to" type="text" inputmode="tel" autocomplete="off" placeholder="Name or +61412345678" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"></label>
   <ul id="suggest" role="listbox" hidden></ul>
   <label>Message <textarea id="text" rows="5" maxlength="1600"></textarea></label>
+  <div class="pic-tools">
+    <button id="attach" type="button" class="icon" aria-label="Attach picture" title="Attach picture">&#128206;</button>
+    <button id="paste-pic" type="button" class="icon" aria-label="Paste picture from clipboard" title="Paste picture from clipboard">&#128203;</button>
+    <input id="pic-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden tabindex="-1">
+    <small id="pics-summary" class="pic-sum" aria-live="polite"></small>
+  </div>
+  <ul id="pics" class="pics" aria-label="Pictures" hidden></ul>
   <details id="adv" hidden>
     <summary>Advanced</summary>
     <label id="dev-row" hidden>Device <select id="dev"></select></label>
@@ -36,7 +43,13 @@
     <button id="open-thread" aria-label="Open in the web app" title="Open in the web app">&#8599;</button></div>
   <button id="load-earlier" hidden aria-label="Load earlier messages" title="Load earlier messages">Load earlier</button>
   <ol id="msgs"></ol>
-  <div class="reply"><input id="reply" aria-label="Reply" placeholder="Reply"><button id="reply-send" class="primary" aria-label="Send reply" title="Send reply">Send</button></div>
+  <ul id="reply-pics" class="pics" aria-label="Pictures" hidden></ul>
+  <small id="reply-summary" class="pic-sum" aria-live="polite"></small>
+  <div class="reply"><input id="reply" aria-label="Reply" placeholder="Reply">
+    <button id="reply-attach" type="button" class="icon" aria-label="Attach picture" title="Attach picture">&#128206;</button>
+    <button id="reply-paste" type="button" class="icon" aria-label="Paste picture from clipboard" title="Paste picture from clipboard">&#128203;</button>
+    <input id="reply-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden tabindex="-1">
+    <button id="reply-send" class="primary" aria-label="Send reply" title="Send reply">Send</button></div>
 </section>
-<script src="sanitize.js"></script><script src="oauth.js"></script><script src="keystore.js"></script><script src="contactcache.js"></script><script src="phoneoauth.js"></script><script src="client.js"></script><script src="live.js"></script><script src="names.js"></script><script src="sendmodel.js"></script><script src="popup.js"></script>
+<script src="sanitize.js"></script><script src="oauth.js"></script><script src="keystore.js"></script><script src="contactcache.js"></script><script src="phoneoauth.js"></script><script src="client.js"></script><script src="live.js"></script><script src="names.js"></script><script src="sendmodel.js"></script><script src="pictures.js"></script><script src="popup.js"></script>
 </body></html>

@@ -1222,7 +1222,8 @@ call exactly:
 
 | Method + route | Why |
 |---|---|
-| `POST /api/v1/messages` | send an SMS, **text only** (a body with `attachments` is refused) |
+| `POST /api/v1/messages` | send an SMS, or an MMS of text + `attachments` (staged ids of the account; a body with a `subject` is refused) |
+| `POST /api/v1/attachments` | stage one picture for an MMS (raw body; `?thumb_of=` is refused) |
 | `GET /api/v1/messages`, `GET /api/v1/messages/{job_id}` | read a conversation, check a job |
 | `GET /api/v1/conversations` | the messages list |
 | `GET /api/v1/contacts` (with `q`, `cursor`, `limit`) | read-only: names for numbers, recipient suggestions |
@@ -1236,6 +1237,15 @@ Everything else (every other `/api/v1` route, the web pages, `/oauth/*`, `/healt
 `Origin` is not refused. That check is defence in depth, not a security boundary (a non-browser client sets or omits any header):
 the key binding is what stops a copied token. `server/tests/oauth/test_extension_allowlist.py` walks every registered `/api/v1`
 route and method and fails unless the allowed set is exactly this table.
+
+**Pictures (MMS) from the extension.** `POST /api/v1/attachments` with an extension token is the [upload](#post-apiv1attachments)
+of a session or API token with the key proof over the **raw bytes** (`sha256hex` of the body as sent). The body cap is the same
+`MMS_MAX_ATTACHMENT_BYTES` (checked from `Content-Length` before the proof reads the body, `413 payload_too_large`), not the
+app-wide 1 MiB. `POST /api/v1/messages` with `attachments` then follows every [MMS rule](#mms-picture-messages) unchanged
+(`403 mms_disabled`, `409 device_lacks_mms`, `422 unknown_attachment` for another account's, expired or already-sent ids,
+`too_many_attachments`, `mms_too_large`, the hourly MMS limit). The extension stays text + pictures only: a `subject`, a
+`thumb_of` upload and every other attachment route (`DELETE`/`GET /api/v1/attachments/{id}`) answer
+`403 extension_token_route_not_allowed`. Tests: `server/tests/oauth/test_extension_attachments.py`.
 
 ## Device protocol
 
@@ -1467,7 +1477,8 @@ upload still uses them. A scheduler sweep every 10 minutes deletes expired uploa
 
 ### `POST /api/v1/attachments`
 
-Stage one file for an MMS. **session or token** (scope `send`; a session needs `X-CSRF-Token`). Rate limit 30 per minute per
+Stage one file for an MMS. **session or token** (scope `send`; a session needs `X-CSRF-Token`; an
+[extension token](#extension-token-allow-list) too, with the key proof over the raw bytes and without `thumb_of`). Rate limit 30 per minute per
 account. Body: the raw file bytes; headers `Content-Type` (the file's type) and optional `X-Filename` (percent-encoded UTF-8,
 at most 255 characters kept). Optional query `?thumb_of=<staged id>` uploads a browser-made thumbnail (`image/jpeg`, at most 64 KiB)
 for one of your staged uploads. The body cap (`MMS_MAX_ATTACHMENT_BYTES`) is checked from `Content-Length` before anything is

@@ -130,7 +130,8 @@ def _bearer() -> Optional[str]:
 # (method, url rule) pairs are reachable with a token of kind ``extension``; everything else is 403
 # extension_token_route_not_allowed. tests/oauth/test_extension_allowlist.py walks every registered route against this set.
 EXTENSION_ROUTES = frozenset({
-    ("POST", "/api/v1/messages"),               # send an SMS, text only (a body with attachments is refused)
+    ("POST", "/api/v1/messages"),               # send an SMS, or an MMS of text + staged attachments (no subject)
+    ("POST", "/api/v1/attachments"),            # stage one picture for an MMS (raw body; no ?thumb_of=)
     ("GET", "/api/v1/messages"),
     ("GET", "/api/v1/messages/<job_id>"),
     ("GET", "/api/v1/conversations"),
@@ -167,6 +168,7 @@ def admit_token(services: Services, tok) -> None:
     if tok.kind == "extension" and not tok.bound_key:
         abort_json(401, "authentication required")        # every extension token is key-bound; nothing else authenticates
     if tok.bound_key:
+        _raise_upload_cap(services)
         err = services.key_proof.check(tok.bound_key, request.headers, request.method, request_paths(request),
                                        request.get_data(), services.now(), tok.id)
         if err is not None:
@@ -181,9 +183,28 @@ def admit_token(services: Services, tok) -> None:
             abort_json(403, "extension_token_route_not_allowed")
         if rule == "/api/v1/messages" and method == "POST":
             b = request.get_json(silent=True)
-            if isinstance(b, dict) and b.get("attachments"):
+            if isinstance(b, dict) and b.get("subject"):              # text + attachments only
                 abort_json(403, "extension_token_route_not_allowed")
+        if rule == UPLOAD_ROUTE and "thumb_of" in request.args:       # one picture per upload, no browser-made thumbnails
+            abort_json(403, "extension_token_route_not_allowed")
     g._tok_admitted = tok.id
+
+
+UPLOAD_ROUTE = "/api/v1/attachments"
+
+
+def _raise_upload_cap(services: Services) -> None:
+    """The key proof hashes the raw body, so a key-bound token's upload is read here, before the MMS blueprint's own body cap
+    runs: apply that cap (MMS_MAX_ATTACHMENT_BYTES instead of the app-wide 1 MiB) the same way, from Content-Length before a
+    byte is read and while a chunked body streams, answering the same 413 payload_too_large."""
+    if request.method != "POST" or request.path != UPLOAD_ROUTE:
+        return
+    cap = services.settings.mms_max_attachment_bytes
+    if request.content_length is not None and request.content_length > cap:
+        abort_json(413, "payload_too_large", detail=f"max {cap} bytes")
+    request.max_content_length = cap + 1
+    if request.content_length is None and len(request.get_data()) > cap:
+        abort_json(413, "payload_too_large", detail=f"max {cap} bytes")
 
 
 def token_gate(services: Services) -> None:

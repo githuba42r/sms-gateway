@@ -130,3 +130,36 @@ test("sign out while offline still forgets the token and the key, and keeps the 
   assert.deepStrictEqual(local, { server: S });
   assert.strictEqual(await KS.get(k.thumbprint), null);
 });
+
+test("uploadPicture: the raw bytes with their type, the proof over sha256 of exactly those bytes (roadmap E1)", async () => {
+  const k = await boundCfg();
+  const seen = scriptFetch([[201, { id: "a1", content_type: "image/jpeg", size: 6, expires_ts: 1 }], [201, { id: "a2" }]]);
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x80, 0xfe]);
+  const r = await C.uploadPicture(new Blob([bytes], { type: "image/jpeg" }), "image/jpeg", "Strand photo é.jpg");
+  assert.strictEqual(r.id, "a1");
+  await C.uploadPicture(bytes, "image/png");
+  const [a, b] = seen, h = a.init.headers;
+  assert.strictEqual(a.url, S + "/api/v1/attachments");
+  assert.strictEqual(a.init.method, "POST");
+  assert.strictEqual(h["Content-Type"], "image/jpeg");
+  assert.strictEqual(h["X-Filename"], "Strand%20photo%20%C3%A9.jpg");
+  assert.strictEqual(h.Authorization, "Bearer smsgw_b");
+  assert.deepStrictEqual(Array.from(a.init.body), Array.from(bytes), "the body is the bytes, not JSON or base64");
+  assert.strictEqual(a.init.credentials, "omit");
+  assert.ok(await verifyProof(k.publicRaw, "POST", "/api/v1/attachments", Buffer.from(bytes), hdr(h)), "proof over the raw bytes");
+  assert.ok(!(await verifyProof(k.publicRaw, "POST", "/api/v1/attachments", "", hdr(h))));
+  assert.strictEqual(b.init.headers["Content-Type"], "image/png");
+  assert.ok(!("X-Filename" in b.init.headers));
+});
+
+test("an MMS send: attachments in the JSON body, the proof over it; refusals keep code and detail", async () => {
+  const k = await boundCfg();
+  const seen = scriptFetch([[202, { jobs: [{ id: "j1" }] }], [422, { error: "mms_too_large", detail: "307200" }], [413, { error: "payload_too_large", detail: "max 2097152 bytes" }]]);
+  await C.send("+61412345678", "", { attachments: ["a1", "a2"] });
+  const s = seen[0];
+  assert.deepStrictEqual(JSON.parse(s.init.body), { to: "+61412345678", text: "", attachments: ["a1", "a2"] });
+  assert.ok(await verifyProof(k.publicRaw, "POST", "/api/v1/messages", s.init.body, hdr(s.init.headers)));
+  await assert.rejects(C.send("+61412345678", "", { attachments: ["a1"] }), (e) => e.kind === "api" && e.code === "mms_too_large" && e.detail === "307200");
+  await assert.rejects(C.uploadPicture(new Uint8Array([1]), "image/jpeg"), (e) => e.status === 413 && e.code === "payload_too_large");
+  assert.strictEqual(local.token, "smsgw_b", "a refusal keeps the token");
+});

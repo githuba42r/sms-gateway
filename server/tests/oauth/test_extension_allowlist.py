@@ -1,4 +1,4 @@
-"""Spec §6.3 (+ §8.2: GET /api/v1/events): an extension token reaches exactly the allow-listed (method, route) pairs. Walks EVERY registered /api/v1 route and
+"""Spec §6.3 (+ §8.2: GET /api/v1/events, roadmap E1: POST /api/v1/attachments): an extension token reaches exactly the allow-listed (method, route) pairs. Walks EVERY registered /api/v1 route and
 method with a valid, freshly signed extension token: a new route is denied until it is added to EXTENSION_ROUTES on purpose."""
 import re
 
@@ -7,7 +7,7 @@ from smsgw.api.admin import EXTENSION_ROUTES
 DENIED = {"error": "extension_token_route_not_allowed"}
 EXPECTED = {("POST", "/api/v1/messages"), ("GET", "/api/v1/messages"), ("GET", "/api/v1/messages/<job_id>"),
             ("GET", "/api/v1/conversations"), ("GET", "/api/v1/contacts"), ("GET", "/api/v1/devices"),
-            ("DELETE", "/api/v1/tokens/current"), ("GET", "/api/v1/events")}
+            ("DELETE", "/api/v1/tokens/current"), ("GET", "/api/v1/events"), ("POST", "/api/v1/attachments")}
 
 
 def test_the_allow_list_is_exactly_the_spec_table():
@@ -49,7 +49,9 @@ def test_allowed_routes_work_and_contacts_stay_read_only(w, ext):
     assert r.status_code == 202
     assert ext.call("GET", "/api/v1/messages/" + r.json["jobs"][0]["id"]).status_code == 200
     r = ext.call("POST", "/api/v1/messages", {"to": "+61412345678", "text": "", "attachments": ["a" * 32]})
-    assert r.status_code == 403 and r.json == DENIED                      # text only
+    assert r.status_code == 409 and r.json["error"] == "device_lacks_mms"     # MMS: the normal checks (test_extension_attachments.py)
+    r = ext.call("POST", "/api/v1/messages", {"to": "+61412345678", "text": "x", "subject": "s", "attachments": ["a" * 32]})
+    assert r.status_code == 403 and r.json == DENIED                      # text + attachments only: no subject
     r = ext.call("GET", "/api/v1/events", buffered=False)              # §8.2: allowed, filtered (test_extension_events.py)
     assert r.status_code == 200 and r.mimetype == "text/event-stream"
     r.close()

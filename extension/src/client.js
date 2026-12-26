@@ -63,21 +63,27 @@
   }
 
   // One signed request with the given config (the stored one, or a previous one being revoked) -> the Response. opts: {headers,
-  // signal, cache}. Error kinds: setup | network | auth (plain 401) | rebind (key_proof_required/invalid, or the key is gone) |
-  // clock (key_proof_skew) | keystore | api.
+  // signal, cache, raw}. raw: {bytes: Uint8Array, type} sends those bytes as the body (a picture upload) and the proof covers
+  // sha256 of exactly them. Error kinds: setup | network | auth (plain 401) | rebind (key_proof_required/invalid, or the key is
+  // gone) | clock (key_proof_skew) | keystore | api.
   async function request(cfg, method, path, body, opts) {
     opts = opts || {};
     if (!signedIn(cfg)) { throw { kind: "setup", message: "Sign in first." }; }
     var bad = serverProblem(cfg.server);
     if (bad) { throw { kind: "setup", message: bad }; }
-    var bodyStr = body ? JSON.stringify(body) : undefined;
-    var headers = Object.assign({ Authorization: "Bearer " + cfg.token }, body ? { "Content-Type": "application/json" } : {}, opts.headers || {});
-    try { Object.assign(headers, await proofFor(KS.signer(cfg.thumbprint), cfg.server, method, path, bodyStr)); }
+    var raw = opts.raw || null;
+    var bodyStr = raw ? undefined : body ? JSON.stringify(body) : undefined;
+    var type = raw ? { "Content-Type": raw.type } : body ? { "Content-Type": "application/json" } : {};
+    var headers = Object.assign({ Authorization: "Bearer " + cfg.token }, type, opts.headers || {});
+    try {
+      Object.assign(headers, raw ? await O.proofHeaders(method, O.wirePath(cfg.server, path), raw.bytes, KS.signer(cfg.thumbprint), Date.now())
+                                 : await proofFor(KS.signer(cfg.thumbprint), cfg.server, method, path, bodyStr));
+    }
     catch (e) {
       if (e && e.code === "key_missing") { throw { kind: "rebind", status: 0, code: "key_missing", message: MSG_REBIND }; }
       throw { kind: "keystore", status: 0, code: "keystore", message: "This browser could not use its key for the extension. Try again." };
     }
-    var init = { method: method, headers: headers, body: bodyStr, credentials: "omit" };
+    var init = { method: method, headers: headers, body: raw ? raw.bytes : bodyStr, credentials: "omit" };
     if (opts.signal) { init.signal = opts.signal; }
     if (opts.cache) { init.cache = opts.cache; }
     try { return await fetch(cfg.server + path, init); }
@@ -88,7 +94,7 @@
   }
   function refused(res, data) {
     var code = (data && data.error) || String(res.status);
-    return { kind: authKind(res.status, code), status: res.status, code: code, message: describe(res.status, code, data) };
+    return { kind: authKind(res.status, code), status: res.status, code: code, detail: (data && data.detail) || "", message: describe(res.status, code, data) };
   }
   // opts.full: resolve {status, etag, data} and let a 304 through (conditional GET); otherwise the parsed JSON body.
   async function callWith(cfg, method, path, body, opts) {
@@ -340,7 +346,15 @@
 
     messagesPath: messagesPath, inflight: inflight, describe: describe, call: call,
     normaliseServer: normaliseServer, serverProblem: serverProblem, load: load, save: save,
+    // opts: the Advanced choices (device_id, sim) and, for an MMS, attachments: [staged ids] (pictures.sendBody builds it).
     send: function (to, text, opts) { return call("POST", "/api/v1/messages", Object.assign({ to: to, text: text }, opts || {})); },
+    // Stage one picture (docs/api.md POST /api/v1/attachments): the raw bytes with their type, the key proof over those bytes.
+    // data: a Blob or a Uint8Array. -> {id, content_type, size, expires_ts}.
+    uploadPicture: async function (data, type, name) {
+      var bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
+      var h = name ? { "X-Filename": encodeURIComponent(String(name).slice(0, 255)) } : {};
+      return call("POST", "/api/v1/attachments", undefined, { raw: { bytes: bytes, type: type }, headers: h, cache: "no-store" });
+    },
     devices: function () { return call("GET", "/api/v1/devices"); },
     conversations: function () { return call("GET", "/api/v1/conversations"); },
     messages: function (number, limit, after) { return call("GET", messagesPath(number, limit, after)); },

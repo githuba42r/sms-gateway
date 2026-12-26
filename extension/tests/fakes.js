@@ -105,4 +105,44 @@ async function verifyProof(publicRawB64, method, pathWithQuery, body, headers) {
   return crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, sig, enc(msg));
 }
 
-module.exports = { fakeIndexedDB, fakeStorage, scriptFetch, streamFrom, b64urlDecode, sha256hex, verifyProof, enc };
+// A tiny fake DOM for the popup tests: every element of the page with an id (parsed from the HTML), created elements, text
+// content, attributes, listeners (fire(type, event) runs addEventListener handlers and on<type>), click(), a classList and the
+// document's own listeners (paste). Enough for popup.js; not a browser.
+function fakeDocument(html) {
+  const doc = { activeElement: null, byId: {}, listeners: {} };
+  function el(tag, id) {
+    const cls = new Set();
+    const e = { tagName: tag, id: id || "", hidden: false, value: "", disabled: false, children: [], attrs: {}, dataset: {}, className: "", listeners: {},
+      scrollTop: 0, scrollHeight: 0, _text: "", files: [],
+      classList: { toggle(c, on) { if (on === undefined ? !cls.has(c) : on) { cls.add(c); } else { cls.delete(c); } }, add(c) { cls.add(c); }, remove(c) { cls.delete(c); }, contains(c) { return cls.has(c); } },
+      setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      append(...c) { this.children.push(...c.flatMap((x) => (x && x.frag ? x.children : [x]))); },
+      prepend(...c) { this.children.unshift(...c.flatMap((x) => (x && x.frag ? x.children : [x]))); },
+      addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+      fire(t, ev) { ev = ev || {}; ev.preventDefault = ev.preventDefault || (() => { ev.defaultPrevented = true; }); ev.target = ev.target || this;
+        (this.listeners[t] || []).forEach((f) => f(ev)); if (typeof this["on" + t] === "function") { this["on" + t](ev); } return ev; },
+      click() { return this.fire("click"); },
+      contains(x) { return x === this || this.children.some((c) => c && typeof c.contains === "function" && c.contains(x)); },
+      focus() { doc.activeElement = this; }, blur() {}
+    };
+    Object.defineProperty(e, "textContent", {
+      get() { return typeof this._text === "string" ? this._text + this.children.map((c) => (typeof c === "string" ? c : c.textContent)).join("") : ""; },
+      set(v) { this._text = String(v); this.children = []; }
+    });
+    return e;
+  }
+  for (const m of html.matchAll(/<(\w+)\b([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
+    const e = el(m[1], m[3]);
+    e.hidden = /\bhidden\b/.test(m[2] + m[4]);
+    doc.byId[m[3]] = e;
+  }
+  doc.getElementById = (id) => doc.byId[id] || null;
+  doc.createElement = (t) => (doc.make && doc.make(t)) || el(t);
+  doc.createDocumentFragment = () => Object.assign(el("#fragment"), { frag: true });
+  doc.addEventListener = (t, f) => { (doc.listeners[t] = doc.listeners[t] || []).push(f); };
+  doc.fire = (t, ev) => { ev = ev || {}; ev.preventDefault = ev.preventDefault || (() => { ev.defaultPrevented = true; }); (doc.listeners[t] || []).forEach((f) => f(ev)); return ev; };
+  return doc;
+}
+
+module.exports = { fakeDocument, fakeIndexedDB, fakeStorage, scriptFetch, streamFrom, b64urlDecode, sha256hex, verifyProof, enc };

@@ -6,42 +6,13 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { fakeIndexedDB, fakeStorage } = require("./fakes.js");
+const { fakeIndexedDB, fakeStorage, fakeDocument } = require("./fakes.js");
 
 const SRC = path.join(__dirname, "..", "src");
 const S = "https://sms.example.com";
 const tick = (ms) => new Promise((ok) => setTimeout(ok, ms || 2));
 async function until(fn, what) { for (let i = 0; i < 500; i++) { if (fn()) { return; } await tick(2); } assert.fail("timed out: " + what); }
 
-function fakeDocument(html) {
-  const doc = { activeElement: null, byId: {} };
-  function el(tag, id) {
-    const e = { tagName: tag, id: id || "", hidden: false, value: "", disabled: false, children: [], attrs: {}, dataset: {}, className: "", listeners: {},
-      scrollTop: 0, scrollHeight: 0, _text: "",
-      classList: { toggle() {}, add() {}, remove() {} },
-      setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
-      removeAttribute(k) { delete this.attrs[k]; },
-      append(...c) { this.children.push(...c.flatMap((x) => (x && x.frag ? x.children : [x]))); },
-      prepend(...c) { this.children.unshift(...c.flatMap((x) => (x && x.frag ? x.children : [x]))); },
-      addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
-      focus() { doc.activeElement = this; }, blur() {}
-    };
-    Object.defineProperty(e, "textContent", {
-      get() { return typeof this._text === "string" ? this._text + this.children.map((c) => (typeof c === "string" ? c : c.textContent)).join("") : ""; },
-      set(v) { this._text = String(v); this.children = []; }
-    });
-    return e;
-  }
-  for (const m of html.matchAll(/<(\w+)\b([^>]*?)\bid="([^"]+)"([^>]*)>/g)) {
-    const e = el(m[1], m[3]);
-    e.hidden = /\bhidden\b/.test(m[2] + m[4]);
-    doc.byId[m[3]] = e;
-  }
-  doc.getElementById = (id) => doc.byId[id] || null;
-  doc.createElement = (t) => el(t);
-  doc.createDocumentFragment = () => Object.assign(el("#fragment"), { frag: true });
-  return doc;
-}
 const textOf = (e) => e.textContent;
 
 const BOOK1 = [{ id: "c1", name: "Alice Zebra", numbers: [{ number: "+61400111222", label: "mobile" }], notes: "n", device_id: "d1" }];
