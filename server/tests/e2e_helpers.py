@@ -36,6 +36,12 @@ class FakeHook:
         return self.result
 
 
+def google_link(uid, via="signup", ts=1):
+    """A Google link row for ``AccountRepo.create(..., google_link=...)`` (no email recorded)."""
+    from smsgw.db.repos import GoogleLink
+    return GoogleLink(id=hashlib.sha256(uid.encode()).hexdigest()[:32], account_id="", uid=uid, via=via, linked_ts=ts)
+
+
 def resolver(host, port, *a, **kw):
     import socket
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, port or 0))]

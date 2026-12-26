@@ -31,7 +31,7 @@ accounts = Table(
     "accounts", metadata,
     Column("id", _ID, primary_key=True),
     Column("username", String(150), nullable=False, unique=True),
-    Column("external_id", String(128), unique=True),  # Firebase uid
+    Column("external_id", String(128), unique=True),  # unused since 0024 (Google links live in google_links)
     Column("password_hash", String(255)),
     Column("role", String(16), nullable=False, server_default="user"),
     Column("status", String(16), nullable=False, server_default="pending"),
@@ -500,4 +500,18 @@ login_request_targets = Table(
     Column("mobile_enc", LargeBinary),
     Column("used", Boolean, nullable=False, server_default=false()),
     Index("ix_login_request_targets_device", "device_id"),
+)
+
+# Google account linking (0024): the Google (Firebase) accounts an account signs in with, at most 5 per account. ``uid`` is the
+# Firebase uid, unique server-wide (a Google account belongs to one account). ``email_enc``: the verified Google email at link
+# time (EnvelopeCrypto, aad = link id + b":google-email"). ``via``: invitation | signup | profile.
+google_links = Table(
+    "google_links", metadata,
+    Column("id", _ID, primary_key=True),
+    Column("account_id", _ID, ForeignKey("accounts.id", **_CASCADE), nullable=False, index=True),
+    Column("uid", String(128), nullable=False, unique=True),
+    Column("email_enc", LargeBinary),
+    Column("via", String(10), nullable=False),
+    Column("linked_ts", BigInteger, nullable=False),
+    Column("last_used_ts", BigInteger),
 )

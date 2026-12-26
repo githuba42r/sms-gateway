@@ -20,7 +20,7 @@ class AdminError(Exception):
 
 
 def account_type(a: Account) -> str:
-    return "cloud" if a.external_id else "local"
+    return "cloud" if a.google_linked else "local"
 
 
 class UserActions:
@@ -105,9 +105,10 @@ class UserActions:
 
 
 class AdminOps(UserActions):
-    def __init__(self, repos, devsvc: DeviceService, mail, fcm, auth, now, audit=None):
+    def __init__(self, repos, devsvc: DeviceService, mail, fcm, auth, now, audit=None, links=None):
         super().__init__(repos, mail, audit)
         self._dev, self._fcm, self._auth, self._now = devsvc, fcm, auth, now
+        self._links = links            # googlelinks.GoogleLinks: the user detail lists the linked Google accounts
 
     # ---- views ----
     def _stats(self, accts: list[Account]) -> dict[str, tuple[int, Optional[int]]]:
@@ -156,7 +157,10 @@ class AdminOps(UserActions):
             return None
         devs = self._r.devices.list_for_account(a.id)
         stats = {a.id: (len(devs), max((d.last_heartbeat_ts for d in devs if d.last_heartbeat_ts), default=None))}
-        return {"user": self.user(a, stats), "devices": [self.device_view(d) for d in devs]}
+        out = {"user": self.user(a, stats), "devices": [self.device_view(d) for d in devs]}
+        if self._links is not None:
+            out["google_accounts"] = self._links.list(a.id)     # email, via, linked / last used (owner ruling 2026-12-26)
+        return out
 
     def overview(self) -> dict:
         accts = self._r.accounts.list_all()

@@ -2,7 +2,7 @@ import io
 
 import pytest
 
-from e2e_helpers import make_app, make_settings
+from e2e_helpers import google_link, make_app, make_settings
 from jobs.conftest import Clock
 from smsgw import cli
 from smsgw.identity import verify_password
@@ -59,7 +59,7 @@ def test_cli_reset_password_prompts_twice_and_checks_match_and_policy(world):
 
 def test_cli_reset_unknown_or_firebase_account_exit_nonzero(world):
     repos, env = world
-    repos.accounts.create("firebase:u1", status="active", external_id="u1")
+    repos.accounts.create("firebase:u1", status="active", google_link=google_link("u1"))
     for who in ("nobody", "firebase:u1"):
         code, out, err = run(env, "admin", "reset-password", who, "--stdin", stdin=NEW + "\n")
         assert code == 1 and err and NEW not in out + err, who

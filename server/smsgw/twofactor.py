@@ -67,7 +67,7 @@ class TwoFactorService:
         password-less (Google-only) or Firebase-created accounts are not local: Google handles their 2FA."""
         if acct.username.lower().startswith("firebase:"):
             return False
-        return acct.external_id is None or acct.password_hash is not None
+        return not acct.google_linked or acct.password_hash is not None
 
     # ---- encryption ----
     @staticmethod

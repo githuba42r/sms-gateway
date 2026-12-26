@@ -10,6 +10,7 @@ from sqlalchemy import delete, exists, false, func, insert, or_, select, update
 from . import schema as s
 from .repos import Account, AuditEntry, Conflict, Device, EmailTaken, NumberConflict, PairingSpent, Sim
 from .sql_common import Base, new_id, now_s, to_entity, to_values
+from .sql_google import insert_link
 from .sql_numbers import check_exclusive, ensure_number_lock, holders_by_bidx, take_number_lock
 
 
@@ -18,43 +19,55 @@ class _Rollback(Exception):
 
 
 class SqlAccountRepo(Base):
-    def create(self, username, *, role="user", status="pending", external_id=None,
-               password_hash=None, now=None, email=None, email_verified=False) -> Account:
+    def create(self, username, *, role="user", status="pending", password_hash=None, now=None, email=None,
+               email_verified=False, google_link=None) -> Account:
+        """``google_link`` (its account_id is set here) is inserted in the same transaction: Conflict, nothing written, when the
+        username, the email or the Google uid is taken."""
         norm = email.strip().lower() if email else None
         created = now if now is not None else now_s()
-        a = Account(id=new_id(), username=username, role=role, status=status,
-                    external_id=external_id, password_hash=password_hash,
+        a = Account(id=new_id(), username=username, role=role, status=status, password_hash=password_hash,
                     created_ts=created, activated_ts=created if status == "active" else None,
                     email=email.strip() if email else None, email_norm=norm,
-                    email_verified=bool(email_verified))
+                    email_verified=bool(email_verified), google_link_count=1 if google_link is not None else 0)
         t = s.accounts
         clash = t.c.username == username
-        if external_id is not None:
-            clash = clash | (t.c.external_id == external_id)
         if norm is not None:
             clash = clash | (t.c.email_norm == norm)
         try:
-            self._insert(insert(t).values(**to_values(a, t)), select(t.c.id).where(clash))
-        except Conflict:
-            # tell an email clash apart (callers answer it generically) unless the username/uid clashed too
-            if norm is not None and self._one(Account, select(t).where(t.c.email_norm == norm)) is not None \
-                    and self._one(Account, select(t).where(t.c.username == username)) is None \
-                    and (external_id is None or self.by_external_id(external_id) is None):
+            with self.engine.begin() as c:
+                c.execute(insert(t).values(**to_values(a, t)))
+                if google_link is not None:
+                    insert_link(c, dataclasses.replace(google_link, account_id=a.id))
+        except IntegrityError as e:
+            with self.engine.connect() as c:
+                if c.execute(select(t.c.id).where(clash)).first() is None:
+                    raise
+            # tell an email clash apart (callers answer it generically) unless the username clashed too
+            if norm is not None and self._one(Account, self._q().where(t.c.username == username)) is None:
                 raise EmailTaken("email") from None
-            raise
+            raise Conflict(str(e.orig)) from e
         return a
 
+    @staticmethod
+    def _q():
+        """SELECT of the account columns plus the number of linked Google accounts (``Account.google_link_count``)."""
+        g = s.google_links
+        n = (select(func.count()).select_from(g).where(g.c.account_id == s.accounts.c.id)
+             .correlate(s.accounts).scalar_subquery().label("google_link_count"))
+        return select(s.accounts, n)
+
     def get(self, account_id):
-        return self._one(Account, select(s.accounts).where(s.accounts.c.id == account_id))
+        return self._one(Account, self._q().where(s.accounts.c.id == account_id))
 
     def by_username(self, username):
-        return self._one(Account, select(s.accounts).where(s.accounts.c.username == username))
+        return self._one(Account, self._q().where(s.accounts.c.username == username))
 
-    def by_external_id(self, external_id):
-        return self._one(Account, select(s.accounts).where(s.accounts.c.external_id == external_id))
+    def by_google_uid(self, uid):
+        g = s.google_links
+        return self._one(Account, self._q().where(s.accounts.c.id.in_(select(g.c.account_id).where(g.c.uid == uid))))
 
     def by_email(self, email):
-        return self._one(Account, select(s.accounts).where(s.accounts.c.email_norm == email.strip().lower()))
+        return self._one(Account, self._q().where(s.accounts.c.email_norm == email.strip().lower()))
 
     def set_email(self, account_id, email, *, verified):
         t = s.accounts
@@ -112,22 +125,25 @@ class SqlAccountRepo(Base):
                                 .values(email=None, email_norm=None, email_verified=False)).rowcount
         return len(ids), cleared
 
-    def activate_invited(self, account_id, *, password_hash, external_id, email_verified) -> bool:
+    def activate_invited(self, account_id, *, password_hash, email_verified, google_link=None) -> bool:
         t = s.accounts
         vals = {"status": "active", "email_verified": bool(email_verified),
                 "activated_ts": func.coalesce(t.c.activated_ts, now_s())}
         if password_hash is not None:
             vals["password_hash"] = password_hash
-        if external_id is not None:
-            vals["external_id"] = external_id
-        return self._exec(update(t).where(t.c.id == account_id, t.c.status == "invited").values(**vals)) == 1
+        with self.engine.begin() as c:
+            if c.execute(update(t).where(t.c.id == account_id, t.c.status == "invited").values(**vals)).rowcount != 1:
+                return False
+            if google_link is not None:
+                insert_link(c, dataclasses.replace(google_link, account_id=account_id))    # Conflict: all rolled back
+        return True
 
     def list_pending(self):
-        return self._all(Account, select(s.accounts).where(s.accounts.c.status == "pending")
+        return self._all(Account, self._q().where(s.accounts.c.status == "pending")
                          .order_by(s.accounts.c.created_ts, s.accounts.c.id))
 
     def list_all(self):
-        return self._all(Account, select(s.accounts).order_by(s.accounts.c.created_ts, s.accounts.c.id))
+        return self._all(Account, self._q().order_by(s.accounts.c.created_ts, s.accounts.c.id))
 
     def delete(self, account_id) -> bool:
         return self._exec(delete(s.accounts).where(s.accounts.c.id == account_id)) == 1

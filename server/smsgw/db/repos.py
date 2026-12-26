@@ -45,7 +45,6 @@ class Account:
     username: str
     role: str = "user"
     status: str = "pending"
-    external_id: Optional[str] = None
     password_hash: Optional[str] = None
     failed_logins: int = 0
     locked_until: Optional[int] = None
@@ -63,6 +62,24 @@ class Account:
     mobile_bidx: Optional[str] = None       # server-wide login lookup index of it (unique)
     phone_auth_suspended_until: Optional[int] = None
     session_epoch: int = 0                  # Task 71: cookie sessions of an older epoch are refused
+    google_link_count: int = 0              # linked Google accounts (google_links rows; read with the account, never stored)
+
+    @property
+    def google_linked(self) -> bool:
+        return self.google_link_count > 0
+
+
+@dataclass(frozen=True)
+class GoogleLink:
+    """A Google (Firebase) account the account signs in with. ``email_enc``: the verified Google email at link time
+    (EnvelopeCrypto, aad = id + b":google-email"); ``via``: invitation | signup | profile."""
+    id: str
+    account_id: str
+    uid: str
+    via: str
+    linked_ts: int
+    email_enc: Optional[bytes] = None
+    last_used_ts: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -370,17 +387,19 @@ class OutboxRow:
 
 class AccountRepo(Protocol):
     def create(self, username: str, *, role: str = "user", status: str = "pending",
-               external_id: Optional[str] = None, password_hash: Optional[str] = None,
+               password_hash: Optional[str] = None,
                now: Optional[int] = None, email: Optional[str] = None,
-               email_verified: bool = False) -> Account: ...  # raises Conflict (username, external id, email)
+               email_verified: bool = False,
+               google_link: Optional[GoogleLink] = None) -> Account: ...  # raises Conflict (username, Google uid, email)
     def by_email(self, email: str) -> Optional[Account]: ...  # case-insensitive
     def set_email(self, account_id: str, email: str, *, verified: bool) -> None: ...  # raises Conflict
     def set_status_if(self, account_id: str, expected: str, new: str) -> bool: ...  # CAS
     def delete_if_status(self, account_id: str, status: str) -> bool: ...  # remove only while in that status
-    # invited -> active in one UPDATE (CAS on status); sets the password and/or links the external id; the email
+    # invited -> active in one transaction (CAS on status); sets the password and/or inserts the Google link (its
+    # account_id is set to this account; Conflict and nothing written when the uid is linked already); the email
     # is marked verified only if the caller says so (an emailed invitation or Google's verified identical email)
-    def activate_invited(self, account_id: str, *, password_hash: Optional[str],
-                         external_id: Optional[str], email_verified: bool) -> bool: ...
+    def activate_invited(self, account_id: str, *, password_hash: Optional[str], email_verified: bool,
+                         google_link: Optional[GoogleLink] = None) -> bool: ...
     # delete the never-used account holding ``email_norm``: status unverified/rejected (``statuses`` can only
     # narrow that), activated_ts NULL, no devices/jobs/messages/webhooks/tokens, created at or before
     # ``created_before``; its tokens go in the same transaction. active/disabled/invited are never touched.
@@ -390,7 +409,7 @@ class AccountRepo(Protocol):
     def purge_stale(self, unverified_before: int) -> tuple[int, int]: ...
     def get(self, account_id: str) -> Optional[Account]: ...
     def by_username(self, username: str) -> Optional[Account]: ...
-    def by_external_id(self, external_id: str) -> Optional[Account]: ...
+    def by_google_uid(self, uid: str) -> Optional[Account]: ...      # the account a Google uid is linked to
     def list_pending(self) -> list[Account]: ...
     def list_all(self) -> list[Account]: ...
     def count(self) -> int: ...
@@ -754,6 +773,20 @@ class AuditRepo(Protocol):
              target_type: Optional[str] = None) -> list[AuditEntry]: ...  # newest first
 
 
+class GoogleLinkRepo(Protocol):
+    def get(self, link_id: str) -> Optional[GoogleLink]: ...
+    def by_uid(self, uid: str) -> Optional[GoogleLink]: ...
+    def list_for_account(self, account_id: str) -> list[GoogleLink]: ...      # oldest first
+    def list_all(self) -> list[GoogleLink]: ...
+    # one transaction under the account row's lock: ok | taken (the uid is linked to ANY account) | limit (the account holds
+    # ``limit`` links) | not_found (no such account)
+    def add(self, link: GoogleLink, *, limit: int) -> str: ...
+    def touch(self, link_id: str, ts: int) -> None: ...                       # last_used_ts (each Google sign-in)
+    # one transaction under the account row's lock: ok | not_found | last_method. The last link is never removed from an
+    # account without a password, nor (``keep_last_for_users``: Google sign-in required) from a non-admin account.
+    def remove(self, account_id: str, link_id: str, *, keep_last_for_users: bool) -> str: ...
+
+
 @dataclass(frozen=True)
 class Repos:
     accounts: AccountRepo
@@ -774,3 +807,4 @@ class Repos:
     login_requests: LoginRequestRepo = None  # type: ignore[assignment]
     number_notices: NumberNoticeRepo = None  # type: ignore[assignment]
     oauth_codes: OAuthCodeRepo = None  # type: ignore[assignment]
+    google_links: GoogleLinkRepo = None  # type: ignore[assignment]

@@ -3,7 +3,7 @@ import json
 
 from smsgw.db.repos import Device, Sim
 
-from e2e_helpers import DeviceClient, pair_device
+from e2e_helpers import DeviceClient, google_link, pair_device
 
 
 def _csrf(c):
@@ -11,7 +11,7 @@ def _csrf(c):
 
 
 def _cloud(env, uid="g-1", status="active", email=None):
-    return env.ns.repos.accounts.create(f"firebase:{uid}", status=status, external_id=uid, now=2000,
+    return env.ns.repos.accounts.create(f"firebase:{uid}", status=status, google_link=google_link(uid), now=2000,
                                         email=email, email_verified=bool(email))
 
 
