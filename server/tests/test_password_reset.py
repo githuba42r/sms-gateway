@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from e2e_helpers import admin_session, make_app
+from e2e_helpers import admin_session, google_link, make_app
 from jobs.conftest import Clock
 from smsgw import totp
 from smsgw.identity import hash_password
@@ -84,7 +84,7 @@ def test_request_answer_is_identical_for_every_case(tmp_path):
     add_user(w)
     add_user(w, "noemail", email=None)
     add_user(w, "unverified", email="u@example.com", verified=False)
-    add_user(w, "googly", email="g@example.com", password=None, external_id="uid-1")
+    add_user(w, "googly", email="g@example.com", password=None, google_link=google_link("uid-1"))
     add_user(w, "blocked", email="b@example.com", status="disabled")
     add_user(w, "waiting", email="p@example.com", status="pending")
     answers = {}
@@ -104,7 +104,7 @@ def test_request_answer_is_identical_for_every_case(tmp_path):
 
 def test_google_only_account_gets_no_link(tmp_path):
     w = build(tmp_path)
-    add_user(w, "googly", email="g@example.com", password=None, external_id="uid-1")
+    add_user(w, "googly", email="g@example.com", password=None, google_link=google_link("uid-1"))
     assert request_reset(w, "g@example.com").status_code == 200
     assert reset_links(w, "g@example.com") == []
 

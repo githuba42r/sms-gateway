@@ -105,7 +105,7 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         def _account_facts():
             # the header's "Your account" dialog (templates/_account_dialog.html); evaluated only for a signed-in page
             def facts(acct) -> dict:
-                has_password, google = bool(acct.password_hash), bool(acct.external_id)
+                has_password, google = bool(acct.password_hash), acct.google_linked
                 return {"has_password": has_password, "google": google,
                         "manage": has_password and services.twofactor.is_local(acct),
                         "methods": ", ".join(m for m, on in (("Password", has_password), ("Google", google)) if on) or "None",

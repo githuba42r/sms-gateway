@@ -3,7 +3,7 @@ markup, accessibility hooks, what each kind of account sees, and the shared JS m
 import re
 from pathlib import Path
 
-from e2e_helpers import user_session
+from e2e_helpers import google_link, user_session
 from smsgw.mail import FakeMailer
 
 STATIC = Path(__file__).resolve().parents[2] / "smsgw" / "web" / "static"
@@ -63,7 +63,7 @@ def test_security_page_links_to_itself_and_has_no_dialog(env, user_client):
 def test_google_only_account_sees_facts_but_no_password_rows(env):
     app, _, _ = env
     repos = app.extensions["smsgw"].repos
-    acct = repos.accounts.create("gina", role="user", status="active", external_id="uid-gina", now=1000,
+    acct = repos.accounts.create("gina", role="user", status="active", google_link=google_link("uid-gina"), now=1000,
                                  email="gina@example.com", email_verified=True)
     c = app.test_client()
     with c.session_transaction() as s:
