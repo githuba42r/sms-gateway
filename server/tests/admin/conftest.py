@@ -7,9 +7,9 @@ from jobs.conftest import Clock
 class Env:
     """An app with a logged-in admin (``admin``/``acsrf``) and helpers to make separate ``user`` accounts."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, **kw):
         self.clock = Clock()
-        self.app, self.fcm, self.hook = make_app(tmp_path, self.clock, settings={"signup_requires_approval": False})
+        self.app, self.fcm, self.hook = make_app(tmp_path, self.clock, settings={"signup_requires_approval": False}, **kw)
         self.ns = self.app.extensions["smsgw"]
         self.admin = self.app.test_client()
         self.acsrf = admin_session(self.admin)

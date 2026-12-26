@@ -10,12 +10,15 @@ from flask import Blueprint, g, jsonify, request
 
 from ..adminops import AdminError, AdminOps
 from ..authconfig import AuthSettingsError
+from ..ratelimit import rate_limit
+from ..useredits import UserEdits
 from .admin import Services, enforce_csrf, require_admin_session, resolve_principal
 
 
 def make_admin_console_blueprint(services: Services, ops: AdminOps, phoneauth=None) -> Blueprint:
     bp = Blueprint("v1_admin", __name__)
     audit = services.audit
+    edits = UserEdits(services)
 
     @bp.before_request
     def _auth():
@@ -83,6 +86,40 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps, phoneauth=No
     @bp.delete("/api/v1/admin/users/<account_id>")
     def delete_user(account_id):
         return _user_action("delete", lambda: ops.delete_user(g.account, account_id, _body().get("confirm")))
+
+    # ---- edits of another account (administrators included, never yourself): useredits.py ----
+    def _edit(name, fn):
+        """Rate-limited per administrator; success is audited by UserEdits (field names only), a refusal here."""
+        rate_limit(services, f"useredit:acct:{g.account.id}", 30, 60)
+        try:
+            out = fn()
+        except AdminError as e:
+            _denied("user", name, request.view_args["account_id"], e)
+            return _err(e)
+        return jsonify(out if isinstance(out, dict) else {"ok": True})
+
+    @bp.put("/api/v1/admin/users/<account_id>/profile")
+    def user_profile(account_id):
+        return _edit("profile_update", lambda: {"ok": True, **edits.update_profile(g.account, account_id, _body())})
+
+    @bp.post("/api/v1/admin/users/<account_id>/password")
+    def user_password(account_id):
+        return _edit("password_set", lambda: edits.set_password(g.account, account_id, _body()))
+
+    @bp.delete("/api/v1/admin/users/<account_id>/totp")
+    def user_totp_reset(account_id):
+        return _edit("totp_reset", lambda: edits.reset_totp(g.account, account_id))
+
+    @bp.get("/api/v1/admin/users/<account_id>/google")
+    def user_google(account_id):
+        try:
+            return jsonify(edits.google_links(g.account, account_id))
+        except AdminError as e:
+            return _err(e)
+
+    @bp.delete("/api/v1/admin/users/<account_id>/google/<link_id>")
+    def user_google_unlink(account_id, link_id):
+        return _edit("google_unlink", lambda: edits.google_unlink(g.account, account_id, link_id))
 
     def _device_action(name, fn):
         try:

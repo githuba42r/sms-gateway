@@ -313,7 +313,7 @@ class AccountLifecycle:
 
 
 def user_view(a: Account) -> dict:
-    return {"id": a.id, "username": a.username, "email": a.email, "email_verified": a.email_verified,
+    return {"id": a.id, "username": a.username, "display_name": a.display_name, "email": a.email, "email_verified": a.email_verified,
             "role": a.role, "status": a.status, "created_ts": a.created_ts,
             "kind": "google" if (a.google_linked and not a.password_hash) else "local",
             "totp_enabled": a.totp_enabled, "google_linked": a.google_linked, "google_links": a.google_link_count}

@@ -780,6 +780,18 @@ account is signed out (this one stays); audit `account.password.change`. `403 in
 (with `detail`, checked first). An optional `"confirm_password"` must equal `new_password`, else `422 password_mismatch`
 (checked before anything else; the account dialog sends it).
 
+### `PUT /api/v1/account/profile`
+
+The own display name and/or username. **Any** signed-in account (local, Google-only or administrator), session + CSRF, 10 per
+5 minutes per account. Body `{"display_name"?, "username"?, "password"?, "code"?|"recovery_code"?}`. `display_name`: optional
+plain text, 1-100 characters after trimming, no control, line-separator or bidirectional-override characters; `null` or `""`
+removes it; no password needed. `username`: the signup rule (trimmed, 1-150 characters, not starting with `firebase:`); a
+rename needs the current `password` when the account has one, plus a code when two-factor is on (the login lockout is shared);
+a Google-only account renames with its session alone. The same username is no rename. `200 {"ok":true,"changed":[field
+names],"username","display_name"}`; audit `account.profile.update` (`fields=...`, never the values); a rename sends a security
+email to the verified address. `400 nothing_to_change`; `422 invalid` (with `detail`); `403 invalid_credentials`;
+`409 username_taken`.
+
 ### `POST /api/v1/account/sessions/revoke`
 
 "Sign out other sessions": every other browser session of the account stops working at once; the calling one stays. Any
@@ -889,6 +901,48 @@ Reversible: status `disabled`. Sessions, API tokens, devices, webhooks and queue
 
 Hard delete with cascade (devices, messages, jobs, webhooks, tokens). Body `{"confirm":"<username or email>"}`.
 `200`; `404`; `409 cannot_modify_self | last_admin`; `422 confirmation_required`. Audit-logged.
+
+### Editing another account
+
+An administrator can edit ANY other account, other administrators included, with the routes below; never their own account
+(`400 cannot_modify_self`: that is the "Your account" dialog, which asks for the current password). Admin session + CSRF, 30/min per
+administrator; `404 not_found` for unknown ids. Success is audit-logged with field names only (never names, addresses or
+passwords), refusals as `user.<name>.denied` with `reason=<error code>`. The account's verified address gets a security email.
+Administrators still never see messages, contacts, API keys, webhook targets or SIM numbers.
+
+### `PUT /api/v1/admin/users/{account_id}/profile`
+
+Body: any of `{"display_name","username","email"}` (rules as for [`PUT /api/v1/account/profile`](#put-apiv1accountprofile)).
+The display name and username change at once. A **different** `email` is not written: like the account's own email change, a
+verification link goes to the NEW address (one pending change per account: a newer request voids the older link), and the current
+address and its verified state stay until the link is opened (the old address is told then). An email cannot be removed here.
+`200 {"ok":true,"changed":[...],"email_pending":<bool>,"pending_email":"al***@example.com"|null}`; audit
+`admin.user.profile_update` (`fields=display_name,username,email;email=pending`). `400 nothing_to_change`; `422 invalid`;
+`409 username_taken | email_taken` (no account named) `| smtp_not_configured` (a new email needs outgoing email: nothing changes)
+`| invalid_state` (only an active account changes its email).
+
+### `POST /api/v1/admin/users/{account_id}/password`
+
+Body `{"new_password","confirm_password"}` (8-1024 characters). Sets a new local password, clears the login lockout and signs
+out every browser of the account. A Google-only account may be given one as a local fallback, except a non-administrator while
+Google sign-in is required. `200 {"ok":true}`; audit `admin.user.password_set`. `422 password_mismatch | invalid_password`;
+`409 invalid_state` (invited: the invitation link sets it) `| no_local_password`.
+
+### `DELETE /api/v1/admin/users/{account_id}/totp`
+
+Turns the account's two-factor authentication off (recovery codes too) and signs out every browser of the account.
+`200 {"ok":true}`; audit `admin.user.totp_reset`; `409 not_enabled`.
+
+### `GET /api/v1/admin/users/{account_id}/google`
+
+`200 {"links":[{id,email,via,linked_ts,last_used_ts}],"limit":5,"required":<google_required>}` (the Google email is shown to
+administrators).
+
+### `DELETE /api/v1/admin/users/{account_id}/google/{link_id}`
+
+Unlinks one of that account's Google accounts. `200 {"ok":true}`; audit `admin.user.google_unlink`. `404 not_found` (unknown, or
+another account's link); `409 last_sign_in_method` under exactly the rule of the account's own de-link (never its last way in,
+administrators included).
 
 ### `POST /api/v1/admin/devices/{device_id}/block`
 

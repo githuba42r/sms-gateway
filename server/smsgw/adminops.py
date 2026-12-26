@@ -137,7 +137,8 @@ class AdminOps(UserActions):
             accts = [a for a in accts if a.status == status]
         if q:
             ql = q.strip().lower()
-            accts = [a for a in accts if ql in a.username.lower() or ql in (a.email or "").lower()]
+            accts = [a for a in accts if ql in a.username.lower() or ql in (a.email or "").lower()
+                     or ql in (a.display_name or "").lower()]
         stats = self._stats(accts)
         total = len(accts)
         page_size = max(1, min(page_size, PAGE_SIZE_MAX))
