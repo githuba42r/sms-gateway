@@ -17,14 +17,14 @@ uploaded to your server, where you read, search and forward them. No VPN, no rel
 | **Web app** | Conversations (threaded, live), send SMS/MMS, Contacts (edit your phone's address book from the browser), devices and SIMs, webhooks, API tokens, sign-in security. |
 | **API and API tokens** | Send and read messages from your own software with scoped tokens (`curl`, scripts, home automation). Signed, retried webhooks for received, sent, delivered and failed messages. |
 | **Browser extensions** (Chrome, Firefox) | Send a text and browse conversations from the toolbar, with contact names and typeahead. Signs in with OAuth 2.0 + PKCE and a token tied to that one browser. |
-| **Sign-in options** | Password (+ optional authenticator code), Google (optional, your own Firebase project), and approval on your registered phone (number matching). |
+| **Sign-in options** | Password (+ optional authenticator code), Google (optional, your own Firebase project), and approval on your registered phone (number matching). Forgotten passwords are reset by an emailed one-time link (needs SMTP and a verified email; administrators too). |
 | **Everything encrypted** | Messages, numbers and contacts are encrypted at rest with the server's master key; the push "doorbell" carries no text and no recipient. |
 
 Roles: an **admin** account manages the server only (users and devices as metadata, push, authentication, email, audit log) and can never
 see messages, contacts or attachments. A **user** account registers phones, creates API tokens and webhooks, and sends messages. If you
 administer your own server you therefore keep two accounts. In the web app the admin sees only **Users** and **Settings**; a user sees
-**Messages, Conversations, Contacts, Devices, Webhooks, API tokens**. Both reach their own password and two-factor settings through the
-shield icon next to their name (*Account security*, `/account/security`).
+**Messages, Conversations, Contacts, Devices, Webhooks, API tokens**. Both open *Your account* (password, email address, two-factor on or
+off) with their name in the header, and the full page through the shield icon next to it (*Account security*, `/account/security`).
 
 ## How it works
 
@@ -114,7 +114,7 @@ which step 5 of that page generates for you and [docs/self-hosting.md](docs/self
 
 ### 4. Email (recommended)
 
-**Settings → Email (SMTP)** (`/admin/email`, or `SMTP_*` in `.env`) enables emailed invitations, verification and authenticator recovery; the Settings
+**Settings → Email (SMTP)** (`/admin/email`, or `SMTP_*` in `.env`) enables emailed invitations, verification, authenticator recovery and "Forgot password?"; the Settings
 overview marks it as needing setup until it is done. Send yourself the test email from that page. Without email the server still works: you copy
 invitation links by hand (next step). See [docs/self-hosting.md](docs/self-hosting.md#outgoing-email-smtp).
 

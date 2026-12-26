@@ -29,7 +29,7 @@
 {% call wizard_step(1, steps) %}
 <p class="purpose"><strong>What it is for:</strong> username and password accounts. They are always on (status: <strong id="fb-status-local">on</strong>) and <strong>cannot be turned off</strong> from the UI, so the server can never lock everybody out.</p>
 <ul class="compact-list">
-  <li><strong>Forgot an administrator password?</strong> On the host run <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code>. It asks for the new password and clears the lockout.</li>
+  <li><strong>Forgot a password?</strong> When this server can send email (<a href="/admin/email">Email settings</a>), <em>Forgot password?</em> on the sign-in page emails a one-time link (30 minutes) to the account's <strong>verified</strong> email address; administrators too, so give your administrator account a verified address (the name in the header, <em>Email address</em>). Otherwise, or for an account without a verified address, run <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code> on the host. It asks for the new password and clears the lockout.</li>
   <li><strong>Administrator blocked or disabled?</strong> Run <code>docker compose exec smsgw python -m smsgw admin enable &lt;username&gt;</code> (administrator accounts only; recorded in the audit log).</li>
 </ul>
 {% call more() %}
@@ -37,7 +37,8 @@
   <li><strong>Administrators:</strong> the first administrator is created on the <code>/setup</code> page when the server starts empty. Passwords are at least 8 characters.</li>
   <li><strong>Users:</strong> choose a password on the signup page (step 3 decides whether it is open) or on the invitation link an administrator sends them.</li>
   <li>Add <code>-f docker-compose.example.yml</code> to the commands if you use that compose file. A blocked administrator can happen when, for example, two administrators blocked each other.</li>
-  <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> clears it at once.</li>
+  <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> or an emailed reset link clears it at once.</li>
+  <li><strong>Password reset by email:</strong> the same answer whether or not the account exists; the link works once, dies when the password or email changes, asks for the authenticator code when two-factor is on, and signs out every browser of the account. Google-only accounts have no password and get no link.</li>
 </ul>
 {% endcall %}
 <p class="done-when" id="done-local" role="status" aria-live="polite">You're done when: you can sign out and sign back in with your username and password, and you know the two CLI commands above.</p>

@@ -171,9 +171,11 @@ use Server-Sent Events on **one** path, `GET /api/v1/events`, which the proxy mu
   `X-Forwarded-For` and `X-Forwarded-Proto` (the server trusts exactly one hop). With it, rate limits and logs see the
   real client IP. If the port is reachable directly or the proxy appends client-supplied headers, leave it `false`,
   otherwise clients can spoof their address and sidestep rate limits.
-- **Do not log request paths for `/invite/`, `/verify-email/` and `/totp/recover/`.** Those URLs carry one-time tokens
-  (invitation, email verification, authenticator recovery). A token in an access log is usable until it expires or is used.
-  Either disable access logging for those prefixes or log only the first path segment. Also keep request bodies out of logs.
+- **Do not log request paths for `/invite/`, `/verify-email/`, `/totp/recover/` and `/password-reset/`.** Those URLs carry
+  one-time tokens (invitation, email verification, authenticator recovery, forgotten password). A token in an access log is
+  usable until it expires or is used. Either disable access logging for those prefixes or log only the first path segment.
+  Also keep request bodies out of logs. The configs below do not list `/password-reset/` yet: add it as shown in
+  [password-reset-log-redaction.md](password-reset-log-redaction.md).
 - **Phone numbers and search terms reach the access log too.** The conversation page URL carries the number
   (`/conversation/+61...`), and the web app reads threads, search and contacts with query strings
   (`GET /api/v1/messages?conversation=+61...`, `GET /api/v1/search?q=...`, `GET /api/v1/contacts?q=...`). The copy-ready configs
@@ -736,7 +738,7 @@ Google, then upload the new JSON on `/admin/fcm`. API tokens and webhook secrets
       phones and webhooks immediately (pending webhook deliveries are failed as `owner_disabled`, queued messages are failed, no
       push is sent). Their data is kept; approving the account again restores access, but failed deliveries and jobs are not revived.
 - [ ] Administrators enable TOTP; recovery codes stored offline.
-- [ ] Reverse proxy does not log `/invite/`, `/verify-email/`, `/totp/recover/` URLs or request bodies.
+- [ ] Reverse proxy does not log `/invite/`, `/verify-email/`, `/totp/recover/`, `/password-reset/` URLs or request bodies.
 - [ ] API tokens: use the narrowest scope (`read` or `send`) and bind to a device where possible; revoke unused ones.
 - [ ] The Firebase service-account key is a secret; restrict its IAM role to FCM sending.
 - [ ] `.env` is not committed, no secrets in compose files (compose `.env` holds `POSTGRES_PASSWORD`).
