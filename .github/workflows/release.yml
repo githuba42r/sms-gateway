@@ -237,7 +237,7 @@ jobs:
       - name: Package the extensions
         run: |
           set -euo pipefail
-          (cd extension && ./build.sh chrome && ./build.sh firefox)
+          (cd extension && ./build.sh chrome "$VERSION" && ./build.sh firefox "$VERSION")
           mkdir -p dist
           cp extension/dist/chrome.zip  "dist/sms-gateway-chrome-${VERSION}.zip"
           cp extension/dist/firefox.zip "dist/sms-gateway-firefox-${VERSION}.zip"
@@ -306,7 +306,7 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
         run: |
           set -euo pipefail
-          (cd extension && ./build.sh firefox)
+          (cd extension && ./build.sh firefox "$VERSION")
           npx --yes --package web-ext@10.8.0 web-ext sign \
             --source-dir extension/dist/firefox --artifacts-dir dist \
             --channel listed --approval-timeout 0

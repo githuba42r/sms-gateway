@@ -551,3 +551,5 @@ body[data-page="conversations"] main { max-width: 80rem; }
 #phone-wait-title:focus { outline: none; }
 #phone-wait-title:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 #phone-wait .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+
+.app-version { margin-left: .5rem; font-size: .75rem; color: var(--muted, #6b7280); white-space: nowrap; align-self: center; }

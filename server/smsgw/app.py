@@ -180,6 +180,7 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_oauth_blueprint(services, oauth, phoneauth))
     app.register_blueprint(make_web_blueprint(services, fcm, phoneauth))
     version = read_version()
+    app.jinja_env.globals["app_version"] = version      # shown next to the brand on every page
 
     @app.get("/healthz")
     def healthz():

@@ -24,6 +24,9 @@
   function web(path) { (window.browser || window.chrome).tabs.create({ url: cfg.server + path }); window.close(); }
   function when(ms) { return new Date(ms).toLocaleString([], { dateStyle: "short", timeStyle: "short" }); }
 
+  // The extension version, from the manifest the build stamped (Chrome: version_name keeps an rc suffix).
+  (function () { try { var m = (window.browser || window.chrome).runtime.getManifest(); $("ext-version").textContent = "v" + (m.version_name || m.version); } catch (e) { /* no runtime in tests */ } })();
+
   async function ready() {
     cfg = await C.load();
     if (!C.signedIn(cfg)) { show("signin"); return false; }

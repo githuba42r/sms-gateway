@@ -15,7 +15,7 @@
 {% from "_macros.html" import icon_button, icon_link %}
 {% include "_icons.html" %}
 <header class="top">
-  <a class="brand" href="{{ '/admin/users' if is_admin else '/' }}">SMS Gateway</a>
+  <a class="brand" href="{{ '/admin/users' if is_admin else '/' }}">SMS Gateway</a><span class="app-version" id="app-version" title="Server version">v{{ app_version }}</span>
   {% if account %}
   {# Task 46: icon-only links on wide screens; <=40rem (640px, the existing mobile breakpoint) static/navmenu.js turns the nav into a
      hamburger DISCLOSURE (not a modal drawer: nothing behind it is inerted, so there is no focus trap; Tab simply moves on into the

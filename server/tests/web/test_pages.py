@@ -173,3 +173,15 @@ def test_signup_redirects_when_already_signed_in(env):
     _, c, _ = env
     r = c.get("/signup")
     assert r.status_code == 302 and r.headers["Location"] == "/"
+
+
+def test_every_page_shows_the_server_version_next_to_the_brand(env, user_client):
+    app, admin, _ = env
+    uc, _ = user_client
+    version = app.jinja_env.globals["app_version"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    for c, paths in ((admin, ["/admin/settings"]), (uc, ["/", "/devices"])):
+        for path in paths:
+            html = c.get(path).get_data(as_text=True)
+            assert f'id="app-version" title="Server version">v{version}</span>' in html, path
+    assert f">v{version}</span>" in app.test_client().get("/login").get_data(as_text=True)
