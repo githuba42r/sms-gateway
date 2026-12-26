@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional, Protocol, Sequence
+from typing import Any, Callable, Optional, Protocol, Sequence
 
 
 class Conflict(Exception):
@@ -11,6 +11,14 @@ class Conflict(Exception):
 
 class AttachmentGone(Exception):
     """A staged MMS upload was taken (sent, deleted or expired) by another request while this one was using it."""
+
+
+class _Keep:
+    def __repr__(self) -> str:
+        return "KEEP"
+
+
+KEEP: Any = _Keep()          # "leave this field as it is" (AccountRepo.update_profile)
 
 
 class EmailTaken(Conflict):
@@ -62,6 +70,7 @@ class Account:
     mobile_bidx: Optional[str] = None       # server-wide login lookup index of it (unique)
     phone_auth_suspended_until: Optional[int] = None
     session_epoch: int = 0                  # Task 71: cookie sessions of an older epoch are refused
+    display_name: Optional[str] = None      # 0025: optional plain-text name (AccountService.check_display_name)
     google_link_count: int = 0              # linked Google accounts (google_links rows; read with the account, never stored)
 
     @property
@@ -393,6 +402,11 @@ class AccountRepo(Protocol):
                google_link: Optional[GoogleLink] = None) -> Account: ...  # raises Conflict (username, Google uid, email)
     def by_email(self, email: str) -> Optional[Account]: ...  # case-insensitive
     def set_email(self, account_id: str, email: str, *, verified: bool) -> None: ...  # raises Conflict
+    # profile edit (own account dialog, administrator edits of a user) in ONE transaction; only the fields passed (not KEEP)
+    # change. ``email``: None clears it; a new address is stored UNVERIFIED (an unchanged one keeps its verified flag).
+    # Raises Conflict (username taken) or EmailTaken (nothing written). False when the account does not exist.
+    def update_profile(self, account_id: str, *, display_name: Any = KEEP, username: Any = KEEP,
+                       email: Any = KEEP) -> bool: ...
     def set_status_if(self, account_id: str, expected: str, new: str) -> bool: ...  # CAS
     def delete_if_status(self, account_id: str, status: str) -> bool: ...  # remove only while in that status
     # invited -> active in one transaction (CAS on status); sets the password and/or inserts the Google link (its

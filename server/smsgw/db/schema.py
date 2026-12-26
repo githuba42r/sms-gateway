@@ -57,6 +57,8 @@ accounts = Table(
     Column("phone_auth_suspended_until", BigInteger),
     # Task 71 (0017): bumped to revoke every cookie session of the account (sessions carry the epoch they were issued under)
     Column("session_epoch", Integer, nullable=False, server_default="0"),
+    # 0025: optional display name (plain text, 1-100 characters after trimming, no control characters; NULL = none)
+    Column("display_name", String(100)),
     Index("uq_accounts_email_norm", "email_norm", unique=True),
     Index("uq_accounts_mobile_bidx", "mobile_bidx", unique=True),
 )

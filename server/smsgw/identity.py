@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import time
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable, Optional, Protocol
 
@@ -20,6 +21,10 @@ LOCKOUT_S = 15 * 60
 MIN_PASSWORD_LEN = 8
 MAX_PASSWORD_LEN = 1024
 FIREBASE_PREFIX = "firebase:"
+MAX_USERNAME_LEN = 150
+MAX_DISPLAY_NAME_LEN = 100
+# bidirectional embeddings / overrides / isolates: they reorder what follows them, so a name could imitate another one
+_BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
 BOOTSTRAP_KEY = "bootstrap_done"
 
 
@@ -303,12 +308,37 @@ class AccountService:
         return password
 
     @staticmethod
-    def _validate(username: str, password: str) -> str:
+    def check_username(username: object) -> str:
+        """The username rule of signup, invitations and renames. Returns the trimmed name or raises ValueError."""
         if not isinstance(username, str) or not username.strip():
             raise ValueError("username required")
         username = username.strip()
+        if len(username) > MAX_USERNAME_LEN:
+            raise ValueError(f"username must be at most {MAX_USERNAME_LEN} characters")
         if username.lower().startswith(FIREBASE_PREFIX):
             raise ValueError(f"username may not start with {FIREBASE_PREFIX!r}")
+        return username
+
+    @staticmethod
+    def check_display_name(value: object) -> Optional[str]:
+        """The optional display name: None or "" (after trimming) clears it; otherwise 1-100 characters of plain text, no
+        control, line-separator or bidirectional-override characters. Returns the trimmed name (or None) or raises ValueError."""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("display name must be text")
+        v = value.strip()
+        if not v:
+            return None
+        if len(v) > MAX_DISPLAY_NAME_LEN:
+            raise ValueError(f"display name must be at most {MAX_DISPLAY_NAME_LEN} characters")
+        if any(unicodedata.category(ch) in ("Cc", "Cs", "Zl", "Zp") or ord(ch) in _BIDI for ch in v):
+            raise ValueError("display name may not contain control characters")
+        return v
+
+    @staticmethod
+    def _validate(username: str, password: str) -> str:
+        username = AccountService.check_username(username)
         AccountService.check_password(password)
         return username
 
