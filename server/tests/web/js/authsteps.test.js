@@ -26,7 +26,7 @@ test("local sign-in line is always done", () => {
 
 test("signup line states policy and invitation delivery", () => {
   assert.match(S.view(base, { smtp: true }).signup.text, /Signup is open.*wait for your approval.*invitation emails are sent/);
-  assert.match(S.view({ ...base, signup_enabled: false }, { smtp: false }).signup.text, /closed.*copy its one-time invitation link/);
+  assert.match(S.view({ ...base, signup_enabled: false }, { smtp: false }).signup.text, /invite only.*copy its one-time invitation link/);
   assert.match(S.view({ ...base, signup_requires_approval: false }, {}).signup.text, /active immediately/);
 });
 
@@ -54,4 +54,14 @@ test("missing SDK bundle blocks the last line with the fix", () => {
   assert.strictEqual(v.gLogin.done, false);
   assert.match(v.gLogin.text, /vendor_firebase\.sh/);
   assert.strictEqual(v.allDone, false);
+});
+
+test("three signup policies map to the two stored booleans", () => {
+  assert.equal(S.signupPolicy({ signup_enabled: true, signup_requires_approval: false }), "anyone");
+  assert.equal(S.signupPolicy({ signup_enabled: true, signup_requires_approval: true }), "approval");
+  assert.equal(S.signupPolicy({ signup_enabled: false, signup_requires_approval: true }), "invite");
+  assert.deepEqual(S.signupBody("anyone"), { signup_enabled: true, signup_requires_approval: false });
+  assert.deepEqual(S.signupBody("approval"), { signup_enabled: true, signup_requires_approval: true });
+  assert.deepEqual(S.signupBody("invite"), { signup_enabled: false, signup_requires_approval: false });
+  assert.equal(S.signupBody("bogus"), null);
 });

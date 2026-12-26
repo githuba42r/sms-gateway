@@ -61,16 +61,20 @@
 {% call wizard_step(3, steps) %}
 <p class="purpose"><strong>What it is for:</strong> who may get an account, and whether you must approve them. It applies to local signups and first-time Google sign-ins alike. Changes apply immediately, no restart.</p>
 <form id="signup-form">
-  <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
-  <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
+  <fieldset class="choice">
+    <legend>Who may get an account</legend>
+    <label class="inline"><input type="radio" name="signup_policy" value="anyone"> <strong>Anyone</strong> may sign up (local or Google); the account is active at once</label>
+    <label class="inline"><input type="radio" name="signup_policy" value="approval"> <strong>Admin approval:</strong> anyone may sign up, but new accounts need administrator approval</label>
+    <label class="inline"><input type="radio" name="signup_policy" value="invite"> <strong>Invite only:</strong> no public signup; you create accounts and send invitations</label>
+  </fieldset>
   {{ icon_button("policy-save", "save", "Save signup policy", kind="primary", type="submit", text="Save signup policy") }}
 </form>
 {% call more() %}
 <ul>
-  <li><strong>Signup off:</strong> create accounts yourself with the person-with-a-plus button (<em>Create or invite a user</em>) on <a href="/admin/users">Users</a> (username, email, role) and then the envelope button (<em>Create the invitation</em>). The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses the <strong>Google</strong> button and signs in with <strong>any</strong> Google account.</li>
+  <li><strong>Invite only:</strong> create accounts yourself with the person-with-a-plus button (<em>Create or invite a user</em>) on <a href="/admin/users">Users</a> (username, email, role) and then the envelope button (<em>Create the invitation</em>). The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses the <strong>Google</strong> button and signs in with <strong>any</strong> Google account.</li>
   <li><strong>Closed signup blocks anonymous signups only.</strong> An invitation link authorises exactly <em>one</em> claim, by a password or by any Google account (its email need not match the invited address). Accepted risk: anyone who obtains the unused link before the invitee can claim the account, the same trust as setting a password through the link. Revoke (trash-can) or resend (envelope) on Users to kill a link; the account owner is emailed (masked Google address) when a Google account accepts.</li>
   <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; the envelope <em>Resend</em> button replaces it.</li>
-  <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press the person-with-a-tick <em>Approve</em> button. Until then they cannot sign in.</li>
+  <li><strong>Admin approval:</strong> a new signup waits as <em>Pending approval</em> on Users until you press the person-with-a-tick <em>Approve</em> button. Until then they cannot sign in.</li>
 </ul>
 {% endcall %}
 <p class="done-when" id="done-signup" role="status" aria-live="polite">You're done when: this line states the policy you want.</p>

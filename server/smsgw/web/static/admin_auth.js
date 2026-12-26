@@ -20,7 +20,7 @@
     f.project_id.value = d.project_id || "";
     WEB.forEach(function (k) { f[k].value = wc[k] || ""; });
     var s = byId("signup-form");
-    s.signup_enabled.checked = d.signup_enabled; s.signup_requires_approval.checked = d.signup_requires_approval;
+    s.signup_policy.value = AS.signupPolicy(d);
 
     var v = AS.view(d, { sdkVendored: sdkVendored, smtp: smtp, publicEnabled: publicEnabled });
     setDone("done-signup", v.signup);
@@ -88,8 +88,8 @@
   });
   byId("signup-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var f = ev.target;
-    save({ signup_enabled: f.signup_enabled.checked, signup_requires_approval: f.signup_requires_approval.checked });
+    var body = AS.signupBody(ev.target.signup_policy.value);
+    if (body) { save(body); }
   });
   var grf = byId("google-required-form");
   if (grf) {

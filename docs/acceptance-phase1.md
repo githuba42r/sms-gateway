@@ -99,7 +99,7 @@ browser by the implementer.
 A. Open **Settings, Authentication** (`/admin/auth`). The top line under "Login security setup" summarises the state. There are five step cards in order.
 - [ ] Step 1 says local sign-in is on and cannot be turned off; it shows `admin reset-password`, `admin enable` and `admin disable-totp`. Run `... admin enable boss` (an active admin): "already active". Block the second administrator, then run `admin enable <name>` on the host: the account is active again and the Audit log has `user.enable` with `via=cli`. `admin enable <an ordinary user>` is refused.
 - [ ] Step 2: follow it as a normal user (not the admin): *Security*, *Set up an authenticator*, scan, *Activate*, the 10 recovery codes appear once. Sign out and in: the code prompt appears. Tick "Use a recovery code instead" and use one. On Users the admin sees 2FA on/off only.
-- [ ] Step 3: the green line states the policy you saved ("Signup is open; new accounts wait for your approval ..."). Untick signup, save: the line changes to "Signup is closed ...". Without SMTP it says you copy the one-time invitation link; create an invitation under Users and confirm that link is shown for you to copy.
+- [ ] Step 3: the green line states the policy you saved ("Signup is open; new accounts wait for your approval ..."). Choose "Invite only", save: the line changes to "Signup is invite only ...". Without SMTP it says you copy the one-time invitation link; create an invitation under Users and confirm that link is shown for you to copy.
 
 B. Step 4a in the Firebase console (follow only what the page says; Google may rename buttons, the field names stay):
 - [ ] Authentication, *Get started*, *Sign-in method*, Google, Enable, support email, Save.
