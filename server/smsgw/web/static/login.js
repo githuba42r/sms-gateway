@@ -4,6 +4,8 @@
   function byId(id) { return document.getElementById(id); }
   function done(res) {
     var role = res && res.data && res.data.account && res.data.account.role;
+    // a local sign-in of an account without a Google link: the next pages suggest linking one (googlenudge.js)
+    if (res && res.data && res.data.link_google && window.SGGoogleNudge) { window.SGGoogleNudge.arm(); }
     window.location.href = window.SGLoginFlow.landing(document.body.dataset.next, role);
   }
 
@@ -79,6 +81,18 @@
     byId("totp-form").hidden = false;
   });
   byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
+
+  // Google sign-in offered: the password form is revealed in place by the subtle "Sign in with a password" link
+  var reveal = byId("password-reveal");
+  if (reveal) {
+    reveal.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      byId("login-form").hidden = false;
+      reveal.setAttribute("aria-expanded", "true");
+      byId("password-reveal-row").hidden = true;
+      byId("login-form").username.focus();
+    });
+  }
 
   // invitation claim banner: "Cancel" drops the signed claim cookie (server side) and the banner
   var cancel = byId("claim-cancel");

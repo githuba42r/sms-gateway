@@ -180,6 +180,6 @@ def test_password_tab_holds_the_google_button(pw):
         pytest.skip("Firebase SDK not vendored")
     html = pw.app.test_client().get("/login").get_data(as_text=True)
     pwd = html[html.index('id="panel-password"'):]
-    assert 'id="google-signin"' in pwd and 'id="google-sep"' in pwd and 'id="login-form"' in pwd
+    assert 'id="google-signin"' in pwd and 'id="password-reveal"' in pwd and 'id="login-form"' in pwd
     assert 'id="google-signin"' not in html[:html.index('id="panel-password"')]
     assert pw.app.test_client().get("/api/v1/auth/methods").json == {"password": True, "google": True, "phone": True}

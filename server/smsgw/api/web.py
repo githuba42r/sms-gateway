@@ -125,7 +125,14 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
     @bp.get("/login")
     def login_page():
         nxt = safe_next(request.args.get("next"))
-        if _session_account() is not None:
+        acct = _session_account()
+        if acct is not None and request.args.get("link") == "google":
+            # Account security, "Link a Google account": the Firebase popup runs on THIS page (the one page whose policy
+            # admits Google sign-in), then the ID token is posted to /api/v1/account/google
+            if not firebase_login_ready():
+                return redirect("/account/security#google-accounts")
+            return render_template("google_link.html", account=acct, is_admin=acct.role == "admin")
+        if acct is not None:
             return redirect(nxt or "/")
         setup = needs_setup()
         google = (not setup) and firebase_login_ready()
@@ -137,12 +144,24 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             target = services.lifecycle.claim_account(services.claims.verify(cookie))
             claimed = mask_email(target.email) if target is not None else None
         phone = (not setup) and phoneauth is not None and phoneauth.enabled()
-        resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
+        required = services.auth.google_required()
+        resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled() and not required,
                                           needs_setup=setup, google=google, claimed_email=claimed, phone=phone,
-                                          next_url=nxt))
+                                          next_url=nxt, google_required=required))
         if cookie and claimed is None:
             services.claims.clear(resp)
         return resp
+
+    @bp.get("/admin/login")
+    def admin_login_page():
+        """Local username/password sign-in only (+ the TOTP step), whatever the Google settings: the administrators' way in
+        while Google sign-in is required. Same login API, so every account is under the normal rules here."""
+        nxt = safe_next(request.args.get("next"))
+        acct = _session_account()
+        if acct is not None:
+            return redirect(nxt or ("/admin/users" if acct.role == "admin" else "/"))
+        return _public_page("login.html", admin_login=True, signup_enabled=False, needs_setup=needs_setup(), google=False,
+                            claimed_email=None, phone=False, next_url=nxt, google_required=False)
 
     @bp.get("/setup")
     def setup_page():
@@ -156,6 +175,8 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             abort(404)
         if _session_account() is not None:
             return redirect("/")
+        if services.auth.google_required():
+            return redirect("/login")                # no local signup: sign up with Google on the login page
         return _public_page("signup.html", requires_approval=services.auth.requires_approval(),
                             verifies_email=services.mail.configured())
 
@@ -169,7 +190,8 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
 
     @bp.get("/invite/<token>")
     def invite_page(token):
-        return _link_page("invite.html", token, google=firebase_login_ready())
+        google = firebase_login_ready()
+        return _link_page("invite.html", token, google=google, google_only=google and services.auth.google_required())
 
     @bp.get("/totp/recover/<token>")
     def totp_recover_page(token):
@@ -230,7 +252,8 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             return redirect("/login")
         return render_template("security.html", account=acct, is_admin=acct.role == "admin",
                                applicable=services.twofactor.is_local(acct),
-                               phone_card=acct.role == "user" and services.twofactor.is_local(acct))
+                               phone_card=acct.role == "user" and services.twofactor.is_local(acct),
+                               has_password=bool(acct.password_hash))
 
     def _admin_redirect(target: str):
         acct = _session_account()
