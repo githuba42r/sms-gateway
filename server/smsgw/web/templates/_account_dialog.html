@@ -1,0 +1,106 @@
+{# "Your account" (spec 2026-12-26-google-account-linking-design.md §7.1): opened by the signed-in name in the header, on every
+   signed-in page except /account/security (the full page, with the same forms). A modal <dialog> (showModal: the page behind
+   is inert); static/accountdialog.js wires it: focus moves in and is kept inside, Escape and the close button close it, focus
+   returns to the header button. The facts are rendered here (so a Google-only account, which the security APIs refuse, still
+   sees them) and refreshed from GET /api/v1/account/security and /api/v1/account/email when the dialog opens.
+   f = account_facts(account) from api/web.py (the email hint and phone sign-in are filled in by the script). The password, email and two-factor panels exist only for local accounts with
+   a password (a Google-only account has nothing to change here). #}
+{% from "_macros.html" import icon_button, icon_link %}
+{% set f = account_facts(account) %}
+<dialog id="account-dialog" class="modal" aria-modal="true" aria-labelledby="acct-title"
+        data-role="{{ account.role }}"{% if f.manage %} data-manage="1"{% endif %}{% if f.phone_possible %} data-phone="1"{% endif %}>
+  <div class="modal-bar">
+    {{ icon_button("acct-back", "arrow-left", "Back to the account overview", extra_attrs={"hidden": true}) }}
+    <h2 id="acct-title" tabindex="-1">Your account</h2>
+    {{ icon_button("acct-close", "x", "Close the account dialog") }}
+  </div>
+  <div class="modal-body">
+  <p class="acct-status" id="acct-status" role="status" aria-live="polite"></p>
+  <section id="acct-overview" aria-label="Account details">
+    <dl class="facts">
+      <dt>Username</dt><dd>{{ account.username }}</dd>
+      <dt>Role</dt><dd>{{ "Administrator" if account.role == "admin" else "User" }}</dd>
+      <dt>Sign-in methods</dt><dd id="acct-methods" data-password="{{ '1' if f.has_password else '0' }}" data-google="{{ '1' if f.google else '0' }}">{{ f.methods }}</dd>
+      <dt>Email address</dt><dd id="acct-email">{% if account.email %}{{ account.email }} ({{ "verified" if account.email_verified else "not verified" }}){% else %}none{% endif %}</dd>
+      {% if f.manage %}<dt>Two-factor</dt><dd id="acct-2fa-state">{{ "on" if account.totp_enabled else "off" }}</dd>{% endif %}
+    </dl>
+    <p class="notice" id="acct-email-hint" hidden></p>
+    {% if f.manage %}
+    <div class="actions">
+      {{ icon_button("acct-open-password", "key", "Change your password") }}
+      {{ icon_button("acct-open-email", "mail", "Set or change your email address") }}
+      {{ icon_button("acct-open-2fa", "shield", "Two-factor authentication: switch it on or off") }}
+      {{ icon_link("/account/security", "settings", "Open the full account security page", id="acct-security-link") }}
+    </div>
+    {% else %}
+    <p class="muted">This account signs in with Google: there is no password to change here, and Google handles two-step verification.</p>
+    <div class="actions">{{ icon_link("/account/security", "settings", "Open the full account security page", id="acct-security-link") }}</div>
+    {% endif %}
+  </section>
+  {% if f.manage %}
+  <form id="acct-password" autocomplete="off" hidden aria-labelledby="acct-password-title">
+    <h3 id="acct-password-title" tabindex="-1">Change password</h3>
+    <p class="muted">Every other browser signed in to this account is signed out; this one stays signed in.</p>
+    <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+    <label>New password (at least 8 characters) <input name="next" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Confirm the new password <input name="confirm" type="password" autocomplete="new-password" minlength="8" required></label>
+    <div class="acct-code" hidden>
+      <label>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code</label>
+    </div>
+    <p class="form-error" role="alert"></p>
+    <div class="actions">{{ icon_button("acct-password-save", "key", "Change password now for your account", kind="primary", type="submit", text="Change password") }}</div>
+  </form>
+  <form id="acct-email-form" autocomplete="off" hidden aria-labelledby="acct-email-title">
+    <h3 id="acct-email-title" tabindex="-1">Email address</h3>
+    <p class="muted" id="acct-email-note">A link is sent to the new address; nothing changes until you open it. Password recovery emails go to a verified address only.</p>
+    <div id="acct-email-fields">
+    <label>New email address <input name="email" type="email" autocomplete="email" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <div class="acct-code" hidden>
+      <label>Authenticator code <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code</label>
+    </div>
+    <p class="form-error" role="alert"></p>
+    <div class="actions">{{ icon_button("acct-email-send", "mail", "Send a verification link to the new address", kind="primary", type="submit") }}</div>
+    </div>
+  </form>
+  <section id="acct-2fa" hidden aria-labelledby="acct-2fa-title">
+    <h3 id="acct-2fa-title" tabindex="-1">Two-factor authentication</h3>
+    <p>Status: <strong id="acct-2fa-status">...</strong></p>
+    <div id="acct-2fa-start" hidden>
+      <p class="muted">Use any authenticator app. Sign-in will then need your password and a 6-digit code.</p>
+      {{ icon_button("acct-2fa-begin", "shield", "Set up an authenticator app for your account", kind="primary", text="Set up") }}
+    </div>
+    <div id="acct-2fa-enrol" hidden>
+      <p>Scan this code with the authenticator app, or type the secret by hand.</p>
+      <div id="acct-qr" class="qr" role="img" aria-label="Authenticator QR code"></div>
+      <p>Secret: <code id="acct-totp-secret" class="code"></code></p>
+      <form id="acct-2fa-confirm" autocomplete="off">
+        <label>Enter the current 6-digit code to finish <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+        <p class="form-error" role="alert"></p>
+        {{ icon_button("acct-2fa-activate", "check", "Activate two-factor authentication for your account", kind="primary", type="submit", text="Activate") }}
+      </form>
+    </div>
+    <div id="acct-codes" class="notice" hidden>
+      <h4>Recovery codes</h4>
+      <p>Save these now. Each works once if you lose your authenticator. They are shown only this time.</p>
+      <pre id="acct-codes-list" class="codes"></pre>
+      <div class="actions">{{ icon_button("acct-codes-copy", "copy", "Copy your recovery codes") }}</div>
+      <div class="secret-erase">{{ icon_button("acct-codes-done", "eye-off", "I have saved them, clear my recovery codes from this dialog", kind="danger", text="I have saved them") }}</div>
+    </div>
+    <form id="acct-2fa-off" autocomplete="off" hidden>
+      <p class="muted">Turning two-factor off needs your password and a current code (or a recovery code if you lost the device).</p>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <label>Code <input name="code" autocomplete="off" required></label>
+      <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code</label>
+      <div id="acct-2fa-really" hidden>
+        <p><strong>Turn off two-factor authentication?</strong> Anyone with your password can then sign in.</p>
+      </div>
+      <p class="form-error" role="alert"></p>
+      <div class="actions">{{ icon_button("acct-2fa-disable", "shield-off", "Turn off two-factor authentication for your account", kind="danger", type="submit", text="Turn off two-factor") }}</div>
+    </form>
+  </section>
+  {% endif %}
+  </div>
+</dialog>

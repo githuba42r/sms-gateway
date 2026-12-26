@@ -1,5 +1,6 @@
-// Account security (Task 71): "Change password" (local accounts; needs the current password, plus the authenticator code when
-// two-factor is on) and "Sign out other sessions" (every account). Both end every OTHER browser session; this one stays.
+// Account security (Task 71): "Change password" (local accounts; needs the current password and the new one twice, plus the
+// authenticator code when two-factor is on; checks and messages from accountmodel.js) and "Sign out other sessions" (every
+// account). Both end every OTHER browser session; this one stays.
 (function () {
   "use strict";
   var SG = window.SG;
@@ -25,18 +26,17 @@
   });
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var b = { current_password: form.current_password.value, new_password: form.new_password.value };
-    var code = form.code.value.replace(/\s+/g, "");
-    if (totpOn && code) { b[/^\d{6}$/.test(code) ? "code" : "recovery_code"] = code; }
-    SG.api("POST", "/api/v1/account/password", b).then(function (r) {
+    var M = window.SGAccount;
+    // the code field takes an authenticator or a recovery code: the shape decides (no toggle on this form)
+    var v = M.passwordChange({ current: form.current_password.value, next: form.new_password.value,
+                               confirm: form.confirm_password.value, code: form.code.value, totpOn: totpOn });
+    if (v.error) { return SG.flash(M.localMessage(v.error), "error"); }
+    SG.api("POST", "/api/v1/account/password", v.body).then(function (r) {
       if (r.ok) {
-        form.current_password.value = ""; form.new_password.value = ""; form.code.value = "";
+        form.reset();
         return SG.flash("Password changed. Every other browser was signed out.", "ok");
       }
-      var e = r.data && r.data.error;
-      SG.flash(e === "invalid_credentials" ? "Current password or code not accepted."
-        : e === "invalid_password" ? ((r.data && r.data.detail) || "The new password is not allowed.")
-        : SG.errorText(r), "error");
+      SG.flash(M.errorMessage("password", r), "error");
     });
   });
 })();

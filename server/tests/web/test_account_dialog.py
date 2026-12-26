@@ -1,0 +1,123 @@
+"""The header's "Your account" dialog (spec 2026-12-26-google-account-linking-design.md §7.1) and the password-reset page:
+markup, accessibility hooks, what each kind of account sees, and the shared JS modules."""
+import re
+from pathlib import Path
+
+from e2e_helpers import user_session
+from smsgw.mail import FakeMailer
+
+STATIC = Path(__file__).resolve().parents[2] / "smsgw" / "web" / "static"
+CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+INLINE = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>|<style\b|\sstyle\s*=|\son[a-z]+\s*=|javascript:", re.I)
+
+
+def _dialog(html):
+    m = re.search(r'<dialog id="account-dialog".*?</dialog>', html, re.S)
+    return m.group(0) if m else None
+
+
+def _tag(html, ident):
+    m = re.search(rf'<(?:button|a)\b[^>]*\bid="{ident}"[^>]*>', html)
+    return m.group(0) if m else None
+
+
+def test_user_page_has_the_header_button_and_the_modal(env, user_client):
+    uc, _ = user_client
+    r = uc.get("/devices")
+    html = r.get_data(as_text=True)
+    btn = _tag(html, "account-open")
+    assert btn and btn.startswith("<button") and 'aria-haspopup="dialog"' in btn and 'aria-controls="account-dialog"' in btn
+    assert 'aria-label="Your account: normal"' in btn and "who-name" in btn
+    assert re.search(r'id="account-open".*?<use href="#i-user"/></svg><span class="btn-text">normal</span>', html, re.S)
+    d = _dialog(html)
+    assert d and 'aria-modal="true"' in d and 'aria-labelledby="acct-title"' in d and 'id="acct-title"' in d
+    assert 'data-role="user"' in d and 'data-manage="1"' in d
+    for ident in ("acct-close", "acct-back", "acct-open-password", "acct-open-email", "acct-open-2fa", "acct-password",
+                  "acct-email-form", "acct-2fa", "acct-2fa-disable", "acct-codes-done"):
+        assert f'id="{ident}"' in d, ident
+    assert "<dd>normal</dd>" in d and "<dd>User</dd>" in d and ">Password<" in d
+    assert 'name="confirm"' in d                                           # new password asked twice
+    for js in ("accountmodel.js", "totpflow.js", "accountdialog.js"):
+        assert f"/static/{js}" in html, js
+    assert r.headers["Content-Security-Policy"] == CSP and not INLINE.search(html)
+
+
+def test_admin_page_has_the_dialog_with_the_administrator_role(env):
+    _, admin, _ = env
+    html = admin.get("/admin/users").get_data(as_text=True)
+    d = _dialog(html)
+    assert d and 'data-role="admin"' in d and "<dd>Administrator</dd>" in d and 'id="acct-email-hint"' in d
+
+
+def test_security_page_links_to_itself_and_has_no_dialog(env, user_client):
+    uc, _ = user_client
+    html = uc.get("/account/security").get_data(as_text=True)
+    link = _tag(html, "account-open")
+    assert link and link.startswith("<a") and 'aria-current="page"' in link and 'href="/account/security"' in link
+    assert _dialog(html) is None and "accountdialog.js" not in html
+    assert 'name="confirm_password"' in html                                # the full page asks twice as well
+    for js in ("accountmodel.js", "totpflow.js", "security.js"):
+        assert f"/static/{js}" in html, js
+
+
+def test_google_only_account_sees_facts_but_no_password_rows(env):
+    app, _, _ = env
+    repos = app.extensions["smsgw"].repos
+    acct = repos.accounts.create("gina", role="user", status="active", external_id="uid-gina", now=1000,
+                                 email="gina@example.com", email_verified=True)
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["account_id"], s["epoch"], s["csrf"] = acct.id, acct.session_epoch, "x" * 43
+    html = c.get("/devices").get_data(as_text=True)
+    d = _dialog(html)
+    assert d and 'data-manage="1"' not in d and ">Google<" in d and "gina@example.com (verified)" in d
+    for ident in ("acct-password", "acct-email-form", "acct-2fa", "acct-open-password", "acct-open-2fa"):
+        assert f'id="{ident}"' not in d, ident
+    assert "there is no password to change here" in d
+
+
+def test_two_factor_state_is_rendered(env, user_client):
+    uc, csrf = user_client
+    from smsgw import totp
+    app = env[0]
+    clock = app.extensions["smsgw"].services.twofactor._now
+    secret = uc.post("/api/v1/account/totp/begin", headers=csrf).json["secret"]
+    assert uc.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, clock())}).status_code == 200
+    d = _dialog(uc.get("/devices").get_data(as_text=True))
+    assert '<dd id="acct-2fa-state">on</dd>' in d
+
+
+def test_public_pages_have_no_dialog(env):
+    c = env[0].test_client()
+    for path in ("/login", "/signup", "/password-reset/" + "A" * 43):
+        html = c.get(path).get_data(as_text=True)
+        assert _dialog(html) is None and 'id="account-open"' not in html, path
+
+
+def test_password_reset_page(env):
+    r = env[0].test_client().get("/password-reset/" + "A" * 43)
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and 'data-page="password-reset"' in html and f'data-token="{"A" * 43}"' in html
+    assert 'name="new_password"' in html and 'name="confirm_password"' in html and 'id="reset-code" hidden' in html
+    assert "/static/accountmodel.js" in html and "/static/password_reset.js" in html
+    assert r.headers["Content-Security-Policy"] == CSP and r.headers["Referrer-Policy"] == "no-referrer"
+    assert not INLINE.search(html)
+
+
+def test_login_page_forgot_panel_without_smtp_is_absent(env):
+    html = env[0].test_client().get("/login").get_data(as_text=True)
+    assert 'id="forgot-link"' not in html                                  # the env fixture has no mailer
+
+
+def test_dialog_script_uses_no_browser_dialogs_and_restores_focus():
+    js = (STATIC / "accountdialog.js").read_text()
+    assert not re.search(r"(?<![\w.])(?:window\.)?(?:alert|confirm|prompt)\(", js)        # no browser dialog boxes
+    assert "window.confirm" not in js and "innerHTML" not in js and "insertAdjacentHTML" not in js
+    assert "showModal" in js and '"cancel"' in js and '"close"' in js and "opener.focus()" in js
+    assert 'ev.key !== "Tab"' in js                                       # focus is kept inside
+    assert "SGTotpFlow.create" in js and "SGAccount" in js
+    sec = (STATIC / "security.js").read_text()
+    assert "SGTotpFlow.create" in sec and "/api/v1/account/totp/begin" not in sec   # one copy of the two-factor flow
+    for f in ("password_reset.js", "login.js", "totpflow.js", "accountmodel.js"):
+        t = (STATIC / f).read_text()
+        assert "innerHTML" not in t and "window.confirm" not in t and not re.search(r"(?<![\w.])alert\(", t), f

@@ -102,6 +102,17 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         state.app.jinja_env.autoescape = True
 
         @state.app.context_processor
+        def _account_facts():
+            # the header's "Your account" dialog (templates/_account_dialog.html); evaluated only for a signed-in page
+            def facts(acct) -> dict:
+                has_password, google = bool(acct.password_hash), bool(acct.external_id)
+                return {"has_password": has_password, "google": google,
+                        "manage": has_password and services.twofactor.is_local(acct),
+                        "methods": ", ".join(m for m, on in (("Password", has_password), ("Google", google)) if on) or "None",
+                        "phone_possible": acct.role == "user" and phoneauth is not None}
+            return {"account_facts": facts}
+
+        @state.app.context_processor
         def _push_banner():
             # evaluated lazily by the template and only for admins: push (FCM) not configured yet
             return {"push_unconfigured": lambda: fcm is not None and fcm.get() is None}

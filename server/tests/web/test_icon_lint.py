@@ -53,6 +53,14 @@ VISIBLE_TEXT_ALLOWED_REASONS = {
     "mobile-save": "changes a sign-in identifier (the account mobile number, phone sign-in)",
     "password-save": "changes the password and signs out every other browser (Task 71)",
     "sessions-revoke": "signs out every other browser of the account (Task 71)",
+    # (3b) the account dialog (templates/_account_dialog.html): the same security actions as on the Account security page
+    "acct-password-save": "changes the password and signs out every other browser (as password-save)",
+    "acct-2fa-begin": "starts the authenticator enrolment (as enrol-begin)",
+    "acct-2fa-activate": "submit of the TOTP enrolment confirmation (as totp-activate)",
+    "acct-codes-done": "erases the recovery codes from the dialog (as codes-done)",
+    "acct-2fa-disable": "turns two-factor authentication off (as disable-2fa)",
+    # (3c) the header: the signed-in name is the visible word of the "Your account" button (icon + name; icon only on phones)
+    "account-open": "the signed-in username in the header opens the account dialog",
     # (4) Google sign-in: icon + the word 'Google' (brand-neutral hand-drawn mark)
     "google-signin": "login page Google button",
     "invite-google": "invitation page Google button",

@@ -63,6 +63,7 @@
 <form id="password-form" autocomplete="off">
   <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
   <label>New password (at least 8 characters) <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+  <label>Confirm the new password <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>
   <label id="password-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
   {{ icon_button("password-save", "key", "Change password now", kind="primary", type="submit", text="Change password") }}
 </form>
@@ -104,9 +105,11 @@
 {{ icon_button("sessions-revoke", "log-out", "Sign out other sessions: every other browser", kind="danger", text="Sign out other sessions") }}
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='sessionsecurity.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='sessionsecurity.js') }}"></script>
 {% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
 <script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setupgate.js') }}"></script>
+<script src="{{ url_for('web.static', filename='totpflow.js') }}"></script>
 <script src="{{ url_for('web.static', filename='security.js') }}"></script>
 {% if phone_card %}<script src="{{ url_for('web.static', filename='phonesecurity.js') }}"></script>{% endif %}{% endif %}{% endblock %}
