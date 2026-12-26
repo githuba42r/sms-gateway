@@ -131,7 +131,8 @@ server tests and the extension tests (same pattern as the other `docs/test-vecto
 
 | Method + route | Why |
 |---|---|
-| `POST /api/v1/messages` | send an SMS (text only: a body with `attachments` is `403`) |
+| `POST /api/v1/messages` | send an SMS, or (roadmap E1) an MMS of text + `attachments`; a body with a `subject` is `403` |
+| `POST /api/v1/attachments` | (roadmap E1) stage one picture, raw body, the proof over its bytes; `?thumb_of=` is `403` |
 | `GET /api/v1/messages`, `GET /api/v1/messages/<id>` | read a conversation, check a job |
 | `GET /api/v1/conversations` | the messages list |
 | `GET /api/v1/contacts` (incl. `?q=`, `cursor`, `limit`) | read-only: names for numbers and recipient suggestions |
@@ -139,7 +140,7 @@ server tests and the extension tests (same pattern as the other `docs/test-vecto
 | `DELETE /api/v1/tokens/current` | sign out |
 
 Everything else answers `403 {"error":"extension_token_route_not_allowed"}` (tokens list/create/revoke other tokens, webhooks, device changes, pairing, contact writes and
-contact-sync doorbells, attachments, message delete/star/mark-read, account, admin, SSE, search, security). The extension token's scopes stay `read`+`send`; the allow-list is
+contact-sync doorbells, attachment downloads and deletes, message delete/star/mark-read, account, admin, SSE, search, security). The extension token's scopes stay `read`+`send`; the allow-list is
 in addition. A matrix test walks **every registered `/api/v1` route and method** and asserts allowed = exactly the table above (so a new route is denied until added on purpose).
 
 **6.4 Extension-only use, as best as possible.** (a) Key binding (§1.2) is the main control and is mandatory for every new extension token. (b) Origin check: when an extension token is
