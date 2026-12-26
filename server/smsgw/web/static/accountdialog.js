@@ -1,6 +1,6 @@
 // "Your account" dialog (templates/_account_dialog.html): opened by the signed-in name in the header. A modal <dialog>
 // (showModal makes the page behind inert); Tab is kept inside, Escape or the close button closes it and focus returns to the
-// header button. Panels (password, email, two-factor) replace the overview one at a time, with a Back button in the bar.
+// header button. Panels (name: every account; password, email, two-factor: local accounts) replace the overview one at a time, with a Back button in the bar.
 // Requests, checks and messages come from accountmodel.js; switching two-factor on and off from totpflow.js (the same flow
 // as the Account security page). Closing clears every typed password, code, secret and recovery code from the dialog.
 (function () {
@@ -11,7 +11,7 @@
   if (!dlg || !opener || opener.tagName !== "BUTTON") { return; }
   var manage = dlg.getAttribute("data-manage") === "1", role = dlg.getAttribute("data-role");
   var status = byId("acct-status"), back = byId("acct-back"), title = byId("acct-title");
-  var PANELS = ["acct-password", "acct-email-form", "acct-2fa"];
+  var PANELS = ["acct-profile", "acct-password", "acct-email-form", "acct-2fa"];
   var facts = { role: role, has_password: byId("acct-methods").getAttribute("data-password") === "1",
                 google: byId("acct-methods").getAttribute("data-google") === "1", phone: false,
                 email: null, email_verified: false, can_verify: false, totp: null };
@@ -125,6 +125,46 @@
     if (ev.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement) || document.activeElement === title)) {
       ev.preventDefault(); last.focus();
     } else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+  });
+
+  // ---- name: display name and username (every account) ----
+  var prof = byId("acct-profile"), dnCell = byId("acct-display-name"), unCell = byId("acct-username");
+  function current() { return { display_name: dnCell.getAttribute("data-value") || "", username: unCell.getAttribute("data-value") }; }
+  byId("acct-open-profile").addEventListener("click", function (ev) {
+    var cur = current();
+    prof.display_name.value = cur.display_name;
+    prof.username.value = cur.username;
+    codeBox(prof, false);
+    showPanel("acct-profile", ev.currentTarget);
+  });
+  prof.username.addEventListener("input", function () {   // the code is asked for only when the username changes
+    codeBox(prof, prof.username.value.trim() !== current().username && !!(facts.totp && facts.totp.totp_enabled));
+  });
+  prof.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var v = M.profileChange({ displayName: prof.display_name.value, username: prof.username.value, current: current(),
+                              password: prof.password ? prof.password.value : "", code: prof.code ? prof.code.value : "",
+                              recovery: prof.recovery ? prof.recovery.checked : false, hasPassword: facts.has_password,
+                              totpOn: !!(facts.totp && facts.totp.totp_enabled) });
+    if (v.error) { return formError(prof, M.localMessage(v.error)); }
+    if (v.none) { return showOverview("Nothing to change."); }
+    formError(prof, "");
+    var btn = byId("acct-profile-save");
+    btn.disabled = true; SG.setBusy(btn, true, "Saving your name");
+    SG.api("PUT", "/api/v1/account/profile", v.body).then(function (r) {
+      btn.disabled = false; SG.setBusy(btn, false);
+      if (!r.ok) { return formError(prof, M.errorMessage("profile", r)); }
+      var d = r.data || {};
+      dnCell.setAttribute("data-value", d.display_name || "");
+      dnCell.textContent = d.display_name || "none";
+      unCell.setAttribute("data-value", d.username);
+      unCell.textContent = d.username;
+      var label = opener.querySelector(".btn-text");         // the header button names the account
+      if (label) { label.textContent = d.username; }
+      ["aria-label", "title", "data-tip"].forEach(function (a) { opener.setAttribute(a, "Your account: " + d.username); });
+      prof.reset();
+      showOverview((d.changed || []).indexOf("username") >= 0 ? "Saved. Sign in with your new username from now on." : "Saved.");
+    });
   });
 
   if (!manage) { return; }

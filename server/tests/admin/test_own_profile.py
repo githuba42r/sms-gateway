@@ -56,7 +56,7 @@ def test_rename_with_two_factor_needs_a_code(env):
 
 @pytest.mark.parametrize("body,status,code", [
     ({}, 400, "nothing_to_change"), ({"username": ""}, 422, "invalid"), ({"username": "firebase:me"}, 422, "invalid"),
-    ({"display_name": "x" * 101}, 422, "invalid"), ({"display_name": "a‮b"}, 422, "invalid"), ({"display_name": 3}, 422, "invalid")])
+    ({"display_name": "x" * 101}, 422, "invalid"), ({"display_name": "a\u202eb"}, 422, "invalid"), ({"display_name": 3}, 422, "invalid")])
 def test_validation(env, body, status, code):
     c, h = env.user("alice")
     r = _put(c, h, dict(body, password=USER_PW))

@@ -35,7 +35,7 @@ def test_user_page_has_the_header_button_and_the_modal(env, user_client):
     for ident in ("acct-close", "acct-back", "acct-open-password", "acct-open-email", "acct-open-2fa", "acct-password",
                   "acct-email-form", "acct-2fa", "acct-2fa-disable", "acct-codes-done"):
         assert f'id="{ident}"' in d, ident
-    assert "<dd>normal</dd>" in d and "<dd>User</dd>" in d and ">Password<" in d
+    assert '<dd id="acct-username" data-value="normal">normal</dd>' in d and "<dd>User</dd>" in d and ">Password<" in d
     assert 'name="confirm"' in d                                           # new password asked twice
     for js in ("accountmodel.js", "totpflow.js", "accountdialog.js"):
         assert f"/static/{js}" in html, js
@@ -131,3 +131,37 @@ def test_admin_user_detail_offers_the_edit_button_only_on_the_own_record(env, us
     theirs = c.get(f"/admin/users/{other.id}").get_data(as_text=True)
     assert 'id="acct-open-here"' in mine and 'id="own-account"' in mine
     assert 'id="acct-open-here"' not in theirs
+
+
+def test_dialog_has_the_name_panel_and_the_google_row(env, user_client):
+    uc, csrf = user_client
+    assert uc.put("/api/v1/account/profile", headers=csrf, json={"display_name": "<b>Norm</b>"}).status_code == 200
+    d = _dialog(uc.get("/devices").get_data(as_text=True))
+    assert 'id="acct-display-name" data-value="&lt;b&gt;Norm&lt;/b&gt;">&lt;b&gt;Norm&lt;/b&gt;</dd>' in d     # escaped text
+    assert "<b>Norm</b>" not in d
+    form = re.search(r'<form id="acct-profile".*?</form>', d, re.S).group(0)
+    for name in ('name="display_name"', 'name="username"', 'name="password"', 'name="code"', 'id="acct-profile-save"'):
+        assert name in form, name
+    assert '<span class="btn-text">' not in form                            # icon-only save button
+    assert _tag(d, "acct-open-profile") and 'href="/account/security#google-accounts"' in _tag(d, "acct-google-link")
+    assert '<span id="acct-google-count">none linked</span>' in d
+    assert "<strong>pencil</strong> display name and username" in d
+
+
+def test_google_only_dialog_has_the_name_panel_without_a_password(env):
+    app, _, _ = env
+    repos = app.extensions["smsgw"].repos
+    acct = repos.accounts.create("gina", role="user", status="active", google_link=google_link("uid-gina"), now=1000)
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["account_id"], s["epoch"], s["csrf"] = acct.id, acct.session_epoch, "x" * 43
+    d = _dialog(c.get("/devices").get_data(as_text=True))
+    form = re.search(r'<form id="acct-profile".*?</form>', d, re.S).group(0)
+    assert 'name="username"' in form and 'name="password"' not in form and 'name="code"' not in form
+    assert _tag(d, "acct-open-profile") and '<span id="acct-google-count">1 linked</span>' in d
+
+
+def test_dialog_script_wires_the_name_panel():
+    js = (STATIC / "accountdialog.js").read_text()
+    assert '"/api/v1/account/profile"' in js and "M.profileChange" in js and "textContent = d.display_name" in js
+    assert js.index("acct-open-profile") < js.rindex("if (!manage) { return; }")       # also for Google-only accounts

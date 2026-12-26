@@ -70,7 +70,82 @@
     return { body: body };
   }
 
+  // The display-name and username rules of the server (identity.AccountService), for an early message only.
+  var MAX_NAME = 100, MAX_USERNAME = 150;
+  function nameProblem(displayName, username) {
+    if (String(displayName || "").trim().length > MAX_NAME) { return "name_too_long"; }
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(String(displayName || ""))) { return "name_control"; }
+    var u = String(username || "").trim();
+    if (!u) { return "username_required"; }
+    if (u.length > MAX_USERNAME) { return "username_too_long"; }
+    if (/^firebase:/i.test(u)) { return "username_reserved"; }
+    return null;
+  }
+
+  // v: {displayName, username, current: {display_name, username}, password, code, recovery, hasPassword, totpOn} for
+  // PUT /api/v1/account/profile. Only what changed is sent; a rename needs the password (and a code with two-factor on) when
+  // the account has one. {error} | {body} | {none: true} (nothing changed).
+  function profileChange(v) {
+    var p = nameProblem(v.displayName, v.username);
+    if (p) { return { error: p }; }
+    var cur = v.current || {}, name = String(v.displayName || "").trim(), user = String(v.username || "").trim(), body = {};
+    if (name !== (cur.display_name || "")) { body.display_name = name || null; }
+    if (user !== cur.username) {
+      body.username = user;
+      if (v.hasPassword) {
+        if (!v.password) { return { error: "current_required" }; }
+        body.password = v.password;
+      }
+      if (v.totpOn) {
+        var f = factor(v.code, v.recovery);
+        if (!f.code && !f.recovery_code) { return { error: "code_required" }; }
+        merge(body, f);
+      }
+    }
+    return Object.keys(body).length ? { body: body } : { none: true };
+  }
+
+  // Administrator edit of another account (PUT /api/v1/admin/users/<id>/profile). v: {displayName, username, email, current:
+  // {display_name, username, email}}. A cleared email is refused (an address cannot be removed, only replaced).
+  function adminProfile(v) {
+    var p = nameProblem(v.displayName, v.username);
+    if (p) { return { error: p }; }
+    var cur = v.current || {}, body = {};
+    var name = String(v.displayName || "").trim(), user = String(v.username || "").trim(), email = String(v.email || "").trim();
+    if (name !== (cur.display_name || "")) { body.display_name = name || null; }
+    if (user !== cur.username) { body.username = user; }
+    if (email.toLowerCase() !== String(cur.email || "").toLowerCase()) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { return { error: cur.email && !email ? "email_required" : "email_invalid" }; }
+      body.email = email;
+    }
+    return Object.keys(body).length ? { body: body } : { none: true };
+  }
+
+  // What the administrator is told after a successful profile save. r = the response body.
+  function adminProfileSaved(r) {
+    var d = r || {}, parts = [];
+    var named = (d.changed || []).filter(function (f) { return f !== "email"; });
+    if (named.length) { parts.push("Saved."); }
+    if (d.email_pending) {
+      parts.push("A verification link was sent to the new address" + (d.pending_email ? " (" + d.pending_email + ")" : "") +
+                 "; the current address stays until it is confirmed.");
+    }
+    return parts.length ? parts.join(" ") : "Nothing to change.";
+  }
+
+  // v: {next, confirm} for POST /api/v1/admin/users/<id>/password (the confirmation is always required).
+  function adminPassword(v) {
+    var p = passwordProblem(v.next, v.confirm === undefined ? "" : v.confirm);
+    return p ? { error: p } : { body: { new_password: v.next, confirm_password: v.confirm } };
+  }
+
   var LOCAL = {
+    name_too_long: "The display name can have at most " + MAX_NAME + " characters.",
+    name_control: "The display name cannot contain line breaks or control characters.",
+    username_required: "Enter a username.",
+    username_too_long: "The username can have at most " + MAX_USERNAME + " characters.",
+    username_reserved: "A username cannot start with “firebase:”.",
+    email_required: "An email address can be replaced but not removed.",
     current_required: "Enter your current password.",
     too_short: "The new password needs at least " + MIN_PASSWORD + " characters.",
     too_long: "The new password is too long (at most " + MAX_PASSWORD + " characters).",
@@ -95,6 +170,13 @@
     if (e === "smtp_not_configured") { return "This server cannot send email, so the address cannot be changed here."; }
     if (e === "invalid") { return d.detail ? d.detail.charAt(0).toUpperCase() + d.detail.slice(1) + "." : "Check the form."; }
     if (e === "not_enabled") { return "Two-factor authentication is already off."; }
+    if (e === "username_taken") { return "That username is taken. Choose another one."; }
+    if (e === "email_taken") { return "Another account uses that email address."; }
+    if (e === "nothing_to_change") { return "Nothing to change."; }
+    if (e === "cannot_modify_self") { return "Change your own account in the Your account dialog."; }
+    if (e === "no_local_password") { return "Google sign-in is required on this server, so this Google-only account cannot get a password."; }
+    if (e === "last_sign_in_method") { return "This is the account's last way to sign in, so it stays linked."; }
+    if (e === "invalid_state") { return d.detail ? d.detail.charAt(0).toUpperCase() + d.detail.slice(1) + "." : "Not possible in the account's current state."; }
     if (e === "enrolment_changed" || e === "no_pending_enrolment") { return "The setup changed meanwhile. Start it again."; }
     if (!res || res.status === 0) { return "Network error: could not reach the server."; }
     return e ? (d.detail ? e + ": " + d.detail : e) : "Request failed (" + res.status + ").";
@@ -133,9 +215,17 @@
     return "on (" + n + " recovery code" + (n === 1 ? "" : "s") + " left)";
   }
 
+  // the overview's "Google accounts" row: n linked accounts
+  function googleCountText(n) {
+    n = Number(n) || 0;
+    return n === 0 ? "none linked" : n + " linked";
+  }
+
   var api = { factor: factor, passwordChange: passwordChange, passwordReset: passwordReset, emailChange: emailChange,
               localMessage: localMessage, errorMessage: errorMessage, signInMethods: signInMethods, emailText: emailText,
-              emailHint: emailHint, twoFactorText: twoFactorText, MIN_PASSWORD: MIN_PASSWORD };
+              emailHint: emailHint, twoFactorText: twoFactorText, MIN_PASSWORD: MIN_PASSWORD,
+              profileChange: profileChange, adminProfile: adminProfile, adminProfileSaved: adminProfileSaved,
+              adminPassword: adminPassword, googleCountText: googleCountText };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGAccount = api; }
 })(this);

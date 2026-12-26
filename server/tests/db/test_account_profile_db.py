@@ -58,7 +58,7 @@ def test_display_name_rule(raw, want):
     assert AccountService.check_display_name(raw) == want
 
 
-@pytest.mark.parametrize("raw", ["x" * 101, "a\nb", "a\tb", "a\x00b", "a b", "a‮b", "a⁦b", 5, ["x"]])
+@pytest.mark.parametrize("raw", ["x" * 101, "a\nb", "a\tb", "a\x00b", "a\u2028b", "a\u202eb", "a\u2066b", 5, ["x"]])
 def test_display_name_rule_refuses(raw):
     with pytest.raises(ValueError):
         AccountService.check_display_name(raw)
