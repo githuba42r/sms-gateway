@@ -9,6 +9,9 @@ const { fakeIndexedDB, fakeStorage, scriptFetch } = require("./fakes.js");
 
 const ALLOWED = [
   ["POST", /^\/api\/v1\/messages$/],
+  // Roadmap E1: stage one picture for an MMS (raw body, the proof over its bytes; client.uploadPicture), then POST messages with
+  // its id in `attachments`. No DELETE/GET of attachments, no ?thumb_of= (the server refuses those for extension tokens).
+  ["POST", /^\/api\/v1\/attachments$/],
   ["GET", /^\/api\/v1\/messages$/],
   ["GET", /^\/api\/v1\/messages\/[^/?]+$/],
   ["GET", /^\/api\/v1\/conversations$/],
@@ -62,21 +65,29 @@ test("static: token calls use only allow-listed method + path pairs, and only cl
   }
 });
 
-test("dynamic: every token-authenticated client function stays inside the allow-list; send is text only", async () => {
+test("dynamic: every token-authenticated client function stays inside the allow-list; a send is text + attachments only", async () => {
   const KS = require("../src/keystore.js").make({ indexedDB: fakeIndexedDB() });
   const local = { server: "https://sms.example.com", token: "smsgw_t", bound: true, thumbprint: (await KS.newKey()).thumbprint };
   globalThis.self = { chrome: { storage: fakeStorage(local, {}) } };
   const C = require("../src/client.js");
   C.useKeystore(KS);
-  const seen = scriptFetch([[200, { messages: [], conversations: [], contacts: [], devices: [], jobs: [], ok: true }]]);
+  const seen = scriptFetch([[200, { id: "a1", messages: [], conversations: [], contacts: [], devices: [], jobs: [], ok: true }]]);
   await C.send("+61412345678", "hi", { device_id: "d1", sim: 1 });
+  const P = require("../src/pictures.js");
+  const up = await C.uploadPicture(new Uint8Array([0xff, 0xd8, 0xff, 1]), "image/jpeg", "a.jpg");
+  const b = P.sendBody("+61412345678", "", [up.id], { device_id: "d1" });
+  await C.send(b.to, b.text, b);
   await C.devices(); await C.conversations(); await C.messages("+61412345678", 50, "c"); await C.contactsPage("", '"e1"'); await C.job("j/1");
   await C.openEvents(new AbortController().signal);
   await C.signOut();
-  assert.strictEqual(seen.length, 8);
+  assert.strictEqual(seen.length, 10);
   for (const s of seen) {
     const u = new URL(s.url);
     assert.ok(allowed(s.init.method, u.pathname), s.init.method + " " + u.pathname);
+    assert.ok(!u.search.includes("thumb_of"), "no thumbnail uploads");
   }
-  assert.deepStrictEqual(Object.keys(JSON.parse(seen[0].init.body)).sort(), ["device_id", "sim", "text", "to"], "no attachments");
+  assert.deepStrictEqual(Object.keys(JSON.parse(seen[0].init.body)).sort(), ["device_id", "sim", "text", "to"], "a plain text send");
+  assert.strictEqual(new URL(seen[1].url).pathname, "/api/v1/attachments");
+  assert.deepStrictEqual(Object.keys(JSON.parse(seen[2].init.body)).sort(), ["attachments", "device_id", "text", "to"], "no subject");
+  for (const s of seen) { if (s.init.body && typeof s.init.body === "string") { assert.ok(!("subject" in JSON.parse(s.init.body))); } }
 });
