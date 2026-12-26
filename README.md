@@ -21,10 +21,13 @@ uploaded to your server, where you read, search and forward them. No VPN, no rel
 | **Everything encrypted** | Messages, numbers and contacts are encrypted at rest with the server's master key; the push "doorbell" carries no text and no recipient. |
 
 Roles: an **admin** account manages the server only (users and devices as metadata, push, authentication, email, audit log) and can never
-see messages, contacts or attachments. A **user** account registers phones, creates API tokens and webhooks, and sends messages. If you
-administer your own server you therefore keep two accounts. In the web app the admin sees only **Users** and **Settings**; a user sees
-**Messages, Conversations, Contacts, Devices, Webhooks, API tokens**. Both open *Your account* (password, email address, two-factor on or
-off) with their name in the header, and the full page through the shield icon next to it (*Account security*, `/account/security`).
+see messages, contacts or attachments. On a user's page (**Users**, then the account) the admin can edit any other account: display
+name, username and email address (a new address is confirmed by its emailed link), set a new password, turn two-factor off and unlink
+Google accounts; every change is audit-logged by field name. A **user** account registers phones, creates API tokens and webhooks, and
+sends messages. If you administer your own server you therefore keep two accounts. In the web app the admin sees only **Users** and
+**Settings**; a user sees **Messages, Conversations, Contacts, Devices, Webhooks, API tokens**. Both open *Your account* (display name and
+username, password, email address, two-factor on or off, linked Google accounts) with their name in the header, and the full page through
+the shield icon next to it (*Account security*, `/account/security`).
 
 ## How it works
 

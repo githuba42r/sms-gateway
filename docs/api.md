@@ -747,7 +747,7 @@ characters). The public key itself is never returned.
 
 ## Account security
 
-Local (password) accounts only (except `sessions/revoke` and [Google accounts](#google-accounts)); Google-only accounts get `404 not_applicable`. All **session**,
+Local (password) accounts only (except `sessions/revoke`, `profile` and [Google accounts](#google-accounts)); Google-only accounts get `404 not_applicable`. All **session**,
 rate limit 30/min per account.
 Re-authenticating calls need `{"password", "code"}` or `{"password", "recovery_code"}` and share the login lockout (wrong
 answers return `403 {"error":"invalid_credentials"}`).
@@ -878,8 +878,8 @@ the Users page chips.
 ### `GET /api/v1/admin/users`
 
 All accounts, local and cloud (Google) together. Query `type=local|cloud`, `status=` (e.g. `pending`, `invited`,
-`disabled` = blocked), `q=` (substring of username/email), `page`, `page_size` (max 200, default 50).
-`200 {"users":[{id,username,email,email_verified,role,status,created_ts,totp_enabled,type,device_count,last_seen_ts}],
+`disabled` = blocked), `q=` (substring of username, email or display name), `page`, `page_size` (max 200, default 50).
+`200 {"users":[{id,username,display_name,email,email_verified,role,status,created_ts,totp_enabled,type,device_count,last_seen_ts}],
 "total","page","page_size","smtp_configured"}`; each user also carries `google_linked` (bool) and `google_links` (count).
 `type` is `cloud` when the account has a Google link. `400 bad_type`.
 
