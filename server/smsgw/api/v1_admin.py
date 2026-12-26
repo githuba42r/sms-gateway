@@ -125,6 +125,10 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps, phoneauth=No
                 and not phoneauth.push_ready()):
             return jsonify(error="push_not_configured",
                            detail="phone sign-in needs push messaging (FCM): set it up under Settings, Push messaging"), 422
+        from .web import firebase_sdk_available
+        if isinstance(body, dict) and body.get("google_required") is True and not firebase_sdk_available():
+            return jsonify(error="google_not_ready",
+                           detail="Google sign-in must be enabled and configured (and its SDK vendored) before it can be required"), 422
         try:
             fields = services.auth.update(body)
         except AuthSettingsError as e:

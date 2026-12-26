@@ -5,7 +5,7 @@ from e2e_helpers import make_app
 from jobs.conftest import Clock
 
 PW = "correct horse battery"
-GATED_PAGES = ["/login", "/signup", "/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversation/%2B614",
+GATED_PAGES = ["/login", "/admin/login", "/signup", "/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversation/%2B614",
                "/admin", "/admin/users", "/admin/settings", "/admin/fcm", "/admin/auth", "/admin/email",
                "/admin/audit", "/admin/accounts", "/account/security", "/invite/" + "a" * 30,
                "/verify-email/" + "a" * 30, "/totp/recover/" + "a" * 30, "/password-reset/" + "a" * 30]

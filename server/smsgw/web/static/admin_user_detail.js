@@ -43,6 +43,13 @@
       fact(dl, "Role", u.role); fact(dl, "Status", u.status === "disabled" ? "blocked" : u.status);
       fact(dl, "Two-factor", u.type === "cloud" ? "handled by Google" : (u.totp_enabled ? "on" : "off"));
       fact(dl, "Created", SG.fmtTime(u.created_ts, false)); fact(dl, "Last seen", u.last_seen_ts ? SG.fmtTime(u.last_seen_ts, false) : "never");
+      // linked Google accounts: each one's email, how it was linked, when, and its last sign-in
+      var links = res.data.google_accounts || [];
+      fact(dl, "Google linked", links.length ? (links.length === 1 ? "yes" : "yes, " + links.length + " accounts") : "no");
+      links.forEach(function (l) {
+        fact(dl, "Google account", SG.clean(l.email || "(no email recorded)") + " (" + l.via + "), linked " + SG.fmtTime(l.linked_ts, false) +
+             ", last sign-in " + (l.last_used_ts ? SG.fmtTime(l.last_used_ts, false) : "never"));
+      });
       var acts = SG.clear(byId("u-actions"));
       if (u.status === "active") {
         acts.appendChild(btn("ban", "Block this user", "danger", function () {

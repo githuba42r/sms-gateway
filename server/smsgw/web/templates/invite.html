@@ -6,13 +6,24 @@
 <section class="card narrow" id="link-box" data-token="{{ token }}">
 <h1>Accept your invitation</h1>
 <div id="invite-form-box">
+{% if google_only %}
+{# Google sign-in required: user invitations are accepted with Google only (the server refuses the password for them). An
+   administrator invitation keeps the password: the subtle link reveals the form (invite.js). #}
+<p>This server requires Google sign-in. Continue with the Google account you want to use for this account.</p>
+<p class="center">{{ icon_button("invite-google", "google", "Continue with Google", kind="primary", text="Google") }}</p>
+<p class="muted">You can use ANY Google account (its email does not have to match the invited address). It becomes the sign-in for this invited account, and this invitation link is then used up.</p>
+<p class="center muted" id="invite-password-row"><a href="#invite-form" id="invite-password-reveal" aria-controls="invite-password-box" aria-expanded="false">Administrator invitation? Set a password instead</a></p>
+<div id="invite-password-box" hidden>
+{% endif %}
 <p>Choose a password for your account. At least 8 characters.</p>
 <form id="invite-form" autocomplete="off">
   <label>New password <input name="password" type="password" autocomplete="new-password" required minlength="8"></label>
   <label>Repeat password <input name="again" type="password" autocomplete="new-password" required minlength="8"></label>
   {{ icon_button("invite-submit", "check", "Set password and continue", kind="primary", type="submit", text="Set password and continue") }}
 </form>
-{% if google %}
+{% if google_only %}
+</div>
+{% elif google %}
 <p class="sep" id="google-sep">or continue with Google</p>
 <p class="center">{{ icon_button("invite-google", "google", "Continue with Google", text="Google", extra_attrs={"aria-describedby": "google-sep"}) }}</p>
 <p class="muted">You can use ANY Google account (its email does not have to match the invited address). It becomes the sign-in for this invited account, and this invitation link is then used up.</p>

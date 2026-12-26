@@ -1,11 +1,13 @@
 """Identifier resolution and enumeration safety (spec §2.1, D1-D6, §9 resolution matrix): every case that must not ring gets
 the identical answer through a phantom request, and the ring runs on the background executor only."""
+import dataclasses
 import statistics
 import time
 
 import pytest
 from sqlalchemy import update
 
+from e2e_helpers import google_link
 from smsgw.db import schema as s
 
 from .conftest import EMAIL, SIM, AllowAll, PhoneWorld
@@ -16,6 +18,12 @@ def w(tmp_path):
     w = PhoneWorld(tmp_path)
     w.ns.services.limiter = AllowAll()          # the matrix makes many starts: limits are tested in test_limits.py
     return w
+
+
+def _google(w, acct, uid):
+    """A Google link instead of the password (a Google-only account)."""
+    assert w.ns.repos.google_links.add(dataclasses.replace(google_link(uid), account_id=acct.id), limit=5) == "ok"
+    _sql(w, s.accounts, s.accounts.c.id == acct.id, password_hash=None)
 
 
 def _sql(w, table, where, **values):
@@ -64,7 +72,7 @@ def _scenario(w, name):
         _sql(w, s.accounts, s.accounts.c.id == acct.id, password_hash=None)
         repos.accounts.set_status(acct.id, "invited")
     elif name == "google":
-        _sql(w, s.accounts, s.accounts.c.id == acct.id, external_id="google-uid-1", password_hash=None)
+        _google(w, acct, "google-uid-1")
     elif name == "suspended":
         repos.accounts.set_phone_auth_suspended(acct.id, int(w.clock.t) + 3600)
     elif name == "overcap":
@@ -236,7 +244,7 @@ def test_google_linked_account_rings_and_completes(w):
     """Task 70: a Google-linked active user (no local password) signs in by phone; approval alone is enough."""
     _, _, ph = w.user("gina", "gina@example.com")
     acct = w.ns.repos.accounts.by_username("gina")
-    _sql(w, s.accounts, s.accounts.c.id == acct.id, external_id="google-uid-9", password_hash=None)
+    _google(w, acct, "google-uid-9")
     b = w.browser()
     assert b.start("gina@example.com").status_code == 200
     ring = ph.last_auth()

@@ -197,7 +197,6 @@ class AccountLifecycle:
         if acct is None or acct.status != "invited":
             return None
         if not self._repos.accounts.activate_invited(acct.id, password_hash=hash_password(pw, self._iterations),
-                                                     external_id=None,
                                                      email_verified=meta_of(tok).get("emailed") is True):
             return None
         fresh = self._repos.accounts.get(acct.id)
@@ -316,7 +315,7 @@ class AccountLifecycle:
 def user_view(a: Account) -> dict:
     return {"id": a.id, "username": a.username, "email": a.email, "email_verified": a.email_verified,
             "role": a.role, "status": a.status, "created_ts": a.created_ts,
-            "kind": "google" if (a.external_id and not a.password_hash) else "local",
-            "totp_enabled": a.totp_enabled}
+            "kind": "google" if (a.google_linked and not a.password_hash) else "local",
+            "totp_enabled": a.totp_enabled, "google_linked": a.google_linked, "google_links": a.google_link_count}
 
 

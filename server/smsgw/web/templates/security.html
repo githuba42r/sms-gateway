@@ -99,6 +99,26 @@
 </section>
 {% endif %}
 {% endif %}
+<section class="card" id="google-accounts" data-has-password="{{ '1' if has_password else '0' }}" data-role="{{ account.role }}">
+<h2>Google accounts</h2>
+<div id="google-banner" class="notice" hidden>
+  <p><strong>This server requires Google sign-in.</strong> Link a Google account now: once one is linked, you sign in with Google and your password no longer signs you in here.</p>
+</div>
+<p>Sign in with any of the Google accounts linked here (at most <span id="google-limit">5</span>). A Google account can belong to one account on this server only.</p>
+<ul id="google-list" class="plain"></ul>
+<p id="google-none" class="muted" hidden>No Google account is linked yet.</p>
+<p id="google-off" class="muted" hidden>Google sign-in is not switched on for this server, so no Google account can be linked now.</p>
+<p id="google-full" class="muted" hidden>The maximum number of Google accounts is linked. Unlink one to link another.</p>
+<div class="actions">{{ icon_link("/login?link=google", "google", "Link a Google account", id="google-link", extra_attrs={"hidden": true}) }}</div>
+<div class="reset-panel" id="google-reset-panel" role="group" aria-labelledby="google-reset-title" tabindex="-1" hidden>
+  <h3 id="google-reset-title">Unlink this Google account?</h3>
+  <p><strong id="google-reset-name">The Google account</strong> can then no longer be used to sign in to this account. You can link it again later.</p>
+  <div class="actions">
+    {{ icon_button("google-reset-confirm", "trash", "Yes, unlink the Google account", kind="danger-solid", text="Unlink") }}
+    {{ icon_button("google-reset-cancel", "x", "Cancel, keep the Google account linked") }}
+  </div>
+</div>
+</section>
 <section class="card" id="sessions-card">
 <h2>Sessions</h2>
 <p>Signed in somewhere you no longer use, or on a computer that is not yours? Sign out every other browser signed in to this account. This browser stays signed in. API tokens are separate: revoke them under API tokens.</p>
@@ -107,6 +127,8 @@
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='sessionsecurity.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlelinksmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googleaccounts.js') }}"></script>
 {% if applicable %}<script src="{{ url_for('web.static', filename='vendor/qrcode.js') }}"></script>
 <script src="{{ url_for('web.static', filename='qrdraw.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setupgate.js') }}"></script>

@@ -11,6 +11,18 @@
     byId("invite-done").hidden = false;
   }
 
+  // Google sign-in required: the password form (administrator invitations only) waits behind a subtle link
+  var reveal = byId("invite-password-reveal");
+  if (reveal) {
+    reveal.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      byId("invite-password-box").hidden = false;
+      reveal.setAttribute("aria-expanded", "true");
+      byId("invite-password-row").hidden = true;
+      byId("invite-form").password.focus();
+    });
+  }
+
   var gbtn = byId("invite-google");
   if (gbtn) {
     var claimer = window.SGInviteClaim.create({
@@ -30,6 +42,7 @@
         var d = res.data || {};
         return SG.flash(d.error === "invalid_or_expired"
           ? "This invitation link is invalid, was already used or has expired. Ask the administrator to send a new one."
+          : d.error === "google_required" ? "This server requires Google sign-in for this invitation: use Continue with Google."
           : "Not saved: " + SG.errorText(res));
       }
       f.reset();

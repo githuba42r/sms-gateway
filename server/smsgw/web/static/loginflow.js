@@ -1,15 +1,17 @@
 // Two-step sign-in logic, DOM-free so it runs under node (tests/web/js/loginflow.test.js).
 //   env.api(method, path, body) -> Promise<{status, ok, data}>;  env.errorText(res)
-//   env.ui: done(), showSecondStep(emailRecoveryOffered), showFirstStep(msg), flash(msg), showRecoveryNotice(remaining),
+//   env.ui: done(res), showSecondStep(emailRecoveryOffered), showFirstStep(msg), flash(msg), showRecoveryNotice(remaining),
 //           showEmailRecoverySent()
 (function (root) {
   "use strict";
   function create(env) {
-    var ui = env.ui, challenge = null;
+    var ui = env.ui, challenge = null, last = null;          // last: the sign-in answer (its role and link_google)
 
     function fail(res) {
-      ui.flash(res.data && res.data.error === "pending_approval"
-        ? "Your account is waiting for administrator approval." : "Sign in failed: " + env.errorText(res));
+      var e = res.data && res.data.error;
+      ui.flash(e === "pending_approval" ? "Your account is waiting for administrator approval."
+        : e === "google_required" ? "This server requires Google sign-in for your account: use the Google button."
+        : "Sign in failed: " + env.errorText(res));
     }
 
     function submitPassword(username, password) {
@@ -18,7 +20,7 @@
           challenge = res.data.challenge;
           return ui.showSecondStep(res.data.email_recovery === true);
         }
-        return res.ok ? ui.done() : fail(res);
+        return res.ok ? ui.done(res) : fail(res);
       });
     }
 
@@ -31,7 +33,8 @@
         if (res.ok) {
           challenge = null;
           var left = res.data && res.data.recovery_codes_remaining;
-          return typeof left === "number" ? ui.showRecoveryNotice(left) : ui.done();
+          last = res;
+          return typeof left === "number" ? ui.showRecoveryNotice(left) : ui.done(res);
         }
         if (res.data && (res.data.error === "challenge_expired" || res.data.error === "invalid_challenge")) {
           challenge = null;
@@ -58,7 +61,7 @@
     }
 
     function cancel() { challenge = null; }
-    function continueAfterNotice() { ui.done(); }
+    function continueAfterNotice() { ui.done(last); }
 
     // invitation claim banner "Cancel": drops the signed claim cookie server side. A failure (network, API) keeps the banner,
     // re-enables the control and reports in the aria-live region, so Cancel can simply be pressed again.

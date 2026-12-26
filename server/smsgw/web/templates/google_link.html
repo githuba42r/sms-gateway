@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
+{% block title %}Link a Google account - SMS Gateway{% endblock %}
+{% block page %}google-link{% endblock %}
+{% block bodydata %} data-google="1"{% endblock %}
+{% block content %}
+{# Served at /login?link=google for a signed-in account: the login page's address, so the Google sign-in popup runs under the
+   same page policy as Google sign-in itself. The ID token is posted to /api/v1/account/google (session + CSRF). #}
+<section class="card narrow">
+<h1>Link a Google account</h1>
+<p>Choose the Google account to link to <strong>{{ account.username }}</strong>. You can then sign in with it. A Google account can belong to one account on this server only.</p>
+<p class="center">{{ icon_button("google-signin", "google", "Link a Google account: sign in with Google", kind="primary", text="Google") }}</p>
+<p>{{ icon_link("/account/security#google-accounts", "arrow-left", "Back to Account security without linking") }}</p>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('web.static', filename='vendor/firebase/firebase-auth.bundle.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlelogin.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlelinksmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlelink.js') }}"></script>
+{% endblock %}

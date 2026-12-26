@@ -96,7 +96,7 @@ def test_firebase_login_uses_settings_project_id(tmp_path):
     _enable(env)
     r = anon.post("/api/v1/auth/login/firebase", json={"id_token": "good"})
     assert r.status_code == 200 and r.json["csrf_token"]
-    acct = env.ns.repos.accounts.by_external_id("uid-1")
+    acct = env.ns.repos.accounts.by_google_uid("uid-1")
     assert acct and acct.status == "active" and acct.password_hash is None        # signup open, no approval
     anon = env.app.test_client()                     # (a session cookie would demand a CSRF token)
     assert anon.post("/api/v1/auth/login/firebase", json={"id_token": "bad"}).status_code == 401

@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 
+from e2e_helpers import google_link
 from smsgw.db.repos import (
     ApiToken, Conflict, Device, Job, PairingToken, Sim, Webhook, WebhookDelivery,
 )
@@ -22,12 +23,12 @@ def test_migration_matches_schema(engine):
 
 # accounts
 def test_create_and_get_account(repos):
-    a = repos.accounts.create("bob", external_id="uid1", password_hash="h", now=5)
+    a = repos.accounts.create("bob", google_link=google_link("uid1"), password_hash="h", now=5)
     got = repos.accounts.get(a.id)
     assert got == a
-    assert (got.username, got.role, got.status, got.external_id, got.created_ts) == ("bob", "user", "pending", "uid1", 5)
+    assert (got.username, got.role, got.status, got.google_link_count, got.created_ts) == ("bob", "user", "pending", 1, 5)
     assert repos.accounts.by_username("bob") == a
-    assert repos.accounts.by_external_id("uid1") == a
+    assert repos.accounts.by_google_uid("uid1") == a
     assert repos.accounts.get("nope") is None and repos.accounts.by_username("x") is None
 
 

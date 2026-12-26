@@ -17,7 +17,7 @@ uploaded to your server, where you read, search and forward them. No VPN, no rel
 | **Web app** | Conversations (threaded, live), send SMS/MMS, Contacts (edit your phone's address book from the browser), devices and SIMs, webhooks, API tokens, sign-in security. |
 | **API and API tokens** | Send and read messages from your own software with scoped tokens (`curl`, scripts, home automation). Signed, retried webhooks for received, sent, delivered and failed messages. |
 | **Browser extensions** (Chrome, Firefox) | Send a text and browse conversations from the toolbar, with contact names and typeahead. Signs in with OAuth 2.0 + PKCE and a token tied to that one browser. |
-| **Sign-in options** | Password (+ optional authenticator code), Google (optional, your own Firebase project), and approval on your registered phone (number matching). Forgotten passwords are reset by an emailed one-time link (needs SMTP and a verified email; administrators too). |
+| **Sign-in options** | Password (+ optional authenticator code), Google (optional, your own Firebase project; link up to 5 Google accounts per account, and optionally require Google sign-in for users while administrators keep their password at `/admin/login`), and approval on your registered phone (number matching). Forgotten passwords are reset by an emailed one-time link (needs SMTP and a verified email; administrators too). |
 | **Everything encrypted** | Messages, numbers and contacts are encrypted at rest with the server's master key; the push "doorbell" carries no text and no recipient. |
 
 Roles: an **admin** account manages the server only (users and devices as metadata, push, authentication, email, audit log) and can never
@@ -111,6 +111,9 @@ In short:
 Passwords always work. To also offer *Sign in with Google* using the same Firebase project: **Settings → Authentication** (`/admin/auth`) is a six-step guide
 (step 4: enable the Google provider, add your domain to Firebase's authorised domains, paste the Web app config; step 3: signup rules; step 6: phone sign-in). Google sign-in needs a small reverse-proxy rule for the login page,
 which step 5 of that page generates for you and [docs/self-hosting.md](docs/self-hosting.md#login-security-setup-also-in-the-app-settings-authentication) explains. Skip it if you only want passwords.
+Each account links its Google accounts under **Account security** (an invitation accepted with Google is linked automatically). Step 3 can then
+**require Google sign-in**: users with a linked Google account sign in with Google only and local signup closes; administrators always keep
+the password form at `/admin/login`.
 
 ### 4. Email (recommended)
 

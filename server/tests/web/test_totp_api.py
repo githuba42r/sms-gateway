@@ -2,6 +2,7 @@ import re
 
 import pytest
 
+from e2e_helpers import google_link
 from smsgw import totp
 from smsgw.db.repos import Account
 
@@ -217,7 +218,7 @@ def test_regenerate_recovery_codes_needs_password_and_code(env, clock):
 def test_enrolment_not_applicable_for_firebase_accounts(env):
     app, _, _ = env
     ns = app.extensions["smsgw"]
-    fb = ns.repos.accounts.create("firebase:uid9", status="active", external_id="uid9")
+    fb = ns.repos.accounts.create("firebase:uid9", status="active", google_link=google_link("uid9"))
     c = app.test_client()
     with c.session_transaction() as s:
         s["account_id"], s["csrf"] = fb.id, "tok"

@@ -104,7 +104,7 @@ def test_firebase_identity_maps_uid_and_autocreates(repos):
     fb = FirebaseIdentity("p", repos.accounts, signup_enabled=True, requires_approval=False,
                           verifier=verifier)
     a = fb.authenticate({"id_token": "good"})
-    assert a.external_id == "uid-9" and a.status == "active" and a.role == "user"
+    assert repos.accounts.by_google_uid("uid-9").id == a.id and a.status == "active" and a.role == "user"
     assert fb.authenticate({"id_token": "good"}).id == a.id
     assert fb.authenticate({"id_token": "bad"}) is None
     assert fb.authenticate({}) is None
@@ -134,7 +134,7 @@ def test_firebase_pending_until_approved(repos):
     _first_admin(repos)
     fb = _fb(repos, signup_enabled=True, requires_approval=True)
     assert fb.check({"id_token": "x"}) == (None, "pending_approval")
-    a = repos.accounts.by_external_id("u1")
+    a = repos.accounts.by_google_uid("u1")
     assert a.status == "pending"
     assert fb.authenticate({"id_token": "x"}) is None
     repos.accounts.set_status(a.id, "active")

@@ -30,6 +30,7 @@
     signup_disabled: "Signups are closed and this Google account has no invitation. Open your invitation link and press the Google button, or ask an admin to invite this address.",
     google_email_unverified: "Google has not verified the email address of this Google account, so it cannot be used to accept an invitation. Verify the address with Google or choose another Google account.",
     invitation_expired: "This invitation is no longer valid (it was already used, replaced, revoked or has expired). Ask an administrator to send a new invitation.",
+    google_already_linked: "This Google account already belongs to an account on this server, so it cannot accept this invitation. Open the invitation link again and choose another Google account.",
     setup_required: "This server has not been set up yet."
   };
 
@@ -42,8 +43,11 @@
     return SERVER[code] || "Sign in failed.";
   }
 
+  // env.endpoint / env.serverMessage (optional): where the ID token goes and how its errors read. The security page's
+  // "Link a Google account" (googlelink.js) reuses this flow with POST /api/v1/account/google.
   function create(env) {
     var ui = env.ui, state = "idle", initPromise = null;     // idle | loading | ready | unconfigured | nosdk | failed
+    var endpoint = env.endpoint || "/api/v1/auth/login/firebase", explainServer = env.serverMessage || serverMessage;
 
     function init() {
       if (!env.sdk) { state = "nosdk"; return Promise.resolve(state); }
@@ -71,11 +75,11 @@
       catch (e) { attempt = Promise.reject(e); }
       ui.busy(true);
       return attempt.then(function (idToken) {
-        return env.api("POST", "/api/v1/auth/login/firebase", { id_token: idToken });
+        return env.api("POST", endpoint, { id_token: idToken });
       }).then(function (res) {
         if (res.ok) { return ui.done(res); }
         var e = res.data && res.data.error;
-        return ui.flash(serverMessage(e, res.data));
+        return ui.flash(explainServer(e, res.data));
       }).catch(function (err) {
         var code = err && err.code;
         ui.flash(messageFor(code) || "Google sign-in failed.");

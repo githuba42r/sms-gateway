@@ -34,6 +34,11 @@ _NOTICES = {
     "password_reset": ("The password of your account was reset",
                        "The password of your account {name} was reset with an emailed link, and every browser "
                        "signed in to the account was signed out."),
+    "google_linked": ("A Google account was linked to your account",
+                      "A Google account was linked to your account {name} from its Account security page. It can now be "
+                      "used to sign in."),
+    "google_unlinked": ("A Google account was unlinked from your account",
+                        "A Google account was unlinked from your account {name}. It can no longer be used to sign in."),
     "email_changed": ("The email address of your account was changed",
                       "The email address of your account {name} was changed to {new_email}."),
 }

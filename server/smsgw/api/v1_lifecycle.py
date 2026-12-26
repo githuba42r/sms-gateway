@@ -133,6 +133,12 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
     def invite_accept():
         rate_limit(services, f"token:ip:{client_key()}", 30, 60)
         b = _body()
+        if services.auth.google_required():
+            # Google sign-in required (spec §3.4): a user invitation is accepted with Google only (nothing is consumed);
+            # an administrator invitation keeps the password
+            target = services.lifecycle.claim_target(b.get("token"))
+            if target is not None and target[0].role != "admin":
+                return jsonify(error="google_required", detail="accept this invitation with Google"), 403
         try:
             acct = services.lifecycle.accept_invite(b.get("token"), b.get("password"))
         except ValueError as e:                               # password policy: the token is still valid

@@ -24,7 +24,7 @@ _PATTERNS = {
     "projectId": _PROJECT_RE,
     "messagingSenderId": re.compile(r"^[0-9]{3,30}$"),
 }
-_BOOLS = ("firebase_enabled", "signup_enabled", "signup_requires_approval", "phone_signin_enabled")
+_BOOLS = ("firebase_enabled", "signup_enabled", "signup_requires_approval", "phone_signin_enabled", "google_required")
 
 
 class AuthSettingsError(ValueError):
@@ -52,9 +52,18 @@ class AuthConfig:
     def firebase_enabled(self) -> bool:
         """An explicit admin choice wins. Never chosen: the environment decides, and only
         ``IDENTITY_PROVIDER=firebase`` (with ``FIREBASE_PROJECT_ID`` or a saved project id) turns Google sign-in on."""
-        v = self._stored().get("firebase_enabled")
+        return self._enabled_in(self._stored())
+
+    def _enabled_in(self, d: dict) -> bool:
+        v = d.get("firebase_enabled")
         default = self._env.identity_provider == "firebase"
-        return (default if v is None else bool(v)) and bool(self.project_id())
+        return (default if v is None else bool(v)) and bool(d.get("project_id") or self._env_project)
+
+    def google_required(self) -> bool:
+        """Google sign-in required (spec §3.4): every account that is not an administrator signs in with Google only (no
+        local password sign-in or signup). Only in effect while Google sign-in is enabled and configured, so a later change
+        of the Firebase configuration can never lock the users out."""
+        return bool(self._stored().get("google_required")) and self.firebase_ready()
 
     def _legacy_web_config(self) -> Optional[dict]:
         try:
@@ -79,10 +88,13 @@ class AuthConfig:
 
     def web_config(self) -> Optional[dict]:
         """The public web config iff complete and consistent with the project id, else None."""
-        cfg = self._stored().get("web_config")
+        return self._web_config_in(self._stored())
+
+    def _web_config_in(self, d: dict) -> Optional[dict]:
+        cfg = d.get("web_config")
         if not isinstance(cfg, dict):
             cfg = self._legacy_web_config()           # fallback: the pre-Task-23 settings key
-        pid = self.project_id()
+        pid = d.get("project_id") or self._env_project or None
         if not isinstance(cfg, dict) or not pid or any(not cfg.get(k) for k in REQUIRED_WEB_FIELDS):
             return None
         if cfg["projectId"] != pid:
@@ -107,7 +119,8 @@ class AuthConfig:
                 "firebase_configured": self.web_config() is not None,
                 "local_login_enabled": True,
                 "signup_enabled": self.signup_enabled(), "signup_requires_approval": self.requires_approval(),
-                "phone_signin_enabled": self.phone_signin_enabled()}
+                "phone_signin_enabled": self.phone_signin_enabled(),
+                "google_required": self.google_required()}
 
     # ---- update ----
     def update(self, body: Any) -> list[str]:
@@ -162,5 +175,13 @@ class AuthConfig:
         if new.get("firebase_enabled") and (not pid or not wc):
             raise AuthSettingsError("firebase_not_configured",
                                     "set project_id and the complete web_config before enabling Firebase sign-in")
+        if new.get("google_required"):
+            ready = self._enabled_in(new) and self._web_config_in(new) is not None
+            if body.get("google_required") is True and not ready:
+                raise AuthSettingsError("google_not_ready",
+                                        "Google sign-in must be enabled and configured before it can be required")
+            if not ready:
+                raise AuthSettingsError("google_required_on",
+                                        "turn off \"Require Google sign-in\" before switching Google sign-in off or changing its setup")
         self._repo.set(KEY, json.dumps(new, separators=(",", ":"), sort_keys=True))
         return fields
