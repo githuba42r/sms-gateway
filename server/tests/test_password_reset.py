@@ -38,6 +38,13 @@ def add_user(w, username="alice", email="alice@example.com", verified=True, pass
     return a
 
 
+def enable_totp(w, account_id, secret):
+    """Two-factor on for an account with a verified email: the confirm route would wait for an emailed link (ownchanges.py), so
+    this switches it on through the service. Returns the recovery codes."""
+    step = totp.verify(secret, totp.code_at(secret, w.clock.t), w.clock.t)
+    return w.ns.services.twofactor.activate(w.repos.accounts.get(account_id), step)
+
+
 def login(w, username="alice", password=PW):
     c = w.app.test_client()
     return c, c.post("/api/v1/auth/login", json={"username": username, "password": password})
@@ -244,12 +251,11 @@ def test_password_checks_leave_the_link_usable(tmp_path):
 
 def test_two_factor_account_needs_the_code(tmp_path):
     w = build(tmp_path)
-    add_user(w)
+    alice = add_user(w)
     c, r = login(w)
     csrf = {"X-CSRF-Token": r.json["csrf_token"]}
     secret = c.post("/api/v1/account/totp/begin", headers=csrf).json["secret"]
-    ok = c.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, w.clock.t)})
-    codes = ok.json["recovery_codes"]
+    codes = enable_totp(w, alice.id, secret)
     w.clock.t += 30
     request_reset(w, "alice")
     tok = last_link(w)
@@ -272,7 +278,7 @@ def test_two_factor_reset_shares_the_login_lockout(tmp_path):
     c, r = login(w)
     csrf = {"X-CSRF-Token": r.json["csrf_token"]}
     secret = c.post("/api/v1/account/totp/begin", headers=csrf).json["secret"]
-    c.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, w.clock.t)})
+    enable_totp(w, alice.id, secret)
     w.clock.t += 30
     request_reset(w, "alice")
     tok = last_link(w)
@@ -318,7 +324,7 @@ def test_forgot_link_on_the_login_page_only_with_smtp(tmp_path):
 # ---------------- account password change: confirmation ----------------
 def test_account_password_change_checks_an_optional_confirmation(tmp_path):
     w = build(tmp_path)
-    add_user(w)
+    add_user(w, verified=False)                                             # a verified address would make the change wait for a link
     c, r = login(w)
     csrf = {"X-CSRF-Token": r.json["csrf_token"]}
     post = lambda body: c.post("/api/v1/account/password", headers=csrf, json=body)

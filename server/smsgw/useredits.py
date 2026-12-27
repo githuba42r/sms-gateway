@@ -2,9 +2,11 @@
 email, a new password, two-factor off, Google accounts unlinked.
 
 Any account, other administrators included (owner ruling 2026-12-26), but never the administrator's own one here
-(``400 cannot_modify_self``: that is the "Your account" dialog, which asks for the current password). A new email address is
-never written directly: it gets the same verification link as the account's own email change and the current address stays until
-the link is opened. The rule that no account loses its last way in (``last_sign_in_method``) applies to administrators as well.
+(``400 cannot_modify_self``: that is the "Your account" dialog). Owner ruling 2026-12-27: an administrator's change is applied AT ONCE
+and needs no confirmation by email ("admin change without email, user change with email confirmation"); only a user's own
+changes wait for an emailed link (ownchanges.py). A new email address is never written directly: it gets the same verification link as
+the account's own email change and the current address stays until the link is opened. A new password is never mailed (the administrator
+tells the person), and the rule that no account loses its last way in (``last_sign_in_method``) applies to administrators as well.
 The audit log records field NAMES only; the values (names, addresses, passwords) never go into the audit log or the application
 log. Nothing here reads messages, contacts, API keys, webhook targets or SIM numbers."""
 from __future__ import annotations
@@ -16,6 +18,7 @@ from .adminops import AdminError
 from .db.repos import Account, Conflict
 from .googlelinks import MAX_LINKS
 from .identity import AccountService
+from .invites import ADMIN_EMAIL_CHANGE_TTL_S
 from .mail import mask_email, normalise_email
 from .notify import SecurityNotifier
 
@@ -42,9 +45,9 @@ class UserEdits:
     def update_profile(self, actor: Account, account_id: str, body: dict[str, Any]) -> dict:
         """Any subset of display_name / username / email. The display name and username change at once. A different email
         starts the account's own email-change verification (AccountLifecycle.request_email_change: a link to the NEW address,
-        one pending change per account; the current address and its verified state stay until the link is opened, and the old
-        address is told then). Nothing is written when no email can be sent (409 smtp_not_configured) or the address belongs
-        to another account (409 email_taken). Clearing the email is not offered.
+        valid 24 hours, one pending change per account; the current address and its verified state stay until the link is
+        opened, and the old address is told then). Nothing is written when no email can be sent (409 smtp_not_configured) or
+        the address belongs to another account (409 email_taken). Clearing the email is not offered.
         Returns {"changed": [field names], "email_pending": bool, "pending_email": masked address or None}."""
         a = self.target(actor, account_id)
         kw: dict[str, Any] = {}
@@ -77,7 +80,7 @@ class UserEdits:
             except Conflict:
                 raise AdminError("username_taken", 409, "another account has this username") from None
         if email:
-            self._s.lifecycle.request_email_change(self._r.accounts.get(a.id), kw["email"])
+            self._s.lifecycle.request_email_change(self._r.accounts.get(a.id), kw["email"], ttl_s=ADMIN_EMAIL_CHANGE_TTL_S)
         fields = changed + (["email"] if email else [])
         if fields:
             self._audit(actor, a, "admin.user.profile_update", "fields=" + ",".join(fields) + (";email=pending" if email else ""))
@@ -88,8 +91,9 @@ class UserEdits:
 
     # ---- password ----
     def set_password(self, actor: Account, account_id: str, body: dict[str, Any]) -> None:
-        """A new local password. Every browser of the account is signed out and its lockout is cleared. A Google-only account
-        (no password, a Google link) may be given one as a local fallback, except while Google sign-in is required."""
+        """A new local password, applied at once and NOT mailed (the administrator tells the person). Every browser of the
+        account is signed out and its lockout is cleared. A Google-only account (no password, a Google link) may be given one
+        as a local fallback, except while Google sign-in is required."""
         a = self.target(actor, account_id)
         new = body.get("new_password")
         if not isinstance(body.get("confirm_password"), str) or body.get("confirm_password") != new:
@@ -107,7 +111,6 @@ class UserEdits:
         self._r.accounts.clear_login_failures(a.id)
         self._r.accounts.bump_session_epoch(a.id)                 # every browser of that account signs in again
         self._audit(actor, a, "admin.user.password_set")
-        self._notify("password_set_by_admin", a)
 
     # ---- two-factor ----
     def reset_totp(self, actor: Account, account_id: str) -> None:
@@ -128,6 +131,8 @@ class UserEdits:
         res = self._s.links.unlink(a, link_id, google_required=self._s.auth.google_required())
         if res == "not_found":
             raise AdminError("not_found", 404)
+        if res == "needs_credentials":
+            raise AdminError("needs_credentials", 409, "the account needs a password and an email address first")
         if res == "last_method":
             raise AdminError("last_sign_in_method", 409, "it would leave the account without a way to sign in")
         self._audit(actor, a, "admin.user.google_unlink")

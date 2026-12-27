@@ -11,7 +11,7 @@ from contacts.conftest import World
 # extension OAuth token endpoint: the code + PKCE verifier + key proof; the extension's phone grant: the poll secret)
 NO_SESSION = re.compile(r"^/(api/v1/device/|setup$|oauth/token$|oauth/phone/|api/v1/auth/(login|login/firebase|login/totp|signup|invite/accept|"
                         r"invite/claim|verify-email|login/totp/email-recovery|totp/recover|password-reset/request|"
-                        r"password-reset/complete)$)")
+                        r"password-reset/complete)$|api/v1/account/approve(/info)?$)")
 
 
 def _rules(app):

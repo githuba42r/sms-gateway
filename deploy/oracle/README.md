@@ -22,7 +22,7 @@ Certificate: certbot dns-cloudflare, name `sms-gateway.a42r.com`, SANs `sms-gate
 1. Edit `/opt/apps/sms-gateway/sms-gateway.env` (SMTP at least).
 2. Make sure GHCR can be read: `/etc/containers/ghcr/auth.json` is shared with the other apps (the package must be
    readable by that account, or set public).
-3. Run the release workflow (or `ssh sms-gateway-deploy@host "deploy X.Y.Z"`), which starts the service.
+3. Run the release workflow (or `ssh sms-gateway-deploy@host "deploy X.Y.Z"`), which starts the service and enables it at boot (install the updated `sudoers.sms-gateway` first; without it, run `sudo systemctl enable sms-gateway.service` once yourself, or the service stays down after a reboot).
 4. Create the administrator before exposing the vhost: `sudo podman exec -it sms-gateway python -m smsgw admin create <username>`.
 5. Install and enable `nginx-sms.a42r.com.conf`, then `nginx -t && systemctl reload nginx`.
 6. Push settings (Firebase) are entered by the administrator in the web app at `/admin/fcm`.

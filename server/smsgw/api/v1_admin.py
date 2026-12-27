@@ -88,6 +88,7 @@ def make_admin_console_blueprint(services: Services, ops: AdminOps, phoneauth=No
         return _user_action("delete", lambda: ops.delete_user(g.account, account_id, _body().get("confirm")))
 
     # ---- edits of another account (administrators included, never yourself): useredits.py ----
+    # Applied at once, no confirmation by email (owner ruling 2026-12-27); only a new email address waits for its verification link.
     def _edit(name, fn):
         """Rate-limited per administrator; success is audited by UserEdits (field names only), a refusal here."""
         rate_limit(services, f"useredit:acct:{g.account.id}", 30, 60)

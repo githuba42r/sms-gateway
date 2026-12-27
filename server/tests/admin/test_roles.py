@@ -23,6 +23,9 @@ ROUTES = {
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
     ("GET", "/password-reset/<token>"): "public", ("POST", "/api/v1/auth/password-reset/request"): "public",
     ("POST", "/api/v1/auth/password-reset/complete"): "public",
+    # a user's own change approved by the emailed link (ownchanges.py): the link is the proof (no session)
+    ("GET", "/approve/<token>"): "public", ("POST", "/api/v1/account/approve"): "public",
+    ("POST", "/api/v1/account/approve/info"): "public",
     ("GET", "/static/<path:filename>"): "public", ("GET", "/pair"): "public",
     # phone sign-in (spec docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.1): the poll secret is the credential
     ("GET", "/api/v1/auth/methods"): "public", ("POST", "/api/v1/auth/phone/start"): "public",
@@ -51,7 +54,7 @@ ROUTES = {
     ("POST", "/api/v1/account/totp/begin"): "shared", ("POST", "/api/v1/account/totp/confirm"): "shared",
     ("POST", "/api/v1/account/totp/disable"): "shared", ("POST", "/api/v1/account/totp/recovery-codes"): "shared",
     ("GET", "/api/v1/account/email"): "shared", ("POST", "/api/v1/account/email"): "shared",
-    ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
+    ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/password/remove"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
     ("GET", "/api/v1/account/google"): "shared", ("POST", "/api/v1/account/google"): "shared",
     ("DELETE", "/api/v1/account/google/<link_id>"): "shared", ("PUT", "/api/v1/account/profile"): "shared",
     # ---- admin ----

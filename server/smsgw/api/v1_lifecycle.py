@@ -8,11 +8,13 @@ import hmac
 import logging
 from typing import Any
 
-from flask import Blueprint, g, jsonify, make_response, request
+from flask import Blueprint, g, jsonify, make_response, request, session
 
+from ..adminops import AdminError
 from ..db.repos import Conflict, EmailTaken
 from ..identity import AccountService
 from ..invites import meta_of, user_view
+from ..ownchanges import OwnChanges
 from ..mail import DEFAULT_PORTS, LOCAL_HOSTS, SECURITIES, check_header, mask_email, normalise_email
 from ..ratelimit import client_key, rate_limit
 from .admin import (Services, abort_json, enforce_csrf, require_admin_session, resolve_principal,
@@ -24,7 +26,7 @@ audit = logging.getLogger("smsgw.audit")
 # Token-authenticated endpoints: the one-time token in the body is the credential, so they need no CSRF token
 # (a signed-in admin opening an invitation link in the same browser must still be able to use it).
 PUBLIC_ENDPOINTS: set[str] = {"invite_accept", "invite_claim", "invite_claim_clear", "verify_email", "totp_email_recovery", "totp_recover",
-                              "password_reset_request", "password_reset_complete"}
+                              "password_reset_request", "password_reset_complete", "approve_info", "approve_decide"}
 INVALID_LINK = {"error": "invalid_or_expired", "detail": "this link is invalid, already used or has expired"}
 RESET_SENT = {"ok": True, "message": "If an account with a verified email address matches, a link to reset the password "
                                      "has been sent to it. It is valid for 30 minutes."}
@@ -262,6 +264,50 @@ def make_lifecycle_blueprint(services: Services) -> Blueprint:
         audit.warning("password reset by email link for account %s", acct.id)
         services.audit.record(acct.id, "account.password.reset", "user", acct.id, "via=email")
         return jsonify(ok=True, next="/login")
+
+    # ---------------- the user's own changes, approved by an emailed link (ownchanges.py) ----------------
+    # The link page (GET /approve/<token>) changes nothing; the token (sent to the account's verified address) travels in the body.
+    # No session is needed: the link is the proof. POST .../approve/info only reads; POST .../approve applies or drops the change.
+    # Each token works once and lives 8 hours.
+    changes = OwnChanges(services)
+
+    def _approval():
+        """(account, token, action, args) behind the body's token, else None. The caller answers INVALID_LINK."""
+        rate_limit(services, f"token:ip:{client_key()}", 30, 60)
+        return changes.target(_body().get("token"))
+
+    @bp.post("/api/v1/account/approve/info")
+    def approve_info():
+        target = _approval()
+        if target is None:
+            return jsonify(INVALID_LINK), 400
+        a, tok, action, args = target
+        return jsonify(changes.describe(a, tok, action, args))
+
+    @bp.post("/api/v1/account/approve")
+    def approve_decide():
+        """{token, decision: "approve" | "decline"}. Approving applies the change (turning two-factor on answers with the
+        recovery codes, once); declining drops it. A browser signed in to this very account stays signed in when the change
+        ended the other sessions; every other browser of the account must sign in again."""
+        target = _approval()
+        if target is None:
+            return jsonify(INVALID_LINK), 400
+        a, tok, action, args = target
+        decision = _body().get("decision")
+        if decision not in ("approve", "decline"):
+            return jsonify(error="invalid", detail="decision must be approve or decline"), 422
+        rate_limit(services, f"approve:tok:{tok.id}", 10, 600)
+        try:
+            out = changes.decide(a, tok, action, args, decision)
+        except AdminError as e:
+            if e.code == "invalid_or_expired":
+                return jsonify(INVALID_LINK), 400
+            return jsonify(error=e.code, **({"detail": e.detail} if e.detail else {})), e.status
+        if out.get("signed_out") and g.get("auth_via") == "session" and g.account.id == a.id:
+            session["epoch"] = services.repos.accounts.get(a.id).session_epoch      # this browser stays signed in
+        if decision == "approve":
+            audit.warning("%s approved by emailed link for account %s", action, a.id)
+        return jsonify(ok=True, decision=decision, action=action, **{k: v for k, v in out.items() if k in ("recovery_codes", "signed_out")})
 
     # ---------------- admin action ----------------
     @bp.post("/api/v1/admin/users/<account_id>/disable-totp")

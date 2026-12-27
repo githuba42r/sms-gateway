@@ -105,7 +105,7 @@ def _calls(w):
 
 # routes that take an id but are NOT user-owned-object routes (covered elsewhere): admin console (role matrix in
 # tests/admin/test_roles.py), public token pages, the device's own job report (tested below)
-_OTHER = re.compile(r"^/(api/v1/admin/|invite/|totp/recover/|verify-email/|password-reset/|admin/|conversation/)")
+_OTHER = re.compile(r"^/(api/v1/admin/|invite/|totp/recover/|verify-email/|password-reset/|approve/|admin/|conversation/)")
 
 
 def test_matrix_covers_every_id_route(world):

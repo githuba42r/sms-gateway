@@ -275,10 +275,17 @@ dd { min-width: 0; overflow-wrap: anywhere; }
   border-radius: 12px; background: var(--card); color: var(--fg); }
 .modal::backdrop { background: var(--shadow); }
 .modal[open] { display: flex; flex-direction: column; }
+.modal-wide { width: min(60rem, calc(100vw - 2rem)); }   /* the account settings window: the page's cards without wrapping */
 .modal-bar { display: flex; align-items: center; gap: .35rem; padding: .4rem .5rem .4rem 1rem; border-bottom: 1px solid var(--line); }
 .modal-bar h2 { margin: 0 auto 0 0; font-size: 1.1rem; }
 .modal-body { overflow: auto; padding: 1rem; }
 .modal-body h3 { margin-top: 0; }
+.pw-bars { display: inline-flex; gap: .2rem; vertical-align: middle; }
+.pw-bars i { display: block; width: 2.2rem; height: .5rem; border-radius: 3px; background: var(--line); }
+.pw-bars[data-level="1"] i:nth-child(-n+1) { background: var(--danger); }
+.pw-bars[data-level="2"] i:nth-child(-n+2) { background: var(--warn); }
+.pw-bars[data-level="3"] i { background: var(--ok); }
+.modal-body .card > .icon-btn, .modal-body .card form > .icon-btn { margin-top: .85rem; }   /* the save button keeps its distance from the fields */
 .modal .facts dd { overflow-wrap: anywhere; }
 .form-error { color: var(--danger); margin: .5rem 0 0; }
 .form-error:empty, .acct-status:empty { display: none; }

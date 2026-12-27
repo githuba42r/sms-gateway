@@ -1,5 +1,6 @@
 """Administrator edits of another account (smsgw/useredits.py): /api/v1/admin/users/<id>/profile, /password, /totp, /google.
-Any account, other administrators included, never the admin's own one; a new email goes through the emailed verification; field
+Any account, other administrators included, never the admin's own one; a new email goes through the emailed verification (24 hours);
+everything else applies at once with no confirmation by email (owner ruling 2026-12-27); a new password is never mailed; field
 names only in the audit."""
 import re
 
@@ -87,6 +88,7 @@ def test_admin_email_change_is_verified_by_the_new_address(menv):
     menv.deliver()
     (mail,) = menv.fm.to("Alice.New@Example.com")
     assert "Confirm" in mail["subject"]
+    assert "24 hours" in mail["text"]
     tok = VERIFY_LINK.search(mail["text"]).group(1)
     assert menv.app.test_client().post("/api/v1/auth/verify-email", json={"token": tok}).status_code == 200
     a = menv.ns.repos.accounts.get(uid)
@@ -156,16 +158,16 @@ def test_invited_account_email_is_not_changed_here(menv):
     assert r.status_code == 409 and r.json["error"] == "invalid_state"
 
 
-def test_name_notice_goes_to_the_verified_address(menv):
+def test_name_notice_goes_to_the_verified_address_and_a_new_password_is_never_mailed(menv):
     uid = _verified_alice(menv)
     assert _put(menv, uid, {"username": "alice2"}).status_code == 200
     assert _setpw(menv, uid).status_code == 200
     menv.deliver()
-    mails = {m["subject"]: m["text"] for m in menv.fm.to("alice@example.com")}     # queued in the same second: any order
-    assert sorted(mails) == ["[SMS Gateway] An administrator changed your account",
-                             "[SMS Gateway] An administrator set a new password for your account"]
+    mails = {m["subject"]: m["text"] for m in menv.fm.to("alice@example.com")}
+    assert sorted(mails) == ["[SMS Gateway] An administrator changed your account"]          # no password email, no approval link
     assert "the username of your account alice2" in mails["[SMS Gateway] An administrator changed your account"]
     assert NEW_PW not in str(menv.fm.sent)
+    assert "/approve/" not in str(menv.fm.sent)
 
 
 # ---------------- who may be edited ----------------
@@ -256,6 +258,13 @@ def test_admin_password_rules(env, new, confirm, code):
     assert r.status_code == 422 and r.json["error"] == "password_mismatch"          # the confirmation is required
 
 
+def test_admin_password_sends_no_email(menv):
+    uid = _verified_alice(menv)
+    assert _setpw(menv, uid).json == {"ok": True}
+    menv.deliver()
+    assert menv.fm.to("alice@example.com") == []
+
+
 def test_invited_account_gets_its_password_from_the_invitation(env):
     acct = env.ns.repos.accounts.create("ivy", role="user", status="invited", email="ivy@example.com", now=1)
     r = _setpw(env, acct.id)
@@ -290,7 +299,7 @@ def test_admin_resets_two_factor(env):
 
 # ---------------- Google accounts ----------------
 def test_admin_lists_and_unlinks_a_users_google_accounts(g):
-    c, h = g.user("alice")
+    c, h = g.user("alice", email="alice@example.com")
     lid = link(c, h, "g-alice").json["id"]
     uid = _uid(g, "alice")
     r = g.admin.get(f"/api/v1/admin/users/{uid}/google")
@@ -317,12 +326,23 @@ def test_admin_unlink_keeps_the_last_way_in(g):
     (row,) = g.ns.repos.google_links.list_for_account(acct.id)
     r = g.admin.delete(f"/api/v1/admin/users/{acct.id}/google/{row.id}", headers=g.acsrf)
     assert r.status_code == 409 and r.json["error"] == "last_sign_in_method"
-    c, h = g.user("alice")                                                  # has a password ...
+    c, h = g.user("alice", email="alice@example.com")                       # has a password and an email address ...
     lid = link(c, h, "g-alice").json["id"]
     assert require(g).status_code == 200                                    # ... but Google sign-in is required now
     r = g.admin.delete(f"/api/v1/admin/users/{_uid(g, 'alice')}/google/{lid}", headers=g.acsrf)
     assert r.status_code == 409 and r.json["error"] == "last_sign_in_method"
     assert _audit(g, "user.google_unlink.denied")
+
+
+def test_admin_unlink_of_the_last_google_account_needs_a_password_and_an_email(g):
+    c, h = g.user("alice")                                                  # a password but no email address
+    lid = link(c, h, "g-alice").json["id"]
+    uid = _uid(g, "alice")
+    r = g.admin.delete(f"/api/v1/admin/users/{uid}/google/{lid}", headers=g.acsrf)
+    assert r.status_code == 409 and r.json["error"] == "needs_credentials"
+    assert len(g.ns.repos.google_links.list_for_account(uid)) == 1
+    g.ns.repos.accounts.set_email(uid, "alice@example.com", verified=True)
+    assert g.admin.delete(f"/api/v1/admin/users/{uid}/google/{lid}", headers=g.acsrf).json == {"ok": True}
 
 
 def test_admin_detail_never_shows_user_data(env):

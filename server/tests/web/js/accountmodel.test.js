@@ -30,6 +30,18 @@ test("password change: current, length, confirmation, code when two-factor is on
     { body: { current_password: "x", new_password: "long enough", confirm_password: "long enough" } });
 });
 
+test("confirmed by an emailed link (byEmail): no current password and no code are asked or sent", () => {
+  assert.deepStrictEqual(M.passwordChange({ current: "", next: "long enough", confirm: "long enough", byEmail: true, totpOn: true }),
+    { body: { new_password: "long enough", confirm_password: "long enough" } });
+  assert.deepStrictEqual(M.passwordChange({ next: "short", byEmail: true }), { error: "too_short" });
+  assert.deepStrictEqual(M.emailChange({ email: " a@b.co ", byEmail: true, totpOn: true }), { body: { new_email: "a@b.co" } });
+  assert.deepStrictEqual(M.emailChange({ email: "a@b.co" }), { error: "current_required" });
+  const cur = { display_name: "", username: "bob" };
+  assert.deepStrictEqual(M.profileChange({ displayName: "", username: "bobby", current: cur, hasPassword: true, totpOn: true, byEmail: true }),
+    { body: { username: "bobby" } });
+  assert.deepStrictEqual(M.profileChange({ displayName: "", username: "bobby", current: cur, hasPassword: true }), { error: "current_required" });
+});
+
 test("password reset: confirmation required, the code only once the page asked for it", () => {
   assert.deepStrictEqual(M.passwordReset({ token: "t", next: "long enough" }), { error: "mismatch" });
   assert.deepStrictEqual(M.passwordReset({ token: "t", next: "short", confirm: "short" }), { error: "too_short" });
@@ -86,4 +98,35 @@ test("the recovery-email hint is for administrators with a password and no verif
   assert.strictEqual(M.emailHint({ role: "admin", has_password: true, email: "a@b.co", email_verified: true }), null);
   assert.strictEqual(M.emailHint({ role: "user", has_password: true, email: null }), null);
   assert.strictEqual(M.emailHint({ role: "admin", has_password: false, email: null }), null);
+});
+
+test("settings outcomes: applied is Saved, a 202 is Pending with the masked address and the link lifetime", () => {
+  assert.deepStrictEqual(M.outcome("password", { status: 200, ok: true, data: { ok: true } }),
+    { pending: false, kind: "ok", text: "Saved: your password. Every other browser was signed out." });
+  const p = M.outcome("password", { status: 202, ok: true, data: { pending: true, email: "j***@example.com", expires_in: 28800 } });
+  assert.strictEqual(p.pending, true);
+  assert.strictEqual(p.kind, "warn");
+  assert.strictEqual(p.text, "Pending: a confirmation link was sent to j***@example.com. Nothing changes until you open it. The change is dropped after 8 hours.");
+  assert.match(M.pendingText({ email: "n***@example.com", expires_in: 86400 }), /dropped after 24 hours\.$/);
+  assert.match(M.pendingText({}), /dropped after 8 hours\.$/);
+  assert.match(M.pendingText({}), /sent to your email address\./);
+  assert.strictEqual(M.outcome("two-factor-on", { status: 200, data: {} }).text, "Saved: two-factor authentication is on.");
+});
+
+test("report writes the status node and flashes; null clears it", () => {
+  const classes = new Set(), node = { textContent: "", classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } };
+  const flashed = [];
+  M.report(node, M.outcome("password", { status: 202, data: { email: "a***@b.co" } }), (t, k) => flashed.push([t, k]));
+  assert.ok(node.textContent.startsWith("Pending: ") && classes.has("is-warn") && flashed[0][1] === "warn");
+  M.report(node, M.outcome("name", { status: 200, data: {} }), (t, k) => flashed.push([t, k]));
+  assert.strictEqual(node.textContent, "Saved: your display name.");
+  assert.ok(!classes.has("is-warn") && flashed[1][1] === "ok");
+  M.report(node, null, (t, k) => flashed.push([t, k]));
+  assert.strictEqual(node.textContent, "");
+  assert.strictEqual(flashed.length, 2);
+});
+
+test("a dead confirmation link gets its own message", () => {
+  assert.match(M.errorMessage("approve", { status: 400, data: { error: "invalid_or_expired" } }), /8 hours/);
+  assert.match(M.errorMessage("password", { status: 409, data: { error: "email_not_sent" } }), /nothing was changed/);
 });

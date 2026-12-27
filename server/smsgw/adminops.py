@@ -158,7 +158,12 @@ class AdminOps(UserActions):
             return None
         devs = self._r.devices.list_for_account(a.id)
         stats = {a.id: (len(devs), max((d.last_heartbeat_ts for d in devs if d.last_heartbeat_ts), default=None))}
-        out = {"user": self.user(a, stats), "devices": [self.device_view(d) for d in devs]}
+        out = {"user": self.user(a, stats), "devices": [self.device_view(d) for d in devs],
+               "has_password": bool(a.password_hash),
+               # a Google-only account of a non-admin cannot get a local password while Google sign-in is required
+               "local_password_allowed": bool(a.password_hash) or not (a.google_linked and a.role != "admin" and self._auth.google_required()),
+               "last_admin": a.role == "admin" and a.status == "active" and not any(
+                   x.role == "admin" and x.status == "active" and x.id != a.id for x in self._r.accounts.list_all())}
         if self._links is not None:
             out["google_accounts"] = self._links.list(a.id)     # email, via, linked / last used (owner ruling 2026-12-26)
         return out

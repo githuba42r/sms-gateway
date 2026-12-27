@@ -19,6 +19,8 @@ map $request_uri $smsgw_loggable {
     ~^/verify-email/     0;
     ~^/totp/recover/     0;
     ~^/password-reset/   0;
+    ~^/confirm/          0;     # retired 30 minute links of the earlier own-change flow (still redacted if one is opened)
+    ~^/approve/          0;     # emailed approval of the user's own change (8 hours)
 }
 ```
 
@@ -31,8 +33,14 @@ error.log caveat of the other prefixes applies too (an upstream error can still 
 Extend the matcher that `log_skip` uses:
 
 ```caddy
-@tokens path /invite/* /verify-email/* /totp/recover/* /password-reset/*
+@tokens path /invite/* /verify-email/* /totp/recover/* /password-reset/* /confirm/* /approve/*
 ```
+
+## Approval links of a user's own changes
+
+`/approve/<token>` (a signed-in user's own change of name, username, password, two-factor or Google links, confirmed by an emailed
+link within 8 hours, single use) carries its token in the path as well: add `~^/approve/ 0;` to the `map` above (Caddy:
+`/approve/*`). Its API calls (`POST /api/v1/account/approve` and `/approve/info`) send the token in the JSON body.
 
 ## Notes
 

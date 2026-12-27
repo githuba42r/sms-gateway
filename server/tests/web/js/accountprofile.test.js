@@ -63,6 +63,10 @@ test("admin password: always confirmed", () => {
   assert.deepStrictEqual(M.adminPassword({ next: "short", confirm: "short" }), { error: "too_short" });
 });
 
+test("the approval link's error messages", () => {
+  assert.match(M.errorMessage("approve", { status: 400, data: { error: "invalid_or_expired" } }), /dropped after 8 hours/);
+  assert.match(M.errorMessage("approve", { status: 409, data: { error: "enrolment_changed" } }), /Start it again/);
+});
 test("error codes of the new routes", () => {
   const msg = (e) => M.errorMessage("profile", { status: 409, data: { error: e } });
   assert.match(msg("username_taken"), /username is taken/);

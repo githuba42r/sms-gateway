@@ -23,12 +23,12 @@ def build(tmp_path, *, smtp=True, email="boss@example.com", verified=True, **set
     csrf = admin_session(admin)
     ns = app.extensions["smsgw"]
     boss = ns.repos.accounts.by_username("boss")
-    if email:
-        ns.repos.accounts.set_email(boss.id, email, verified=verified)
     b = admin.post("/api/v1/account/totp/begin", headers=csrf)
     secret = b.json["secret"]
     ok = admin.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, clock.t)})
-    assert ok.status_code == 200, ok.json
+    assert ok.status_code == 200, ok.json                     # no verified email yet: set up at once (not waiting for a link)
+    if email:                                                  # set afterwards: with it the setup would wait for an emailed link
+        ns.repos.accounts.set_email(boss.id, email, verified=verified)
     clock.t += 30
     w = SimpleNamespace(app=app, clock=clock, fm=fm, admin=admin, csrf=csrf, ns=ns, repos=ns.repos, secret=secret,
                         codes=ok.json["recovery_codes"], boss_id=boss.id,
@@ -242,9 +242,12 @@ def test_security_notifications_sent(tmp_path):
     w = build(tmp_path)
     w.deliver()
     subjects = lambda: [m["subject"] for m in w.fm.to("boss@example.com")]  # noqa: E731
-    assert any("enabled" in s for s in subjects())                            # totp_enabled (fixture enrolled)
-    w.admin.post("/api/v1/account/totp/disable", headers=w.csrf,
-                 json={"password": PW, "code": totp.code_at(w.secret, w.clock.t)})
+    # (the fixture enrolled before an email address existed, so there is no totp_enabled mail to look for)
+    off = w.admin.post("/api/v1/account/totp/disable", headers=w.csrf, json={})       # confirmed by an emailed link, no code
+    assert off.status_code == 202
+    w.deliver()
+    tok = re.findall(r"/approve/([A-Za-z0-9_-]+)", "\n".join(m["text"] for m in w.fm.to("boss@example.com")))[-1]
+    assert w.app.test_client().post("/api/v1/account/approve", json={"token": tok, "decision": "approve"}).status_code == 200
     w.deliver()
     assert any("disabled" in s for s in subjects())                           # totp_disabled
     # totp_recovered is covered by the recovery test; invitation_accepted by test_invites; email_changed below
@@ -289,8 +292,13 @@ def test_email_change_requires_reverification(tmp_path):
     assert any("changed" in m["subject"].lower() for m in w.fm.to("new@example.com"))
 
 
+def test_email_change_with_a_verified_address_needs_no_password_or_code(tmp_path):
+    w = build(tmp_path)                                                       # verified email + SMTP: the new address's link is the proof
+    assert change(w, password="wrong password!").status_code == 202
+
+
 def test_email_change_needs_password_and_totp_and_is_generic_and_limited(tmp_path):
-    w = build(tmp_path)
+    w = build(tmp_path, verified=False)                                       # no verified address: the password (+ code) authorise it
     assert change(w, password="wrong password!").status_code == 403
     assert change(w).status_code == 403                                       # TOTP enabled and no code
     assert change(w, code="000000").status_code == 403
@@ -329,7 +337,7 @@ def test_email_change_expires_and_older_request_is_replaced(tmp_path):
     second = verify_link(w, "b@example.com")
     anon = w.app.test_client()
     assert anon.post("/api/v1/auth/verify-email", json={"token": first}).status_code == 400
-    w.clock.t += 24 * 3600 + 1
+    w.clock.t += 8 * 3600 + 1
     assert anon.post("/api/v1/auth/verify-email", json={"token": second}).status_code == 400
 
 

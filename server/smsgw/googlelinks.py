@@ -60,5 +60,8 @@ class GoogleLinks:
         return res, (new if res == "ok" else None)
 
     def unlink(self, acct: Account, link_id: str, *, google_required: bool) -> str:
-        """ok | not_found | last_method (it would leave the account without a way in, see GoogleLinkRepo.remove)."""
+        """ok | not_found | needs_credentials | last_method (it would leave the account without a way in, see GoogleLinkRepo.remove)."""
+        links = self._repo.list_for_account(acct.id)
+        if len(links) == 1 and links[0].id == link_id and acct.password_hash and not acct.email:
+            return "needs_credentials"      # a user with a password but no email address keeps the last Google account (the email is the way back in)
         return self._repo.remove(acct.id, link_id, keep_last_for_users=google_required)

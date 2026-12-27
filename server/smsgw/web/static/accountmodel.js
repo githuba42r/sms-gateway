@@ -27,15 +27,17 @@
 
   function merge(a, b) { Object.keys(b).forEach(function (k) { a[k] = b[k]; }); return a; }
 
-  // v: {current, next, confirm, code, recovery, totpOn}. confirm undefined = the form has no confirmation field (sent only when
-  // present, the server then checks it too). {error} or {body} for POST /api/v1/account/password.
+  // v: {current, next, confirm, code, recovery, totpOn, byEmail}. confirm undefined = the form has no confirmation field (sent
+  // only when present, the server then checks it too). byEmail: the change is confirmed by an emailed link, so no current password
+  // and no code are asked or sent. {error} or {body} for POST /api/v1/account/password.
   function passwordChange(v) {
-    if (!v.current) { return { error: "current_required" }; }
+    if (!v.byEmail && !v.current) { return { error: "current_required" }; }
     var p = passwordProblem(v.next, v.confirm);
     if (p) { return { error: p }; }
-    var body = { current_password: v.current, new_password: v.next };
+    var body = { new_password: v.next };
+    if (!v.byEmail) { body.current_password = v.current; }
     if (v.confirm !== undefined) { body.confirm_password = v.confirm; }
-    if (v.totpOn) {
+    if (v.totpOn && !v.byEmail) {
       var f = factor(v.code, v.recovery);
       if (!f.code && !f.recovery_code) { return { error: "code_required" }; }
       merge(body, f);
@@ -56,13 +58,15 @@
     return { body: body };
   }
 
-  // v: {email, password, code, recovery, totpOn} for POST /api/v1/account/email.
+  // v: {email, password, code, recovery, totpOn, byEmail} for POST /api/v1/account/email. byEmail: the account has a verified
+  // address, so no password and no code are asked or sent.
   function emailChange(v) {
     var email = String(v.email || "").trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { return { error: "email_invalid" }; }
-    if (!v.password) { return { error: "current_required" }; }
-    var body = { new_email: email, password: v.password };
-    if (v.totpOn) {
+    if (!v.byEmail && !v.password) { return { error: "current_required" }; }
+    var body = { new_email: email };
+    if (!v.byEmail) { body.password = v.password; }
+    if (v.totpOn && !v.byEmail) {
       var f = factor(v.code, v.recovery);
       if (!f.code && !f.recovery_code) { return { error: "code_required" }; }
       merge(body, f);
@@ -82,9 +86,9 @@
     return null;
   }
 
-  // v: {displayName, username, current: {display_name, username}, password, code, recovery, hasPassword, totpOn} for
-  // PUT /api/v1/account/profile. Only what changed is sent; a rename needs the password (and a code with two-factor on) when
-  // the account has one. {error} | {body} | {none: true} (nothing changed).
+  // v: {displayName, username, current: {display_name, username}, password, code, recovery, hasPassword, totpOn, byEmail} for
+  // PUT /api/v1/account/profile. Only what changed is sent; without byEmail (a change confirmed by an emailed link) a rename needs
+  // the password (and a code with two-factor on) when the account has one. {error} | {body} | {none: true} (nothing changed).
   function profileChange(v) {
     var p = nameProblem(v.displayName, v.username);
     if (p) { return { error: p }; }
@@ -92,11 +96,11 @@
     if (name !== (cur.display_name || "")) { body.display_name = name || null; }
     if (user !== cur.username) {
       body.username = user;
-      if (v.hasPassword) {
+      if (v.hasPassword && !v.byEmail) {
         if (!v.password) { return { error: "current_required" }; }
         body.password = v.password;
       }
-      if (v.totpOn) {
+      if (v.totpOn && !v.byEmail) {
         var f = factor(v.code, v.recovery);
         if (!f.code && !f.recovery_code) { return { error: "code_required" }; }
         merge(body, f);
@@ -139,6 +143,50 @@
     return p ? { error: p } : { body: { new_password: v.next, confirm_password: v.confirm } };
   }
 
+  // ---- what the person is told after a settings change: "Saved: ..." (applied) or "Pending: ..." (waits for an emailed link) ----
+  var SAVED = {
+    name: "your display name.",
+    username: "your username. Sign in with it from now on.",
+    password: "your password. Every other browser was signed out.",
+    "two-factor-on": "two-factor authentication is on.",
+    "two-factor-off": "two-factor authentication is off.",
+    "recovery-codes": "new recovery codes. The old ones no longer work.",
+    "google-unlinked": "the Google account was unlinked.",
+    "password-removed": "the local password and two-factor authentication were removed. You now sign in with Google only.",
+    email: "your email address."
+  };
+  function savedText(what) { return "Saved: " + (SAVED[what] || "your change."); }
+
+  function duration(secs) {
+    var s = Number(secs) > 0 ? Number(secs) : 28800;          // every confirmation link lasts 8 hours
+    if (s >= 3600 && s % 3600 === 0) { return (s / 3600) + (s === 3600 ? " hour" : " hours"); }
+    return Math.max(1, Math.round(s / 60)) + " minutes";
+  }
+  // d: the 202 body {email: masked address, expires_in: seconds}
+  function pendingText(d) {
+    var x = d || {};
+    return "Pending: a confirmation link was sent to " + (x.email || "your email address") + ". Nothing changes until you open it. " +
+           "The change is dropped after " + duration(x.expires_in) + ".";
+  }
+
+  // The outcome of a successful request: {pending, kind: "ok" | "warn" (the SG.flash kinds), text}. A 202 or {pending: true} is
+  // "waits for the emailed link"; anything else was applied. what: a key of SAVED.
+  function outcome(what, res) {
+    var d = (res && res.data) || {};
+    if ((res && res.status === 202) || d.pending === true) { return { pending: true, kind: "warn", text: pendingText(d) }; }
+    return { pending: false, kind: "ok", text: savedText(what) };
+  }
+
+  // Shows an outcome next to its card (``node``: a role=status aria-live element, classes acct-status / is-warn) and as a flash.
+  // null clears the node. flash(text, kind) is SG.flash.
+  function report(node, o, flash) {
+    if (node) {
+      node.textContent = o ? o.text : "";
+      if (node.classList) { node.classList.toggle("is-warn", !!(o && o.pending)); }
+    }
+    if (o && flash) { flash(o.text, o.kind); }
+  }
+
   var LOCAL = {
     name_too_long: "The display name can have at most " + MAX_NAME + " characters.",
     name_control: "The display name cannot contain line breaks or control characters.",
@@ -155,7 +203,7 @@
   };
   function localMessage(code) { return LOCAL[code] || "Check the form."; }
 
-  // The message for a failed request. op: "password" | "reset" | "email" | "totp-off" | "totp-on".
+  // The message for a failed request. op: "password" | "reset" | "approve" (the emailed confirmation link) | "email" | "totp-off" | "totp-on".
   function errorMessage(op, res) {
     var d = (res && res.data) || {}, e = d.error;
     if (res && res.status === 429) { return "Too many attempts. Wait a while and try again."; }
@@ -166,15 +214,26 @@
     }
     if (e === "invalid_code") { return "That code was not accepted."; }
     if (e === "totp_required") { return LOCAL.code_required; }
+    if (e === "invalid_or_expired" && op === "approve") {
+      return "This link is invalid, was already used or has expired (a change is dropped after 8 hours), or your account changed since it was sent. "
+        + "Nothing was changed. Make the change again in your account settings.";
+    }
+    if (e === "not_applicable") { return "This account has no local password: Google handles its two-step verification."; }
+    if (e === "already_enabled") { return "Two-factor authentication is already on for this account."; }
+    if (e === "email_not_sent") { return "The confirmation email could not be sent, so nothing was changed. Try again later."; }
     if (e === "invalid_or_expired") { return "This link is invalid, was already used or has expired. Ask for a new one on the sign-in page."; }
     if (e === "smtp_not_configured") { return "This server cannot send email, so the address cannot be changed here."; }
     if (e === "invalid") { return d.detail ? d.detail.charAt(0).toUpperCase() + d.detail.slice(1) + "." : "Check the form."; }
     if (e === "not_enabled") { return "Two-factor authentication is already off."; }
     if (e === "username_taken") { return "That username is taken. Choose another one."; }
     if (e === "email_taken") { return "Another account uses that email address."; }
+    if (e === "not_found") { return "Not found: it may already have been changed or removed. Reload the page."; }
     if (e === "nothing_to_change") { return "Nothing to change."; }
     if (e === "cannot_modify_self") { return "Change your own account in the Your account dialog."; }
     if (e === "no_local_password") { return "Google sign-in is required on this server, so this Google-only account cannot get a password."; }
+    if (e === "no_google_link") { return "Link a Google account first: it would be the only way to sign in."; }
+    if (e === "admin_keeps_password") { return "Administrators keep their local sign-in."; }
+    if (e === "needs_credentials") { return "Set a password and an email address first, then the last Google account can be unlinked."; }
     if (e === "last_sign_in_method") { return "This is the account's last way to sign in, so it stays linked."; }
     if (e === "invalid_state") { return d.detail ? d.detail.charAt(0).toUpperCase() + d.detail.slice(1) + "." : "Not possible in the account's current state."; }
     if (e === "enrolment_changed" || e === "no_pending_enrolment") { return "The setup changed meanwhile. Start it again."; }
@@ -225,7 +284,8 @@
               localMessage: localMessage, errorMessage: errorMessage, signInMethods: signInMethods, emailText: emailText,
               emailHint: emailHint, twoFactorText: twoFactorText, MIN_PASSWORD: MIN_PASSWORD,
               profileChange: profileChange, adminProfile: adminProfile, adminProfileSaved: adminProfileSaved,
-              adminPassword: adminPassword, googleCountText: googleCountText };
+              adminPassword: adminPassword, googleCountText: googleCountText,
+              savedText: savedText, pendingText: pendingText, outcome: outcome, report: report };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGAccount = api; }
 })(this);

@@ -1,0 +1,4 @@
+{# The body-less shell of a page shown inside a modal (static/settingsmodal.js fetches e.g. /account/security?fragment=1): the
+   page's content, then the list of its scripts, which the loader moves out and runs itself. #}
+{% block content %}{% endblock %}
+<div hidden id="fragment-scripts">{% block scripts %}{% endblock %}</div>

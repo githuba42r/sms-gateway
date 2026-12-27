@@ -24,13 +24,17 @@ log = logging.getLogger(__name__)
 INVITE_TTL_S = 7 * 86400
 VERIFY_TTL_S = 24 * 3600
 RECOVER_TTL_S = 30 * 60
-EMAIL_CHANGE_TTL_S = 24 * 3600
+EMAIL_CHANGE_TTL_S = 8 * 3600          # a user's own email-change link: dropped if not opened by then
+ADMIN_EMAIL_CHANGE_TTL_S = 24 * 3600    # the link of an administrator's email change for another account
 SQUAT_AFTER_S = VERIFY_TTL_S          # an unverified/rejected holder this old (its link has expired) can be displaced
 PURGE_UNVERIFIED_AFTER_S = 48 * 3600
 ROLES = ("admin", "user")
 
 RESET_TTL_S = 30 * 60
-PATHS = {"invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
+OWN_CHANGE_TTL_S = 8 * 3600           # a user's own change waiting for its emailed approval: dropped if not approved by then
+PATHS = {"own_prof": "approve", "own_pw": "approve", "own_tfon": "approve", "own_tfof": "approve", "own_pwrm": "approve",
+         "own_gunl": "approve",
+         "invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
          "totp_recover": "totp/recover", "password_reset": "password-reset"}
 
 
@@ -226,7 +230,7 @@ class AccountLifecycle:
         return acct
 
     # ---- email change ----
-    def request_email_change(self, acct: Account, new_email: str) -> bool:
+    def request_email_change(self, acct: Account, new_email: str, *, ttl_s: int = EMAIL_CHANGE_TTL_S) -> bool:
         """Mails a verification link to the NEW address. True if a link was sent. An address that belongs to
         someone else (or is the account's own) sends nothing and returns False: callers answer identically."""
         normalise_email(new_email)                              # ValueError if invalid
@@ -234,11 +238,12 @@ class AccountLifecycle:
         other = self._repos.accounts.by_email(new)
         if other is not None and (other.id != acct.id or acct.email_verified):
             return False                          # someone else's, or already ours and verified: nothing to do
-        raw = self.tokens.issue(acct.id, "email_change", EMAIL_CHANGE_TTL_S,
+        raw = self.tokens.issue(acct.id, "email_change", ttl_s,
                                 meta={"email": new, "h": TwoFactorService.password_tag(acct)})
+        hours = f"{ttl_s // 3600} hours" if ttl_s % 3600 == 0 else f"{max(1, ttl_s // 60)} minutes"
         return self._mail.send(new, "[SMS Gateway] Confirm your new email address",
                                f"Confirm this address for your SMS Gateway account {acct.username}:\n\n"
-                               f"{self.link('email_change', raw)}\n\nThe link works once and expires in 24 hours. "
+                               f"{self.link('email_change', raw)}\n\nThe link works once and expires in {hours}. "
                                "If you did not ask for this, ignore this email: nothing changes until it is used.\n")
 
     # ---- TOTP email recovery ----
@@ -257,6 +262,8 @@ class AccountLifecycle:
     def _email_tag(acct: Account) -> str:
         """Short hash of the address the reset link went to: a link dies when the account email changes."""
         return hashlib.sha256((acct.email or "").strip().lower().encode()).hexdigest()[:16]
+
+    email_tag = _email_tag          # public name: approval links die when the address changes
 
     @staticmethod
     def password_resettable(acct: Optional[Account]) -> bool:
@@ -310,6 +317,13 @@ class AccountLifecycle:
         """Stores the new password (the caller consumed the link and checked the policy) and tells the owner."""
         self._repos.accounts.set_password_hash(acct.id, hash_password(password, self._iterations))
         self._on_event("password_reset", self._repos.accounts.get(acct.id))
+
+    # ---- own changes, confirmed by an emailed link (ownchanges.py) ----
+    def can_confirm_by_email(self, acct: Account) -> bool:
+        """A confirmation link can be sent: outgoing mail works and the account has a VERIFIED address. Otherwise the
+        change keeps its password (+ code) authorisation and is applied at once (nothing could be mailed, and an unverified
+        address may not be the owner's)."""
+        return self._mail.configured() and bool(acct.email) and bool(acct.email_verified)
 
 
 def user_view(a: Account) -> dict:

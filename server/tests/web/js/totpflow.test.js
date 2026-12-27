@@ -63,3 +63,22 @@ test("a second click while a request runs is ignored", async () => {
   await h.flow.begin();                                  // free again afterwards
   assert.strictEqual(h.calls.length, 2);
 });
+
+test("confirm: a 202 pending answer goes to ui.pending (nothing activated, no recovery codes yet)", async () => {
+  const seen = [];
+  const ui = { activated: (...a) => seen.push(["activated", ...a]), pending: (d) => seen.push(["pending", d]), failed: () => {} };
+  const api = () => Promise.resolve({ status: 202, ok: true, data: { pending: true, email: "j***@example.com", expires_in: 28800 } });
+  const flow = create({ api, ui });
+  assert.strictEqual(await flow.confirm("123456"), true);
+  assert.deepStrictEqual(seen, [["pending", { pending: true, email: "j***@example.com", expires_in: 28800 }]]);
+});
+
+test("disable: with no password the body is empty (confirmed by an emailed link), and a 202 goes to ui.pending with the op", async () => {
+  const seen = [], calls = [];
+  const ui = { disabled: () => seen.push(["disabled"]), pending: (d, op) => seen.push(["pending", d.pending, op]), failed: () => {} };
+  const api = (m, p, b) => { calls.push([m, p, b]); return Promise.resolve({ status: 202, ok: true, data: { pending: true } }); };
+  const flow = create({ api, ui });
+  assert.strictEqual(await flow.disable(), true);
+  assert.deepStrictEqual(calls, [["POST", "/api/v1/account/totp/disable", {}]]);
+  assert.deepStrictEqual(seen, [["pending", true, "disable"]]);
+});

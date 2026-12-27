@@ -46,7 +46,7 @@ def login(c, username, password=USER_PW):
 
 # ---------------- the routes ----------------
 def test_list_link_and_unlink(g):
-    c, h = g.user("alice")
+    c, h = g.user("alice", email="alice@example.com")
     r = c.get("/api/v1/account/google")
     assert r.status_code == 200 and r.json == {"links": [], "limit": 5, "enabled": True, "required": False}
     r = link(c, h, "g-alice")
@@ -125,11 +125,13 @@ def test_unlink_guards_the_last_way_in(g):
     assert link(gc, h, "g-alice2").status_code == 201
     assert gc.delete(f"/api/v1/account/google/{only['id']}", headers=h).status_code == 200   # another link remains
     # a user WITH a password, while Google sign-in is required: the last link stays (else the password would sign in again)
-    c, hu = g.user("alice")
+    c, hu = g.user("alice", email="alice@example.com")
     lid = link(c, hu, "g-alice").json["id"]
     assert require(g).status_code == 200
     assert c.delete(f"/api/v1/account/google/{lid}", headers=hu).json["error"] == "last_sign_in_method"
     blid = link(g.admin, g.acsrf, "g-boss").json["id"]
+    assert g.admin.delete(f"/api/v1/account/google/{blid}", headers=g.acsrf).json["error"] == "needs_credentials"   # no email yet
+    g.ns.repos.accounts.set_email(g.account("boss").id, "boss@example.com", verified=True)
     assert g.admin.delete(f"/api/v1/account/google/{blid}", headers=g.acsrf).status_code == 200   # administrators keep the password
 
 

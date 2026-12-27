@@ -45,6 +45,7 @@
     google_email_unverified: "Google has not verified the email address of this Google account, so it cannot be linked. Verify it with Google or choose another Google account.",
     google_disabled: "Google sign-in is not switched on for this server.",
     invalid_id_token: "Google sign-in could not be verified. Try again.",
+    needs_credentials: "Set a password and an email address on your account first, then the last Google account can be unlinked.",
     last_sign_in_method: "This is the last way to sign in to your account. Link another Google account first.",
     not_found: "That Google account is no longer linked (reload the page)."
   };

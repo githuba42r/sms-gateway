@@ -1,12 +1,15 @@
 """Session-only Google account links of the signed-in account (docs/superpowers/specs/2026-12-26-google-account-linking-design.md
 §3.3): list, link (a Google ID token from the same Firebase popup as the login page) and de-link. Any account, including
-Google-only ones and administrators. CSRF like every other session API."""
+Google-only ones and administrators. CSRF like every other session API. Linking applies at once; unlinking waits for an emailed
+link when the account can be asked by email (ownchanges.py)."""
 from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request
 
+from ..adminops import AdminError
 from ..googlelinks import MAX_LINKS
 from ..notify import SecurityNotifier
+from ..ownchanges import OwnChanges
 from ..ratelimit import rate_limit
 from .admin import Services, abort_json, enforce_csrf, resolve_principal
 
@@ -15,6 +18,7 @@ def make_google_links_blueprint(services: Services) -> Blueprint:
     bp = Blueprint("v1_google", __name__)
     links = services.links
     notify = SecurityNotifier(services.mail, services.settings)
+    own = OwnChanges(services)
 
     @bp.before_request
     def _auth():
@@ -54,9 +58,21 @@ def make_google_links_blueprint(services: Services) -> Blueprint:
 
     @bp.delete("/api/v1/account/google/<link_id>")
     def google_unlink(link_id):
+        """Unlinks one Google account. With a verified email and working outgoing mail it waits for the emailed link (202
+        pending, ownchanges.py); otherwise it applies now. Linking needs no email: the Google sign-in itself is the proof."""
+        acct = services.repos.accounts.get(g.account.id)
+        if own.by_email(acct):
+            try:
+                out = own.propose(acct, "google_unlink", {"link_id": link_id})
+            except AdminError as e:
+                return jsonify(error=e.code, **({"detail": e.detail} if e.detail else {})), e.status
+            return jsonify(**out), 202
         res = links.unlink(g.account, link_id, google_required=services.auth.google_required())
         if res == "not_found":
             return jsonify(error="not_found"), 404
+        if res == "needs_credentials":
+            return jsonify(error="needs_credentials",
+                           detail="set a password and an email address before unlinking the last Google account"), 409
         if res == "last_method":
             return jsonify(error="last_sign_in_method",
                            detail="this is the last way to sign in to the account: link another Google account first"), 409

@@ -64,7 +64,9 @@
       SG.setBusy(btn, false);
       if (r.ok) {
         panel.hidden = true; target = null;
-        SG.flash("The Google account " + t.label + " was unlinked.", "ok");
+        // 202: the unlink waits for the emailed link (the account stays linked); otherwise it was applied at once
+        window.SGAccount.report(byId("google-status"), r.status === 202 ? window.SGAccount.outcome("google-unlinked", r)
+          : { pending: false, kind: "ok", text: "Saved: the Google account " + t.label + " was unlinked." }, SG.flash);
         return load().then(function () { byId("google-list").focus(); });
       }
       closePanel();

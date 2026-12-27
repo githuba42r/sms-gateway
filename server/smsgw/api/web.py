@@ -26,7 +26,8 @@ _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/a
                         "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup",
                         "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover",
                         "/api/v1/auth/phone/start", "/api/v1/auth/password-reset/request",
-                        "/api/v1/auth/password-reset/complete"}
+                        "/api/v1/auth/password-reset/complete", "/api/v1/account/approve",
+                        "/api/v1/account/approve/info"}
 
 
 _NEXT = re.compile(r"^/[\x21-\x7e]{0,2047}$")
@@ -219,6 +220,10 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
     def password_reset_page(token):
         return _link_page("password_reset.html", token)
 
+    @bp.get("/approve/<token>")
+    def approve_page(token):
+        return _link_page("approve.html", token)
+
     @bp.get("/")
     def home():
         return _page("home.html", user_only=True)
@@ -269,9 +274,13 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         if acct is None:
             return redirect("/login")
         return render_template("security.html", account=acct, is_admin=acct.role == "admin",
+                               fragment=request.args.get("fragment") == "1",     # the page's content only, for the settings modal
                                applicable=services.twofactor.is_local(acct),
                                phone_card=acct.role == "user" and services.twofactor.is_local(acct),
-                               has_password=bool(acct.password_hash))
+                               has_password=bool(acct.password_hash), google_count=acct.google_link_count,
+                               # a change then waits for an emailed link and needs no password / code (the page says so up front);
+                               # without a verified address and outgoing mail the forms keep asking for the current password
+                               by_email=acct.status == "active" and services.lifecycle.can_confirm_by_email(acct))
 
     def _admin_redirect(target: str):
         acct = _session_account()

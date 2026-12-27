@@ -51,6 +51,11 @@ class SqlAccountTokenRepo(Base):
         return self._one(AccountToken, select(t).where(t.c.id == token_id, t.c.kind == kind,
                                                        t.c.used_ts.is_(None), t.c.expires_ts > now))
 
+    def list_live_for_account(self, account_id, kinds, now):
+        t = s.account_tokens
+        return self._all(AccountToken, select(t).where(t.c.account_id == account_id, t.c.kind.in_(list(kinds)),
+                                                       t.c.used_ts.is_(None), t.c.expires_ts > now).order_by(t.c.created_ts, t.c.id))
+
     def consume_by_id(self, token_id, kind, now):
         t = s.account_tokens
         won = self._exec(update(t).where(t.c.id == token_id, t.c.kind == kind, t.c.used_ts.is_(None),

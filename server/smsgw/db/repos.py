@@ -376,7 +376,7 @@ class PairingToken:
 class AccountToken:
     id: str
     account_id: str
-    kind: str                       # verify_email | invite | totp_recover | email_change
+    kind: str                       # verify_email | invite | totp_recover | email_change | password_reset | own_* (ownchanges.py)
     token_hash: str
     expires_ts: int
     used_ts: Optional[int] = None
@@ -498,6 +498,8 @@ class AccountTokenRepo(Protocol):
     # read-only: the live (unused, unexpired) token with this hash / id of one of ``kinds``, else None (never consumes)
     def live_by_hash(self, token_hash: str, kinds: Sequence[str], now: int) -> Optional[AccountToken]: ...
     def live_by_id(self, token_id: str, kind: str, now: int) -> Optional[AccountToken]: ...
+    # read-only: the live tokens of the account with one of ``kinds``, oldest first (pending administrator requests)
+    def list_live_for_account(self, account_id: str, kinds: Sequence[str], now: int) -> list[AccountToken]: ...
     # atomic single use of ONE specific live token (by id); None if it is used, expired, replaced or of another kind
     def consume_by_id(self, token_id: str, kind: str, now: int) -> Optional[AccountToken]: ...
     def revoke(self, account_id: str, kind: str, now: int) -> None: ...

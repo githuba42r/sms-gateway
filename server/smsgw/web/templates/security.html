@@ -1,9 +1,26 @@
-{% extends "base.html" %}
+{% extends "_fragment.html" if fragment else "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
 {% block title %}Security - SMS Gateway{% endblock %}
 {% block page %}security{% endblock %}
 {% block content %}
 <h1>Account security</h1>
+<p id="signin-methods" class="notice">Sign-in methods: {% if google_count %}<strong>Google</strong> ({{ google_count }} linked account{{ "s" if google_count != 1 else "" }}){% endif %}{% if google_count and has_password %}, {% endif %}{% if has_password %}<strong>local password</strong> (username and password{% if account.totp_enabled %}, with a two-factor code{% endif %}){% endif %}{% if not google_count and not has_password %}none{% endif %}.{% if google_count and not has_password %} <strong>This account signs in with Google only: there is no local password.</strong>{% endif %}{% if google_count and has_password %} Two-factor authentication below protects the local password; Google sign-in uses Google's own verification.{% endif %}</p>
+<section class="card" id="profile-card">
+<h2>Name</h2>
+<p class="muted">The display name is optional (at most 100 characters) and is shown to you and to the administrators of this server.{% if by_email %} A change is confirmed by email: a link is sent to your verified address and nothing changes until you approve it (it is dropped after 8 hours).{% elif has_password %} Changing the username needs your current password.{% endif %}</p>
+<form id="profile-form" autocomplete="off" data-has-password="{{ '1' if has_password else '0' }}" data-by-email="{{ '1' if by_email else '0' }}">
+  <label>Display name <input name="display_name" maxlength="100" autocomplete="name" value="{{ account.display_name or '' }}"></label>
+  <label>Username (you sign in with it) <input name="username" maxlength="150" autocomplete="username" required value="{{ account.username }}"></label>
+  {% if has_password and not by_email %}<label>Current password (only to change the username) <input name="password" type="password" autocomplete="current-password"></label>{% endif %}
+  {% if not by_email %}<div id="profile-code" hidden>
+    <label>Authenticator code (only to change the username) <input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+    <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code</label>
+  </div>{% endif %}
+  <p class="form-error" role="alert"></p>
+  {{ icon_button("profile-save", "save", "Save your display name and username", kind="primary", type="submit") }}
+</form>
+<p class="acct-status" id="profile-status" role="status" aria-live="polite"></p>
+</section>
 {% if not applicable %}
 <section class="card">
 <p>Two-factor setup is not available for accounts that sign in with Google: Google handles two-step verification for them.</p>
@@ -22,6 +39,7 @@
 </div>
 <h2>Two-factor authentication (authenticator app)</h2>
 <p>Status: <strong id="sec-state">...</strong> <span class="muted" id="sec-remaining"></span></p>
+<p class="acct-status" id="tf-status" role="status" aria-live="polite"></p>
 <div id="enrol-start" hidden>
   <p>Use any authenticator app (Google Authenticator, Aegis, 1Password, ...). Sign-in will then need your password and a 6-digit code.</p>
   {{ icon_button("enrol-begin", "shield", "Set up an authenticator app", kind="primary", text="Set up") }}
@@ -34,7 +52,7 @@
     <label>Enter the current 6-digit code to finish <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
     {{ icon_button("totp-activate", "check", "Activate two-factor authentication", kind="primary", type="submit", text="Activate") }}
   </form>
-  <p class="muted">Nothing is active until you confirm a code.</p>
+  <p class="muted">Nothing is active until you confirm a code{% if by_email %} and then approve the link emailed to your verified address (it is dropped after 8 hours){% endif %}.</p>
 </div>
 <div id="codes-box" class="notice" hidden>
   <h3>Recovery codes</h3>
@@ -46,38 +64,60 @@
 </section>
 <section class="card" id="manage" hidden>
 <h2>Manage</h2>
-<p>Changing two-factor settings needs your password and a current code from the authenticator. If you lost your device, tick the box and enter one of your recovery codes instead (it is used up).</p>
+<p>New recovery codes need your password and a current code from the authenticator.{% if not by_email %} So does turning two-factor off.{% endif %} If you lost your device, tick the box and enter one of your recovery codes instead (it is used up).</p>
 <form id="manage-form" autocomplete="off">
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <label>Code <input name="code" autocomplete="off" required></label>
   <label class="inline"><input type="checkbox" name="recovery"> This is a recovery code (I lost my device)</label>
   <div class="actions">
     {{ icon_button("regen-codes", "refresh", "Generate new recovery codes", type="submit", text="New recovery codes", extra_attrs={"data-action": "regen"}) }}
-    {{ icon_button("disable-2fa", "shield-off", "Turn off two-factor authentication", kind="danger", type="submit", text="Turn off two-factor", extra_attrs={"data-action": "disable"}) }}
+    {% if not by_email %}{{ icon_button("disable-2fa", "shield-off", "Turn off two-factor authentication", kind="danger", type="submit", text="Turn off two-factor", extra_attrs={"data-action": "disable"}) }}{% endif %}
   </div>
 </form>
+{% if by_email %}<p class="muted" id="tf-off-caption">Turning two-factor off needs no password or code: a link is sent to your verified address and it stays on until you approve it (the link is dropped after 8 hours). Approving it signs out every other browser.</p>
+<div class="actions">{{ icon_button("disable-2fa", "shield-off", "Turn off two-factor authentication: a confirmation link is emailed to you", kind="danger", text="Turn off two-factor", extra_attrs={"aria-describedby": "tf-off-caption"}) }}</div>{% endif %}
+<p class="acct-status" id="manage-status" role="status" aria-live="polite"></p>
 </section>
 <section class="card" id="password-card">
 <h2>Password</h2>
-<p>Changing the password signs out every other browser signed in to this account; this one stays signed in.</p>
-<form id="password-form" autocomplete="off">
-  <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+<p>{% if by_email %}No current password is needed: the new password only takes effect after you approve the confirmation link emailed to your verified address (it is dropped after 8 hours). Approving it signs out every other browser signed in to this account.{% else %}Changing the password signs out every other browser signed in to this account; this one stays signed in.{% endif %}</p>
+<form id="password-form" autocomplete="off" data-by-email="{{ '1' if by_email else '0' }}">
+  {% if not by_email %}<label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>{% endif %}
   <label>New password (at least 8 characters) <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+  <p class="muted pw-meter" data-pw-meter><span class="pw-bars" data-level="0" aria-hidden="true"><i></i><i></i><i></i></span> <span class="pw-label" role="status" aria-live="polite">Enter a password.</span></p>
   <label>Confirm the new password <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>
-  <label id="password-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
-  {{ icon_button("password-save", "key", "Change password now", kind="primary", type="submit", text="Change password") }}
+  {% if not by_email %}<label id="password-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>{% endif %}
+  {{ icon_button("password-save", "key", "Change password now" if not by_email else "Change password: send the confirmation link for the new password", kind="primary", type="submit", text="Change password") }}
 </form>
+<p class="acct-status" id="password-status" role="status" aria-live="polite"></p>
+{% if google_count and not is_admin %}<div id="lp-box">
+<p class="muted" id="lp-caption">A Google account is linked, so the local password (and two-factor authentication, which protects only it) can be removed: from then on the account signs in with Google only. The <strong>unlink</strong> button starts it{% if by_email %}; a confirmation link is emailed to you and nothing is removed until you approve it (it is dropped after 8 hours){% endif %}.</p>
+<div class="actions">{{ icon_button("lp-open", "unlink", "Remove the local password and two-factor authentication: sign in with Google only", kind="danger", extra_attrs={"aria-describedby": "lp-caption"}) }}</div>
+<form id="lp-form" class="reset-panel" autocomplete="off" hidden aria-labelledby="lp-title" data-by-email="{{ '1' if by_email else '0' }}">
+  <h3 id="lp-title" tabindex="-1">Remove the local password?</h3>
+  <p>You will sign in with Google only. Two-factor authentication is removed with the password, and every other browser is signed out.</p>
+  {% if not by_email %}<label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+  <label id="lp-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>{% endif %}
+  <p class="form-error" role="alert"></p>
+  <div class="actions">
+    {{ icon_button("lp-confirm", "unlink", "Yes, remove the local password and two-factor authentication", kind="danger-solid", type="submit", text="Remove") }}
+    {{ icon_button("lp-cancel", "x", "Cancel, keep the local password") }}
+  </div>
+</form>
+<p class="acct-status" id="lp-status" role="status" aria-live="polite"></p>
+</div>{% endif %}
 </section>
 <section class="card" id="email-card">
 <h2>Email address</h2>
 <p>Current address: <strong id="email-current">...</strong> <span class="muted" id="email-state"></span></p>
-<form id="email-form" autocomplete="off">
+<form id="email-form" autocomplete="off" data-by-email="{{ '1' if by_email else '0' }}">
   <label>New email address <input name="new_email" type="email" autocomplete="email" required></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <label id="email-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>
+  {% if not by_email %}<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label id="email-code-label" hidden>Authenticator code (or a recovery code) <input name="code" autocomplete="off"></label>{% endif %}
   {{ icon_button("email-send", "mail", "Send the verification link", kind="primary", type="submit") }}
 </form>
-<p class="muted" id="email-note">A link is sent to the new address; nothing changes until you open it, and the old address is told about the change.</p>
+<p class="acct-status" id="email-status" role="status" aria-live="polite"></p>
+<p class="muted" id="email-note">A link is sent to the new address; nothing changes until you open it (the link is dropped after 8 hours), and the old address is told about the change.{% if by_email %} No password is needed.{% endif %}</p>
 </section>
 {% if phone_card %}
 <section class="card" id="phone-card">
@@ -104,12 +144,13 @@
 <div id="google-banner" class="notice" hidden>
   <p><strong>This server requires Google sign-in.</strong> Link a Google account now: once one is linked, you sign in with Google and your password no longer signs you in here.</p>
 </div>
-<p>Sign in with any of the Google accounts linked here (at most <span id="google-limit">5</span>). A Google account can belong to one account on this server only.</p>
+<p>Sign in with any of the Google accounts linked here (at most <span id="google-limit">5</span>). A Google account can belong to one account on this server only. Linking needs no email: the Google sign-in proves it.{% if by_email %} Unlinking is confirmed by email: a link is sent to your verified address and the account stays linked until you approve it (it is dropped after 8 hours).{% endif %}</p>
 <ul id="google-list" class="plain"></ul>
 <p id="google-none" class="muted" hidden>No Google account is linked yet.</p>
 <p id="google-off" class="muted" hidden>Google sign-in is not switched on for this server, so no Google account can be linked now.</p>
 <p id="google-full" class="muted" hidden>The maximum number of Google accounts is linked. Unlink one to link another.</p>
 <div class="actions">{{ icon_link("/login?link=google", "google", "Link a Google account", id="google-link", extra_attrs={"hidden": true}) }}</div>
+<p class="acct-status" id="google-status" role="status" aria-live="polite"></p>
 <div class="reset-panel" id="google-reset-panel" role="group" aria-labelledby="google-reset-title" tabindex="-1" hidden>
   <h3 id="google-reset-title">Unlink this Google account?</h3>
   <p><strong id="google-reset-name">The Google account</strong> can then no longer be used to sign in to this account. You can link it again later.</p>
@@ -125,7 +166,10 @@
 {{ icon_button("sessions-revoke", "log-out", "Sign out other sessions: every other browser", kind="danger", text="Sign out other sessions") }}
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='pwstrength.js') }}"></script>
+<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='profilecard.js') }}"></script>
+<script src="{{ url_for('web.static', filename='localpassword.js') }}"></script>
 <script src="{{ url_for('web.static', filename='sessionsecurity.js') }}"></script>
 <script src="{{ url_for('web.static', filename='googlelinksmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='googleaccounts.js') }}"></script>
