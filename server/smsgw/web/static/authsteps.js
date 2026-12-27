@@ -31,7 +31,7 @@
       : "invitations are created from the Users page";
     var signup = { done: true, text: "✓ " + (a.signup_enabled
       ? "Signup is open; new accounts " + (a.signup_requires_approval ? "wait for your approval" : "are active immediately")
-      : "Signup is closed; you create accounts from the Users page") + DASH + invites + "." };
+      : "Signup is invite only; you create accounts from the Users page") + DASH + invites + "." };
 
     var configured = !!a.firebase_configured;
     var gConfig = configured
@@ -56,7 +56,19 @@
              links: deepLinks(a.project_id) };
   }
 
-  var api = { validProjectId: validProjectId, deepLinks: deepLinks, view: view };
+  // The three signup policies are stored as two booleans (signup_enabled, signup_requires_approval).
+  function signupPolicy(a) {
+    a = a || {};
+    return !a.signup_enabled ? "invite" : (a.signup_requires_approval ? "approval" : "anyone");
+  }
+  function signupBody(policy) {
+    if (policy === "anyone") { return { signup_enabled: true, signup_requires_approval: false }; }
+    if (policy === "approval") { return { signup_enabled: true, signup_requires_approval: true }; }
+    if (policy === "invite") { return { signup_enabled: false, signup_requires_approval: false }; }
+    return null;
+  }
+
+  var api = { validProjectId: validProjectId, deepLinks: deepLinks, view: view, signupPolicy: signupPolicy, signupBody: signupBody };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   else { root.SGAuthSteps = api; }
 })(this);

@@ -20,6 +20,7 @@ from .api.v1_client import make_client_blueprint
 from .api.v1_contacts import make_contacts_blueprint, make_contacts_device_blueprint
 from .api.v1_device import make_device_blueprint
 from .api.v1_events import make_events_blueprint
+from .api.v1_google import make_google_links_blueprint
 from .api.v1_lifecycle import make_lifecycle_blueprint
 from .api.v1_mms import make_mms_blueprint
 from .api.oauth import make_oauth_blueprint
@@ -172,8 +173,9 @@ def create_app(settings: Settings, *, fcm_transport=None, clock=time.time,
     app.register_blueprint(make_contacts_device_blueprint(services, contacts, book))
     app.register_blueprint(make_account_blueprint(services, fcm, fcm_token_source_factory))
     app.register_blueprint(make_security_blueprint(services))
+    app.register_blueprint(make_google_links_blueprint(services))
     app.register_blueprint(make_lifecycle_blueprint(services))
-    ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit)
+    ops = AdminOps(repos, devsvc, services.mail, fcm, services.auth, clock, services.audit, links=services.links)
     app.register_blueprint(make_admin_console_blueprint(services, ops, phoneauth))
     app.register_blueprint(make_events_blueprint(services, live))
     oauth = OAuthService(repos, services.tokens, services.audit, services.key_proof, clock)

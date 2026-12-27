@@ -11,6 +11,7 @@ import re
 import pytest
 
 from contacts.conftest import World, c, page
+from smsgw.db.repos import GoogleLink
 
 BOB_TEXT = "BOB-SECRET-TEXT-4711"
 BOB_TO = "+61400777888"
@@ -54,6 +55,9 @@ def world(tmp_path):
          "ts_ms": 5, "kind": "mms", "parts": [{"ordinal": 0, "content_type": "image/jpeg", "size": len(BOB_JPEG)}]}]}
                          ).status_code == 200
     w.alice_tok = w.token(["read", "send"])
+    w.bob_link = "b" * 32                                                  # Bob's linked Google account
+    assert w.ns.repos.google_links.add(GoogleLink(id=w.bob_link, account_id=w.bob.id, uid="bob-google-uid", via="profile",
+                                                  linked_ts=1), limit=5) == "ok"
     return w
 
 
@@ -88,6 +92,7 @@ def _calls(w):
         ("DELETE", f"/api/v1/attachments/{w.bob_staged}", None, "/api/v1/attachments/<id>"),
         ("POST", f"/api/v1/attachments?thumb_of={w.bob_staged}", None, None),
         ("POST", "/api/v1/messages", {"to": "+61400111222", "text": "", "attachments": [w.bob_staged]}, None),
+        ("DELETE", f"/api/v1/account/google/{w.bob_link}", None, "/api/v1/account/google/<link_id>"),
         # ids inside bodies / query strings
         ("PUT", "/api/v1/account/default-device", {"device_id": d}, None),
         ("POST", "/api/v1/messages", {"to": "+61400111222", "text": "x", "device_id": d}, None),
@@ -100,7 +105,7 @@ def _calls(w):
 
 # routes that take an id but are NOT user-owned-object routes (covered elsewhere): admin console (role matrix in
 # tests/admin/test_roles.py), public token pages, the device's own job report (tested below)
-_OTHER = re.compile(r"^/(api/v1/admin/|invite/|totp/recover/|verify-email/|admin/|conversation/)")
+_OTHER = re.compile(r"^/(api/v1/admin/|invite/|totp/recover/|verify-email/|password-reset/|approve/|admin/|conversation/)")
 
 
 def test_matrix_covers_every_id_route(world):
@@ -153,6 +158,7 @@ def test_other_accounts_ids_are_refused_and_leak_nothing(world, via):
     assert w.ns.repos.jobs.list_queued_for_device(w.dev.device_id) == []     # nothing was sent via Bob's phone
     assert w.ns.repos.attachments.get(w.bob_staged).state == "staged"       # Bob's upload is untouched, not consumed
     assert w.ns.repos.attachments.thumb_for(w.bob_staged) is None
+    assert w.ns.repos.google_links.get(w.bob_link).account_id == w.bob.id
 
 
 def test_list_endpoints_never_return_another_accounts_data(world):

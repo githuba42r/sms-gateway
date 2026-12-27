@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon_button, icon_link %}
+{% block title %}Confirm a change - SMS Gateway{% endblock %}
+{% block page %}approve{% endblock %}
+{% block content %}
+<section class="card narrow" id="link-box" data-token="{{ token }}">
+<h1>A change to your account</h1>
+<p class="muted" id="ap-loading" role="status">Loading the request...</p>
+<div id="ap-invalid" hidden>
+  <p class="notice" role="alert">This link is invalid, was already used or has expired. A change is dropped 8 hours after it was asked for. Nothing was changed.</p>
+  <p><a href="/login">Sign in</a></p>
+</div>
+<div id="ap-review" hidden>
+  <p>A change to your account <strong id="ap-name"></strong> was asked for in its settings: <strong id="ap-summary"></strong>. Opening this page changed nothing, and nothing changes unless you approve. If you did not ask for it, decline it or just close the page: it is dropped after 8 hours.</p>
+  <ul id="ap-fields" class="plain" hidden></ul>
+  <p class="muted" id="ap-expiry"></p>
+  <p class="form-error" id="ap-problem" role="alert" hidden></p>
+  <p class="muted" id="ap-caption">The check button approves and applies the change at once; the cross declines.</p>
+  <div class="actions" id="ap-actions">
+    {{ icon_button("ap-approve", "check", "Approve this change", kind="primary") }}
+    {{ icon_button("ap-decline", "x", "Decline this change", kind="danger") }}
+  </div>
+  <p class="muted" id="ap-error" role="alert"></p>
+</div>
+<div id="ap-done" hidden>
+  <p class="notice" tabindex="-1" role="status" aria-live="polite" id="ap-done-text"></p>
+  <div id="codes-box" class="notice" hidden>
+    <h3>Recovery codes</h3>
+    <p>Save these now. Each works once if you lose your authenticator. They are shown only this time and are not kept on this page after you clear them.</p>
+    <pre id="codes" class="codes"></pre>
+    <div class="actions">{{ icon_button("codes-copy", "copy", "Copy the recovery codes") }}</div>
+    <div class="secret-erase">{{ icon_button("codes-done", "eye-off", "I have saved them, clear the recovery codes from this page", kind="danger", text="I have saved them") }}</div>
+  </div>
+  <p><a href="/login">Sign in</a></p>
+</div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='approve.js') }}"></script>{% endblock %}

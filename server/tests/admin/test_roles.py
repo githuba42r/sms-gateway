@@ -12,7 +12,7 @@ import pytest
 #   user    = users only (403 admin_cannot_use_user_features for administrators)
 ROUTES = {
     # ---- public ----
-    ("GET", "/healthz"): "public", ("GET", "/login"): "public", ("GET", "/setup"): "public",
+    ("GET", "/healthz"): "public", ("GET", "/login"): "public", ("GET", "/admin/login"): "public", ("GET", "/setup"): "public",
     ("POST", "/setup"): "public", ("GET", "/signup"): "public", ("GET", "/invite/<token>"): "public",
     ("GET", "/totp/recover/<token>"): "public", ("GET", "/verify-email/<token>"): "public",
     ("POST", "/api/v1/auth/login"): "public", ("POST", "/api/v1/auth/login/firebase"): "public",
@@ -21,6 +21,11 @@ ROUTES = {
     ("POST", "/api/v1/auth/signup"): "public", ("POST", "/api/v1/auth/invite/accept"): "public",
     ("POST", "/api/v1/auth/invite/claim"): "public", ("DELETE", "/api/v1/auth/invite/claim"): "public",
     ("POST", "/api/v1/auth/verify-email"): "public", ("POST", "/api/v1/auth/totp/recover"): "public",
+    ("GET", "/password-reset/<token>"): "public", ("POST", "/api/v1/auth/password-reset/request"): "public",
+    ("POST", "/api/v1/auth/password-reset/complete"): "public",
+    # a user's own change approved by the emailed link (ownchanges.py): the link is the proof (no session)
+    ("GET", "/approve/<token>"): "public", ("POST", "/api/v1/account/approve"): "public",
+    ("POST", "/api/v1/account/approve/info"): "public",
     ("GET", "/static/<path:filename>"): "public", ("GET", "/pair"): "public",
     # phone sign-in (spec docs/superpowers/specs/2026-12-25-phone-auth-design.md §3.1): the poll secret is the credential
     ("GET", "/api/v1/auth/methods"): "public", ("POST", "/api/v1/auth/phone/start"): "public",
@@ -49,7 +54,9 @@ ROUTES = {
     ("POST", "/api/v1/account/totp/begin"): "shared", ("POST", "/api/v1/account/totp/confirm"): "shared",
     ("POST", "/api/v1/account/totp/disable"): "shared", ("POST", "/api/v1/account/totp/recovery-codes"): "shared",
     ("GET", "/api/v1/account/email"): "shared", ("POST", "/api/v1/account/email"): "shared",
-    ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
+    ("POST", "/api/v1/account/password"): "shared", ("POST", "/api/v1/account/password/remove"): "shared", ("POST", "/api/v1/account/sessions/revoke"): "shared",
+    ("GET", "/api/v1/account/google"): "shared", ("POST", "/api/v1/account/google"): "shared",
+    ("DELETE", "/api/v1/account/google/<link_id>"): "shared", ("PUT", "/api/v1/account/profile"): "shared",
     # ---- admin ----
     ("GET", "/admin"): "admin", ("GET", "/admin/users"): "admin", ("GET", "/admin/users/<account_id>"): "admin",
     ("GET", "/admin/accounts"): "admin", ("GET", "/admin/settings"): "admin", ("GET", "/admin/fcm"): "admin",
@@ -65,6 +72,10 @@ ROUTES = {
     ("POST", "/api/v1/admin/users/<account_id>/disable-totp"): "admin",
     ("POST", "/api/v1/admin/users/<account_id>/resend-invite"): "admin",
     ("DELETE", "/api/v1/admin/users/<account_id>/invite"): "admin",
+    # edits of another account (smsgw/useredits.py)
+    ("PUT", "/api/v1/admin/users/<account_id>/profile"): "admin", ("POST", "/api/v1/admin/users/<account_id>/password"): "admin",
+    ("DELETE", "/api/v1/admin/users/<account_id>/totp"): "admin", ("GET", "/api/v1/admin/users/<account_id>/google"): "admin",
+    ("DELETE", "/api/v1/admin/users/<account_id>/google/<link_id>"): "admin",
     ("POST", "/api/v1/admin/devices/<device_id>/block"): "admin",
     ("POST", "/api/v1/admin/devices/<device_id>/unblock"): "admin",
     ("DELETE", "/api/v1/admin/devices/<device_id>"): "admin",

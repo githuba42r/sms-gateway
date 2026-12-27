@@ -55,6 +55,15 @@ write returns `403 {"error":"invalid CSRF token"}`. An account must be `active`.
 sign-in endpoints (`/setup`, `auth/login`, `auth/login/firebase`, `auth/login/totp`, `auth/signup`) treat a form-encoded,
 multipart or `text/plain` body as empty (`400`/`401`), so a cross-site HTML form can never sign a browser in (login CSRF).
 
+**Own changes are confirmed by email; administrator edits are not.** Owner ruling 2026-12-27: a signed-in user's own change of the
+display name, username, password, two-factor (on and off), the removal of the local password and the unlinking of a Google account
+needs **no current password and no authenticator code**, but is applied only after the emailed link is approved
+(`202 {"pending":true,"email":"j***@example.com","expires_in":28800}`; an unapproved change is dropped after 8 hours) when the account
+has a verified address and outgoing mail works. Without either, the routes keep the current password (+ code with two-factor on)
+and apply at once (`200`). Linking a Google account needs no email (the Google sign-in proves it); a new email address keeps its
+verification link to the NEW address (8 hours). An administrator's edit of another account stays immediate and sends no email.
+The approval calls are [below](#own-changes-approved-by-the-emailed-link).
+
 **Session revocation.** The session cookie carries the account's *session epoch*. `POST /api/v1/account/sessions/revoke`,
 a password change (`POST /api/v1/account/password`, or the CLI `reset-password`) and turning two-factor on or off (including
 the emailed recovery link and the administrator's `disable-totp`) bump it: every other browser's cookie stops working at once
@@ -77,7 +86,10 @@ First run only (not under `/api/v1`, listed for completeness). Creates the first
 **public.** Rate limit 20/min per client IP (shared with the TOTP step).
 
 - Local: `{"username","password"}`. Wrong credentials and locked accounts answer the same `401 {"error":"invalid credentials"}`
-  (5 failures lock the account for 15 minutes).
+  (5 failures lock the account for 15 minutes). While **Google sign-in is required** (`google_required`, see
+  [`PUT /api/v1/admin/auth`](#put-apiv1adminauth)) a non-administrator account that HAS a Google link answers
+  `403 {"error":"google_required"}`, but only after a CORRECT password (wrong or unknown credentials keep the generic `401`, so the
+  answer is no account oracle). Accounts without a Google link keep the password sign-in until they link one.
 - Google/Firebase (when enabled under Settings, Authentication): `{"id_token":"<Firebase ID token>"}`, same as
   [`POST /api/v1/auth/login/firebase`](#post-apiv1authloginfirebase). `403 {"error":"pending_approval"}` or
   `403 {"error":"signup_disabled"}` for unknown/unapproved users.
@@ -86,23 +98,30 @@ First run only (not under `/api/v1`, listed for completeness). Creates the first
 Success: `200 {"account": {id, username, role, status, created_ts}, "csrf_token": "..."}` plus the session cookie.
 When the account has TOTP enabled, the password step returns **no cookie**:
 `200 {"totp_required": true, "challenge": "<token, valid 5 min>", "email_recovery": <bool, SMTP configured>}`;
-finish with [`POST /api/v1/auth/login/totp`](#post-apiv1authlogintotp).
+finish with [`POST /api/v1/auth/login/totp`](#post-apiv1authlogintotp). A successful local sign-in (either step) of an account
+without a Google link, while Google sign-in is offered, also carries `"link_google": true` (the web app then suggests linking one).
 
 ### `POST /api/v1/auth/login/firebase`
 
 **public.** Body `{"id_token":"<Firebase ID token>"}`. The token is verified server-side with the *current* Firebase
 project id as audience (editable at run time, no restart). Rate limit as for login. `200` as a normal login;
 `401 invalid credentials` (Google sign-in off, bad token, blocked user); `403 pending_approval | signup_disabled |
-google_email_unverified | invitation_expired`; `409 setup_required` (no administrator yet: Google can never create the first account).
+google_email_unverified | invitation_expired`; `409 google_already_linked` (invitation claim by a linked Google account, below); `409 setup_required` (no administrator yet: Google can never create the first account).
 
 `403 signup_disabled` also carries `"google_email": "g***@gmail.com"` (the caller's OWN Google address, masked) when the token has one.
 An **invitation claim** (cookie `__Host-smsgw_invite_claim` when `PUBLIC_URL` is https, else `smsgw_invite_claim`; see [`POST /api/v1/auth/invite/claim`](#post-apiv1authinviteclaim)) changes the
-evaluation order: (a) a Google uid already linked to an account logs in normally; (b) else a valid claim links THAT invited account to
+evaluation order: (a) a Google uid already linked to an account is refused with `409 google_already_linked` (a Google account belongs
+to ONE account server-wide; the invitation is NOT consumed, the cookie is cleared, which account holds it is not said; without a claim
+the same token simply signs in to its owner); (b) else a valid claim links THAT invited account to
 this Google user (needs `email_verified: true`, else `403 google_email_unverified`; the Google email need not equal the invited one;
 the invitation is consumed atomically, so concurrent claims have one winner; a replaced, revoked, used or expired invitation or an
 account no longer `invited` gives `403 invitation_expired`); (c) else an invited account whose address equals the verified Google
 email links; (d) else the signup rules (`signup_disabled`). The claim is single use: the response clears the cookie on every
 terminal outcome.
+
+(b), (c) and a first-time Google signup (d) record the Google account as a **link** of the account (`google_links`: the Firebase
+uid, the verified Google email encrypted, `via` `invitation` | `signup`) in the transaction that activates or creates the account;
+audit `google.linked` (`via=...`, never the email). Every sign-in with a linked Google account updates its `last_used_ts`.
 
 ### `POST /api/v1/auth/invite/claim`
 
@@ -146,14 +165,15 @@ challenge, whether or not a verified email or SMTP exists (a link valid 30 minut
 **public.** Needs `SIGNUP_ENABLED=true` (else `403 {"error":"signup disabled"}`). Rate limit 5/hour per IP.
 Body `{"username","password","email"}`. `201 {"status": "unverified"|"pending"|"active", "message": "..."}`; the answer is
 identical when the email is already in use (no enumeration). `400` invalid input; `409 setup_required` (no admin yet) or
-`409 username taken`. With SMTP configured a 24 h verification link is emailed first (status `unverified`); then the account
+`409 username taken`; `403 {"error":"google_required"}` while Google sign-in is required (sign up with Google instead). With SMTP configured a 24 h verification link is emailed first (status `unverified`); then the account
 is `pending` (admin approval) or `active` per `SIGNUP_REQUIRES_APPROVAL`.
 
 ### `POST /api/v1/auth/invite/accept`
 
 **link token.** Rate limit 30/min per IP. Body `{"token","password"}`. `200 {"account": {...}, "csrf_token"}` and a signed-in
 session. `400 {"error":"invalid_password"}` (policy; the token stays valid) or `400 {"error":"invalid_or_expired"}`.
-Invitations last 7 days.
+Invitations last 7 days. While Google sign-in is required, a live invitation of a non-administrator answers
+`403 {"error":"google_required"}` and nothing is consumed (accept it with "Continue with Google"); administrator invitations keep the password.
 
 ### `POST /api/v1/auth/verify-email`
 
@@ -165,6 +185,29 @@ change); `400 invalid_or_expired`.
 **link token.** Rate limit 30/min per IP. Body `{"token"}` from the emailed recovery link. Disables TOTP and signs in:
 `200 {"account", "csrf_token", "next": "/account/security?setup=1"}`; `400 invalid_or_expired` (also when the password
 changed or TOTP was already off).
+
+### `POST /api/v1/auth/password-reset/request`
+
+**public.** "Forgot password?" on the login page. Body `{"identifier"}`: a username or an email address. Always
+`200 {"ok": true, "message": "If an account with a verified email address matches, ..."}`, the same body whether or not an
+account matches, has a local password and a verified email, is active, and whether or not SMTP is configured (no account
+oracle). A one-time link `https://<PUBLIC_URL>/password-reset/<token>` is emailed only when all of those hold; it lasts 30
+minutes, works once, is stored as a SHA-256 hash only (kind `password_reset`), and dies when a newer link is issued or the
+password or email of the account changes. Administrators are included (their verified email is the recovery address);
+accounts without a password (Google-only) never get one. `422 invalid` (missing, empty or longer than 254 characters);
+`429 rate_limited` per IP (10/hour) and per identifier (3/hour, case-insensitive); at most 3 links an hour per account
+(silently: the answer stays the same); `409 setup_required` while no administrator exists.
+
+### `POST /api/v1/auth/password-reset/complete`
+
+**link token.** Rate limit 30/min per IP. Body `{"token","new_password","confirm_password","code"?|"recovery_code"?}`.
+`200 {"ok": true, "next": "/login"}`: the password is set, **every** browser session of the account ends (also the calling
+one), the login lockout is cleared, the link is used up, the owner gets a notice email and the audit log records
+`account.password.reset` (never the password or token). Checked in this order: `400 invalid_or_expired` (bad, used or expired
+link, or the password, email or status of the account changed since); `422 password_mismatch` (missing or different
+`confirm_password`); `422 invalid_password` (policy, with `detail`). With TOTP on: `401 totp_required` (no code sent: the
+page then asks for it) and `403 invalid_code` (wrong code, or the shared login lockout is active); these leave the link
+usable.
 
 ## Messages
 
@@ -713,7 +756,7 @@ characters). The public key itself is never returned.
 
 ## Account security
 
-Local (password) accounts only (except `sessions/revoke`); Google-linked accounts get `404 not_applicable`. All **session**,
+Local (password) accounts only (except `sessions/revoke`, `profile` and [Google accounts](#google-accounts)); Google-only accounts get `404 not_applicable`. All **session**,
 rate limit 30/min per account.
 Re-authenticating calls need `{"password", "code"}` or `{"password", "recovery_code"}` and share the login lockout (wrong
 answers return `403 {"error":"invalid_credentials"}`).
@@ -728,22 +771,51 @@ Starts enrolment. `200 {"secret","otpauth_uri"}` (nothing is active until confir
 
 ### `POST /api/v1/account/totp/confirm`
 
-Body `{"code"}`. `200 {"recovery_codes": [...]}` (**shown once**); `422 invalid_code`; `409 no_pending_enrolment | enrolment_changed`.
+Body `{"code"}` (the 6-digit code from the new authenticator proves the device). With no verified email address, or no outgoing
+mail, it activates at once: `200 {"recovery_codes": [...]}` (**shown once**). With a verified address and working mail the
+enrolment waits for approval (kind `own_tfon`, 8 hours, single use, `/approve/<token>`): nothing is activated, the pending
+enrolment secret is kept and the answer is `202 {"pending": true, "email": "j***@example.com", "expires_in": 28800}`; the recovery
+codes come with the approval. `422 invalid_code`; `409 no_pending_enrolment | enrolment_changed`; `502 email_not_sent`; `429`.
 
 ### `POST /api/v1/account/totp/disable`
 
-Body: password plus code or recovery code. `200 {"ok": true}`; `403 invalid_credentials`; `409 not_enabled`.
+With a verified address and working mail: no body needed, `202` pending as above (kind `own_tfof`; `409 not_enabled`). Otherwise
+body: password plus code or recovery code, `200 {"ok": true}`; `403 invalid_credentials`; `409 not_enabled`.
 
 ### `POST /api/v1/account/totp/recovery-codes`
 
-Regenerate recovery codes (old ones stop working). Body as for disable. `200 {"recovery_codes": [...]}`; `409 conflict`.
+Regenerate recovery codes (old ones stop working). Body: password plus code or recovery code (always). `200 {"recovery_codes": [...]}`;
+`409 conflict`.
 
 ### `POST /api/v1/account/password`
 
-Change the own password. Body `{"current_password","new_password","code"?|"recovery_code"?}` (a code is required when TOTP is
-on; the new password 8-1024 characters). Shares the login lockout. `200 {"ok":true}`: every **other** browser session of the
-account is signed out (this one stays); audit `account.password.change`. `403 invalid_credentials`; `422 invalid_password`
-(with `detail`, checked first).
+Change the own password. Body `{"new_password","confirm_password"?}` (8-1024 characters; `confirm_password` must equal it, else
+`422 password_mismatch`; `422 invalid_password` with `detail`). With a verified address and working mail no current password is
+needed: the new password **hash** (never the plaintext) is parked in a single-use `own_pw` token (8 hours; a newer request replaces
+it), a link `/approve/<token>` is mailed and the answer is `202 {"pending": true, "email": "j***@example.com", "expires_in": 28800}`;
+approving signs out the other browsers (kind `own_pw` also dies when the password or the session epoch changed meanwhile).
+Otherwise body also `{"current_password","code"?|"recovery_code"?}` (a code is required when TOTP is on; shares the login lockout)
+and it applies at once: `200 {"ok":true}`, every **other** browser session of the account is signed out (this one stays); audit
+`account.password.change` (`via=web`); `403 invalid_credentials`. `502 email_not_sent`; `429` (10 requests per hour per account).
+
+### `POST /api/v1/account/password/remove`
+
+Back to Google sign-in only: removes the local password AND two-factor authentication. Needs a linked Google account
+(`409 no_google_link`) and is refused for administrators (`403 admin_keeps_password`). With a verified address and working mail: no
+body needed, `202` pending as above (kind `own_pwrm`). Otherwise body `{"current_password","code"?|"recovery_code"?}` and `200 {"ok":true}`.
+
+### `PUT /api/v1/account/profile`
+
+The own display name and/or username. **Any** signed-in account (local, Google-only or administrator), session + CSRF, 10 per
+5 minutes per account. Body `{"display_name"?, "username"?, "password"?, "code"?|"recovery_code"?}`. `display_name`: optional
+plain text, 1-100 characters after trimming, no control, line-separator or bidirectional-override characters; `null` or `""`
+removes it. `username`: the signup rule (trimmed, 1-150 characters, not starting with `firebase:`). The same value is no change.
+With a verified address and working mail neither a password nor a code is needed: a changed name becomes ONE proposal (kind
+`own_prof`) and the answer is `202 {"pending":true,"email","expires_in":28800,"changed":[field names]}`; the approval page shows old
+and new. Otherwise a rename needs the current `password` when the account has one, plus a code when two-factor is on (the login
+lockout is shared), a Google-only account renames with its session alone, and it applies at once: `200 {"ok":true,"changed":[field
+names],"username","display_name"}`; audit `account.profile.update` (`fields=...`, never the values); a rename sends a security email
+to the verified address. `400 nothing_to_change`; `422 invalid` (with `detail`); `403 invalid_credentials`; `409 username_taken`.
 
 ### `POST /api/v1/account/sessions/revoke`
 
@@ -755,11 +827,62 @@ audit `account.sessions.revoke`.
 
 `200 {"email","email_verified","can_verify": <SMTP configured>}`.
 
+### Google accounts
+
+The Google accounts the signed-in account can sign in with (any account: local, Google-only or administrator). All
+**session** with CSRF, rate limit 30/min per account.
+
+### `GET /api/v1/account/google`
+
+`200 {"links":[{id,email,via,linked_ts,last_used_ts}],"limit":5,"enabled":<Google sign-in offered>,"required":<google_required>}`,
+oldest first. `email` is the verified Google email at link time (`null` when none was recorded); `via` is `invitation`, `signup` or
+`profile`; `last_used_ts` is `null` until the first sign-in with it.
+
+### `POST /api/v1/account/google`
+
+Links another Google account. Body `{"id_token":"<Firebase ID token>"}` from the same popup as the login page (the
+security page sends the browser to `/login?link=google`, where the Firebase sign-in runs). Verified like a login (audience = the
+current project id) and needs `email_verified: true`. `201 {id,email,via:"profile",linked_ts,last_used_ts:null}`; audit
+`google.linked` (`via=profile`, never the email) and a security email to the verified account address.
+`404 google_disabled` (Google sign-in not enabled and configured); `400 invalid_id_token`; `403 google_email_unverified`;
+`409 google_already_linked` (the Google account is linked to this or ANOTHER account: one code, no account disclosed);
+`409 google_link_limit` (`"limit": 5`).
+
+### `DELETE /api/v1/account/google/{link_id}`
+
+De-links one of the account's Google accounts. With a verified address and working mail it waits for the emailed link (kind
+`own_gunl`): `202 {"pending":true,"email","expires_in":28800}`, still linked until approved. Otherwise `200 {"ok":true}`; audit
+`google.unlinked` and a security email.
+`404 not_found` (unknown, or another account's); `409 needs_credentials` (its last link while the account has a password but no email
+address); `409 last_sign_in_method` when it would leave the account without a way in: its
+last link while it has no password, or, while Google sign-in is required, the last link of a non-administrator.
+
 ### `POST /api/v1/account/email`
 
-Change or add the email. Body `{"new_email","password","code"?|"recovery_code"?}` (code required when TOTP is on).
-`202 {"ok":true,"message":...}` regardless of whether the address is already used; a verification link is mailed and nothing
-changes until it is opened. `409 smtp_not_configured`; `403 invalid_credentials`; `422 invalid`. 5/hour per account.
+Change or add the email. Body `{"new_email"}`; with no verified current address (or no mail) also `"password"` and, when TOTP is on,
+`"code"`/`"recovery_code"`. `202 {"ok":true,"pending":true,"email":"n***@example.com","expires_in":28800,"message":...}` regardless
+of whether the address is already used (`email` is the typed address, masked); a verification link is mailed to the NEW address
+(valid 8 hours) and nothing changes until it is opened. `409 smtp_not_configured`; `403 invalid_credentials`; `422 invalid`. 5/hour per account.
+
+### Own changes approved by the emailed link
+
+Public (no session, no CSRF: the emailed link is the proof), rate-limited 30/min per client; the token goes in the JSON body, never in
+a URL. `GET /approve/<token>` is a page that changes nothing (a mail scanner opening it consumes nothing). Both calls answer
+`400 invalid_or_expired` for an unknown, used, expired (8 hours), replaced or declined link, or one whose account moved since (status,
+verified address, password hash; for password changes also the session epoch).
+
+#### `POST /api/v1/account/approve/info`
+
+- `POST /api/v1/account/approve/info` `{"token"}`: read-only. `{"action","summary","username","expires_ts","fields":[{field,from,to}]`
+  (profile, password) `| "google"` (unlink)`, "problem":{error,detail}` when the change is no longer possible (it can only be declined)`}`.
+  `action` is `profile | password | totp_on | totp_off | pw_remove | google_unlink`.
+#### `POST /api/v1/account/approve`
+
+- `POST /api/v1/account/approve` `{"token","decision":"approve"|"decline"}`: approve re-checks the change (`409 username_taken |
+  not_enabled | already_enabled | enrolment_changed | last_sign_in_method | needs_credentials | no_google_link`, nothing consumed on
+  failure) and applies it; decline drops it. `200 {"ok":true,"decision","action"[,"recovery_codes":[...] (totp_on, shown once)]
+  [,"signed_out":true]}`. Credential changes sign out every other browser (a browser signed in to that very account stays signed in).
+  Audit `account.<action>.requested | approved | declined` (`via=email_link`; field names only, never values or the password hash).
 
 ## Admin
 
@@ -804,14 +927,15 @@ the Users page chips.
 ### `GET /api/v1/admin/users`
 
 All accounts, local and cloud (Google) together. Query `type=local|cloud`, `status=` (e.g. `pending`, `invited`,
-`disabled` = blocked), `q=` (substring of username/email), `page`, `page_size` (max 200, default 50).
-`200 {"users":[{id,username,email,email_verified,role,status,created_ts,totp_enabled,type,device_count,last_seen_ts}],
-"total","page","page_size","smtp_configured"}`. `400 bad_type`.
+`disabled` = blocked), `q=` (substring of username, email or display name), `page`, `page_size` (max 200, default 50).
+`200 {"users":[{id,username,display_name,email,email_verified,role,status,created_ts,totp_enabled,type,device_count,last_seen_ts}],
+"total","page","page_size","smtp_configured"}`; each user also carries `google_linked` (bool) and `google_links` (count).
+`type` is `cloud` when the account has a Google link. `400 bad_type`.
 
 ### `GET /api/v1/admin/users/{account_id}`
 
-`200 {"user": {...as listed}, "devices":[{id,name,status,last_heartbeat_ts,app_version,battery,sim_count,created_ts}]}`
-(no SIM numbers). `404`.
+`200 {"user": {...as listed}, "devices":[{id,name,status,last_heartbeat_ts,app_version,battery,sim_count,created_ts}],
+"google_accounts":[{id,email,via,linked_ts,last_used_ts}]}` (no SIM numbers). `404`.
 
 ### `POST /api/v1/admin/users/{account_id}/block`
 
@@ -826,6 +950,48 @@ Reversible: status `disabled`. Sessions, API tokens, devices, webhooks and queue
 
 Hard delete with cascade (devices, messages, jobs, webhooks, tokens). Body `{"confirm":"<username or email>"}`.
 `200`; `404`; `409 cannot_modify_self | last_admin`; `422 confirmation_required`. Audit-logged.
+
+### Editing another account
+
+An administrator can edit ANY other account, other administrators included, with the routes below; never their own account
+(`400 cannot_modify_self`: that is the "Your account" dialog). Owner ruling 2026-12-27: an administrator's change is applied **at once** with **no confirmation by email** (only a user's own changes wait for an emailed link). Admin session + CSRF, 30/min per
+administrator; `404 not_found` for unknown ids. Success is audit-logged with field names only (never names, addresses or
+passwords), refusals as `user.<name>.denied` with `reason=<error code>`. The account's verified address gets a security email.
+Administrators still never see messages, contacts, API keys, webhook targets or SIM numbers.
+
+### `PUT /api/v1/admin/users/{account_id}/profile`
+
+Body: any of `{"display_name","username","email"}` (rules as for [`PUT /api/v1/account/profile`](#put-apiv1accountprofile)).
+The display name and username change at once. A **different** `email` is not written: like the account's own email change, a
+verification link goes to the NEW address (one pending change per account: a newer request voids the older link), and the current
+address and its verified state stay until the link is opened (the old address is told then). An email cannot be removed here.
+`200 {"ok":true,"changed":[...],"email_pending":<bool>,"pending_email":"al***@example.com"|null}`; audit
+`admin.user.profile_update` (`fields=display_name,username,email;email=pending`); the email link lives 24 hours. `400 nothing_to_change`; `422 invalid`;
+`409 username_taken | email_taken` (no account named) `| smtp_not_configured` (a new email needs outgoing email: nothing changes)
+`| invalid_state` (only an active account changes its email).
+
+### `POST /api/v1/admin/users/{account_id}/password`
+
+Body `{"new_password","confirm_password"}` (8-1024 characters). Sets a new local password, clears the login lockout and signs
+out every browser of the account. A Google-only account may be given one as a local fallback, except a non-administrator while
+Google sign-in is required. `200 {"ok":true}`; audit `admin.user.password_set`. **No email is sent**: tell the person the password yourself. `422 password_mismatch | invalid_password`;
+`409 invalid_state` (invited: the invitation link sets it) `| no_local_password`.
+
+### `DELETE /api/v1/admin/users/{account_id}/totp`
+
+Turns the account's two-factor authentication off (recovery codes too) and signs out every browser of the account.
+`200 {"ok":true}`; audit `admin.user.totp_reset`; `409 not_enabled`.
+
+### `GET /api/v1/admin/users/{account_id}/google`
+
+`200 {"links":[{id,email,via,linked_ts,last_used_ts}],"limit":5,"required":<google_required>}` (the Google email is shown to
+administrators).
+
+### `DELETE /api/v1/admin/users/{account_id}/google/{link_id}`
+
+Unlinks one of that account's Google accounts. `200 {"ok":true}`; audit `admin.user.google_unlink`. `404 not_found` (unknown, or
+another account's link); `409 needs_credentials` (its last link while it has a password but no email address) `| last_sign_in_method` under exactly the rule of the account's own de-link (never its last way in,
+administrators included).
 
 ### `POST /api/v1/admin/devices/{device_id}/block`
 
@@ -850,9 +1016,10 @@ Revokes and deletes the device with its jobs/messages/SIMs. Body `{"confirm":"<d
 ### `GET /api/v1/admin/auth`
 
 `200 {"firebase_enabled","firebase_configured","project_id","web_config":{apiKey,authDomain,appId,projectId,messagingSenderId?}|null,
-"local_login_enabled": true,"signup_enabled","signup_requires_approval","phone_signin_enabled","phone_signin_ready",
+"local_login_enabled": true,"signup_enabled","signup_requires_approval","phone_signin_enabled","google_required","phone_signin_ready",
 "phone_signin_counts":{"users_with_email","users_with_mobile_field","users_with_sim_number","users_with_approving_phone"}}`.
-`phone_signin_ready` = push messaging (FCM) is configured; the counts are numbers only (never who).
+`phone_signin_ready` = push messaging (FCM) is configured; the counts are numbers only (never who). `google_required` is
+the effective value: on only while Google sign-in is also enabled and configured.
 
 ### `PUT /api/v1/admin/auth`
 
@@ -860,7 +1027,15 @@ Any of `firebase_enabled`, `project_id`, `web_config`, `signup_enabled`, `signup
 (applied immediately, env values are only the defaults; `PHONE_SIGNIN_ENABLED` defaults to false). Turning phone sign-in on
 without FCM is `422 push_not_configured`. `web_config.projectId` must equal `project_id`; enabling needs both. Local
 username/password sign-in cannot be turned off: `{"local_login_enabled": false}` is `422 local_login_cannot_be_disabled`.
-`200` as GET; `422 invalid | invalid_project_id | invalid_web_config | project_mismatch | firebase_not_configured | nothing_to_update`.
+`google_required` (default false): every account that is not an administrator and has a Google link signs in with Google only (local
+password sign-in answers `403 google_required` after a correct password); local signup is refused and user invitations are accepted
+with Google; the
+password sign-in stays for accounts that have not linked a Google account yet (they are asked to on Account security). The
+password-only page `/admin/login` is always there for administrators (and anyone, under these same rules). Administrators, phone
+sign-in and API tokens are unaffected. It can be turned on only while Google sign-in is enabled, configured and its SDK vendored
+(`422 google_not_ready`), and while it is on Google sign-in cannot be switched off or its setup removed (`422 google_required_on`).
+`200` as GET; `422 invalid | invalid_project_id | invalid_web_config | project_mismatch | firebase_not_configured | google_not_ready |
+google_required_on | nothing_to_update`.
 Audit-logged (field names only).
 
 ### `GET /api/v1/admin/audit`

@@ -1,5 +1,5 @@
 """One-time emailed links and the account lifecycle built on them: signup verification, admin invitations,
-email change, TOTP email recovery tokens.
+email change, TOTP email recovery and forgotten-password tokens.
 
 Tokens are 32 random bytes (urlsafe); only their SHA-256 is stored. Consumption is one atomic UPDATE
 (``used_ts IS NULL AND expires_ts > now``), so a link works once even under concurrent requests, and issuing a
@@ -24,13 +24,18 @@ log = logging.getLogger(__name__)
 INVITE_TTL_S = 7 * 86400
 VERIFY_TTL_S = 24 * 3600
 RECOVER_TTL_S = 30 * 60
-EMAIL_CHANGE_TTL_S = 24 * 3600
+EMAIL_CHANGE_TTL_S = 8 * 3600          # a user's own email-change link: dropped if not opened by then
+ADMIN_EMAIL_CHANGE_TTL_S = 24 * 3600    # the link of an administrator's email change for another account
 SQUAT_AFTER_S = VERIFY_TTL_S          # an unverified/rejected holder this old (its link has expired) can be displaced
 PURGE_UNVERIFIED_AFTER_S = 48 * 3600
 ROLES = ("admin", "user")
 
-PATHS = {"invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
-         "totp_recover": "totp/recover"}
+RESET_TTL_S = 30 * 60
+OWN_CHANGE_TTL_S = 8 * 3600           # a user's own change waiting for its emailed approval: dropped if not approved by then
+PATHS = {"own_prof": "approve", "own_pw": "approve", "own_tfon": "approve", "own_tfof": "approve", "own_pwrm": "approve",
+         "own_gunl": "approve",
+         "invite": "invite", "verify_email": "verify-email", "email_change": "verify-email",
+         "totp_recover": "totp/recover", "password_reset": "password-reset"}
 
 
 def hash_token(raw: str) -> str:
@@ -196,7 +201,6 @@ class AccountLifecycle:
         if acct is None or acct.status != "invited":
             return None
         if not self._repos.accounts.activate_invited(acct.id, password_hash=hash_password(pw, self._iterations),
-                                                     external_id=None,
                                                      email_verified=meta_of(tok).get("emailed") is True):
             return None
         fresh = self._repos.accounts.get(acct.id)
@@ -226,7 +230,7 @@ class AccountLifecycle:
         return acct
 
     # ---- email change ----
-    def request_email_change(self, acct: Account, new_email: str) -> bool:
+    def request_email_change(self, acct: Account, new_email: str, *, ttl_s: int = EMAIL_CHANGE_TTL_S) -> bool:
         """Mails a verification link to the NEW address. True if a link was sent. An address that belongs to
         someone else (or is the account's own) sends nothing and returns False: callers answer identically."""
         normalise_email(new_email)                              # ValueError if invalid
@@ -234,11 +238,12 @@ class AccountLifecycle:
         other = self._repos.accounts.by_email(new)
         if other is not None and (other.id != acct.id or acct.email_verified):
             return False                          # someone else's, or already ours and verified: nothing to do
-        raw = self.tokens.issue(acct.id, "email_change", EMAIL_CHANGE_TTL_S,
+        raw = self.tokens.issue(acct.id, "email_change", ttl_s,
                                 meta={"email": new, "h": TwoFactorService.password_tag(acct)})
+        hours = f"{ttl_s // 3600} hours" if ttl_s % 3600 == 0 else f"{max(1, ttl_s // 60)} minutes"
         return self._mail.send(new, "[SMS Gateway] Confirm your new email address",
                                f"Confirm this address for your SMS Gateway account {acct.username}:\n\n"
-                               f"{self.link('email_change', raw)}\n\nThe link works once and expires in 24 hours. "
+                               f"{self.link('email_change', raw)}\n\nThe link works once and expires in {hours}. "
                                "If you did not ask for this, ignore this email: nothing changes until it is used.\n")
 
     # ---- TOTP email recovery ----
@@ -252,11 +257,79 @@ class AccountLifecycle:
                                "up a new authenticator. If it was not you, ignore this email (and consider changing "
                                "your password).\n")
 
+    # ---- forgotten password ----
+    @staticmethod
+    def _email_tag(acct: Account) -> str:
+        """Short hash of the address the reset link went to: a link dies when the account email changes."""
+        return hashlib.sha256((acct.email or "").strip().lower().encode()).hexdigest()[:16]
+
+    email_tag = _email_tag          # public name: approval links die when the address changes
+
+    @staticmethod
+    def password_resettable(acct: Optional[Account]) -> bool:
+        """Only an active account with a local password and a VERIFIED email gets a reset link (Google-only
+        accounts have no password to reset; an unverified address may not be the owner's)."""
+        return (acct is not None and acct.status == "active" and bool(acct.password_hash)
+                and bool(acct.email) and bool(acct.email_verified))
+
+    def find_for_reset(self, identifier: str) -> Optional[Account]:
+        """The account named by a username or an email address, else None."""
+        ident = identifier.strip()
+        acct = self._repos.accounts.by_username(ident)
+        if acct is None and "@" in ident:
+            try:
+                acct = self._repos.accounts.by_email(normalise_email(ident))
+            except ValueError:
+                acct = None
+        return acct
+
+    def send_password_reset(self, acct: Account) -> bool:
+        """Mails a one-time reset link (30 min) bound to the current password and email; True if it was queued.
+        Issuing kills any older reset link of the account. The caller checks ``password_resettable``."""
+        raw = self.tokens.issue(acct.id, "password_reset", RESET_TTL_S,
+                                meta={"h": TwoFactorService.password_tag(acct), "m": self._email_tag(acct)})
+        return self._mail.send(acct.email, "[SMS Gateway] Reset your password",
+                               f"Someone asked to reset the password of your SMS Gateway account {acct.username}. "
+                               f"If that was you, open this link and choose a new password:\n\n"
+                               f"{self.link('password_reset', raw)}\n\nIt works once and expires in 30 minutes. "
+                               "Setting a new password signs out every browser signed in to the account. If it was "
+                               "not you, ignore this email: your password stays unchanged.\n")
+
+    def password_reset_target(self, raw: object) -> Optional[tuple[Account, AccountToken]]:
+        """Read-only: the account and live reset token behind a link, else None. Nothing is consumed (a wrong
+        authenticator code must not burn the link). The link is dead once the password or the email changed."""
+        if not isinstance(raw, str) or not 20 <= len(raw) <= 200:
+            return None
+        tok = self._repos.account_tokens.live_by_hash(hash_token(raw), ("password_reset",), int(self._now()))
+        acct = self._repos.accounts.get(tok.account_id) if tok else None
+        if tok is None or not self.password_resettable(acct):
+            return None
+        meta = meta_of(tok)
+        if meta.get("h") != TwoFactorService.password_tag(acct) or meta.get("m") != self._email_tag(acct):
+            return None
+        return acct, tok
+
+    def consume_password_reset(self, tok: AccountToken) -> bool:
+        """Uses the link up: True for exactly one caller, even under concurrent requests."""
+        return self._repos.account_tokens.consume_by_id(tok.id, "password_reset", int(self._now())) is not None
+
+    def finish_password_reset(self, acct: Account, password: str) -> None:
+        """Stores the new password (the caller consumed the link and checked the policy) and tells the owner."""
+        self._repos.accounts.set_password_hash(acct.id, hash_password(password, self._iterations))
+        self._on_event("password_reset", self._repos.accounts.get(acct.id))
+
+    # ---- own changes, confirmed by an emailed link (ownchanges.py) ----
+    def can_confirm_by_email(self, acct: Account) -> bool:
+        """A confirmation link can be sent: outgoing mail works and the account has a VERIFIED address. Otherwise the
+        change keeps its password (+ code) authorisation and is applied at once (nothing could be mailed, and an unverified
+        address may not be the owner's)."""
+        return self._mail.configured() and bool(acct.email) and bool(acct.email_verified)
+
 
 def user_view(a: Account) -> dict:
-    return {"id": a.id, "username": a.username, "email": a.email, "email_verified": a.email_verified,
+    return {"id": a.id, "username": a.username, "display_name": a.display_name, "email": a.email, "email_verified": a.email_verified,
             "role": a.role, "status": a.status, "created_ts": a.created_ts,
-            "kind": "google" if (a.external_id and not a.password_hash) else "local",
-            "totp_enabled": a.totp_enabled}
+            "kind": "google" if (a.google_linked and not a.password_hash) else "local",
+            "totp_enabled": a.totp_enabled, "google_linked": a.google_linked, "google_links": a.google_link_count}
 
 

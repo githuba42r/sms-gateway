@@ -19,6 +19,7 @@
 # Privileges: the deploy user owns the tag files below and may run only
 #   sudo /usr/bin/systemctl start sms-gateway-pull.service
 #   sudo /usr/bin/systemctl restart sms-gateway.service
+#   sudo /usr/bin/systemctl enable sms-gateway.service      (only when the unit is not enabled yet)
 # (deploy/oracle/sudoers.sms-gateway). The units read the tag from the files.
 #
 # Exit codes: 0 ok, 1 deploy failed (rolled back), 2 usage, 3 rollback also failed or not
@@ -77,7 +78,11 @@ wait_healthy() {
 }
 
 restart() {
-    "$SUDO" -n "$SYSTEMCTL" restart "$UNIT"
+    "$SUDO" -n "$SYSTEMCTL" restart "$UNIT" || return
+    # the service must come back after a reboot: enable it once (a refused or failed enable never fails the deploy)
+    if ! "$SYSTEMCTL" is-enabled --quiet "$UNIT" 2>/dev/null; then
+        "$SUDO" -n "$SYSTEMCTL" enable "$UNIT" >/dev/null 2>&1 || log "could not enable $UNIT at boot (install the updated sudoers.sms-gateway)"
+    fi
 }
 
 diagnostics() {

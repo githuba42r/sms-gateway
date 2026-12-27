@@ -269,6 +269,31 @@ dd { min-width: 0; overflow-wrap: anywhere; }
 
 .top-tools { display: flex; align-items: center; gap: .25rem .5rem; margin-left: auto; }
 .top .who { display: inline-flex; align-items: center; gap: .5rem; }
+
+/* "Your account" (templates/_account_dialog.html): a modal <dialog>, a bar (back, title, close) and one panel at a time */
+.modal { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--card); color: var(--fg); }
+.modal::backdrop { background: var(--shadow); }
+.modal[open] { display: flex; flex-direction: column; }
+.modal-wide { width: min(60rem, calc(100vw - 2rem)); }   /* the account settings window: the page's cards without wrapping */
+.modal-bar { display: flex; align-items: center; gap: .35rem; padding: .4rem .5rem .4rem 1rem; border-bottom: 1px solid var(--line); }
+.modal-bar h2 { margin: 0 auto 0 0; font-size: 1.1rem; }
+.modal-body { overflow: auto; padding: 1rem; }
+.modal-body h3 { margin-top: 0; }
+.pw-bars { display: inline-flex; gap: .2rem; vertical-align: middle; }
+.pw-bars i { display: block; width: 2.2rem; height: .5rem; border-radius: 3px; background: var(--line); }
+.pw-bars[data-level="1"] i:nth-child(-n+1) { background: var(--danger); }
+.pw-bars[data-level="2"] i:nth-child(-n+2) { background: var(--warn); }
+.pw-bars[data-level="3"] i { background: var(--ok); }
+.modal-body .card > .icon-btn, .modal-body .card form > .icon-btn { margin-top: .85rem; }   /* the save button keeps its distance from the fields */
+.modal .facts dd { overflow-wrap: anywhere; }
+.form-error { color: var(--danger); margin: .5rem 0 0; }
+.form-error:empty, .acct-status:empty { display: none; }
+.acct-status { margin: 0 0 .75rem; color: var(--ok); font-weight: 600; }
+.acct-status.is-warn { color: var(--warn); }
+@media (max-width: 40rem) {
+  .modal { width: 100vw; max-width: 100vw; max-height: 100vh; height: 100vh; margin: 0; border: 0; border-radius: 0; }
+}
 pre.snippet, code { background: var(--code-bg); }
 pre.snippet code { background: none; }
 
@@ -343,11 +368,13 @@ td.actions-col .row-actions { width: max-content; max-width: 14rem; }   /* up to
     flex-wrap: nowrap; gap: .15rem; padding: .5rem 1rem .75rem; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 8px 12px -8px var(--shadow); }
   .mainnav[data-navmenu="ready"][data-open="true"] .nav-links { display: flex; animation: sg-nav-in .16s ease-out; }
   .mainnav[data-navmenu="ready"] .nav-links .nav-link { width: 100%; padding: .5rem .75rem; }
-  /* one header line at 375px: the signed-in name is kept for screen readers but not drawn (no room beside the hamburger) */
+  /* one header line at 375px: the signed-in name is kept for screen readers but not drawn (no room beside the hamburger); the
+     "Your account" button keeps its icon */
   .top { gap: .5rem; }
   .top nav.mainnav { flex: none; }
   .top-tools, .top .who { gap: .25rem; }
-  .top .who-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .top .who-name .btn-text { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .top .who-name.has-text { padding: .4rem; }
 }
 @media (prefers-reduced-motion: reduce) { .mainnav[data-navmenu="ready"][data-open="true"] .nav-links { animation: none; } }
 

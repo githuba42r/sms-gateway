@@ -22,6 +22,7 @@ from ..identity import (PBKDF2_ITERATIONS, AccountService, FirebaseIdentity, Loc
 from ..invites import AccountLifecycle
 from ..inviteclaim import InviteClaims
 from ..crypto.envelope import EnvelopeCrypto
+from ..googlelinks import GoogleLinks
 from ..deviceauth import DeviceAuth
 from ..keyproof import KeyProof, request_paths
 from ..pairing import PairingService
@@ -58,6 +59,7 @@ class Services:
     claims: InviteClaims = None  # type: ignore[assignment]
     conflicts: Any = None          # NumberConflictService (Task 74b), attached by create_app
     key_proof: KeyProof = None  # type: ignore[assignment]   # extension OAuth: proofs of key-bound tokens
+    links: GoogleLinks = None  # type: ignore[assignment]      # linked Google accounts (google-account-linking spec)
 
     @classmethod
     def build(cls, repos: Repos, settings: Settings, *, master_key: bytes,
@@ -69,9 +71,10 @@ class Services:
         notifier = SecurityNotifier(mail, settings)
         auth = AuthConfig(repos.settings, settings, firebase_project_id)
         kw = {"verifier": firebase_verifier} if firebase_verifier else {}
+        links = GoogleLinks(repos, crypto, now)
         fb = FirebaseIdentity(auth.project_id, repos.accounts, signup_enabled=auth.signup_enabled,
                               requires_approval=auth.requires_approval,
-                              account_tokens=repos.account_tokens, on_event=notifier, now=now, **kw)
+                              account_tokens=repos.account_tokens, on_event=notifier, now=now, links=links, **kw)
         accounts = AccountService(repos.accounts, repos.settings, now,
                                   requires_approval=auth.requires_approval,
                                   iterations=pbkdf2_iterations)
@@ -94,7 +97,7 @@ class Services:
                    mail, lifecycle, auth, AuditLog(repos.audit, now),
                    UserActions(repos, mail, AuditLog(repos.audit, now)),
                    InviteClaims(master_key, now, secure=settings.public_url.lower().startswith("https://")),
-                   key_proof=key_proof)
+                   key_proof=key_proof, links=links)
 
 
 def start_session(acct: Account) -> str:
@@ -267,6 +270,12 @@ def forbid_admin() -> None:
         abort_json(403, "admin_cannot_use_user_features")
 
 
+def google_only(services: "Services", acct: Account) -> bool:
+    """Google sign-in required (spec §3.4) and ``acct`` is a non-administrator WITH a Google link: no local password sign-in
+    for it. Accounts without a link keep local sign-in until they link one (grandfathered, §3.5)."""
+    return acct.role != "admin" and acct.google_linked and services.auth.google_required()
+
+
 def require_admin_session() -> Account:
     if g.auth_via != "session":
         abort_json(401, "authentication required")
@@ -354,11 +363,21 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         acct = services.local.authenticate(b)
         if acct is None:
             return jsonify(error="invalid credentials"), 401
+        if google_only(services, acct):
+            # only after the CORRECT password (wrong/unknown credentials answered the generic error above: no oracle)
+            return jsonify(error="google_required", detail="this server requires Google sign-in for your account"), 403
         if acct.totp_enabled:
             # half-login: password was right, no session yet. TASK 21: email recovery hangs off this challenge.
             return jsonify(totp_required=True, challenge=services.twofactor.issue_challenge(acct),
                            email_recovery=services.mail.configured())
-        return jsonify(account=_public(acct), csrf_token=_login(acct))
+        return jsonify(account=_public(acct), csrf_token=_login(acct), **_nudge(acct))
+
+    def _nudge(acct: Account) -> dict:
+        """A local sign-in of an account without a Google link while Google sign-in is offered: the web app suggests linking
+        one (static/googlenudge.js)."""
+        from .web import firebase_sdk_available
+        return {"link_google": True} if (not acct.google_linked and services.auth.firebase_ready()
+                                         and firebase_sdk_available()) else {}
 
     def _firebase_login(b):
         """Google (Firebase) sign-in: the ID token is verified server-side against the CURRENT project id.
@@ -376,6 +395,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
                                          **({"google_email": res.google_email} if res.google_email else {})), 403)
         elif res.reason in ("google_email_unverified", "invitation_expired"):
             resp = make_response(jsonify(error=res.reason), 403)
+        elif res.reason == "google_already_linked":
+            resp = make_response(jsonify(error=res.reason), 409)
         elif res.account is None:
             resp = make_response(jsonify(error="invalid credentials"), 401)
         else:
@@ -383,6 +404,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
                 services.audit.record(res.account.id, "user.invite.accept", "user", res.account.id,
                                       f"via=google_claim google={res.google_email or '-'}")
             resp = make_response(jsonify(account=_public(res.account), csrf_token=_login(res.account)))
+        if res.linked and res.account is not None:          # never the Google email
+            services.audit.record(res.account.id, "google.linked", "user", res.account.id, f"via={res.linked}")
         # a bad/expired/forged cookie is cleared too; a rejected ID token (reason invalid) leaves a good claim alone
         if cookie and (res.claim_spent or claim is None):
             services.claims.clear(resp)
@@ -413,7 +436,9 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         if not res.ok:
             return jsonify(error="invalid credentials"), 401
         services.twofactor.clear_failures(acct.id)
-        out = dict(account=_public(acct), csrf_token=_login(acct))
+        if google_only(services, acct):          # the policy changed after the password step
+            return jsonify(error="google_required", detail="this server requires Google sign-in for your account"), 403
+        out = dict(account=_public(acct), csrf_token=_login(acct), **_nudge(acct))
         if res.via == "recovery":
             out["recovery_codes_remaining"] = res.remaining
         return jsonify(out)
@@ -434,6 +459,8 @@ def make_admin_blueprint(services: Services) -> Blueprint:
         rate_limit(services, f"signup:ip:{client_key()}", 5, 3600)
         if not services.auth.signup_enabled():
             return jsonify(error="signup disabled"), 403
+        if services.auth.google_required():
+            return jsonify(error="google_required", detail="this server requires Google sign-in: sign up with Google"), 403
         b = _body()
         try:
             normalise_email(b.get("email"))

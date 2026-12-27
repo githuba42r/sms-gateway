@@ -10,7 +10,7 @@
     "settings", "shield", "sun", "moon", "monitor", "external-link", "search", "filter", "info", "warning", "spinner", "google",
     "save", "list", "chevron-left", "chevron-right", "lock", "shield-off", "pause", "zap", "activity", "unlock", "star", "eye-off",
     "circle-check", "circle-x", "circle-dashed", "message", "phone", "link", "users", "menu", "help", "chevron-up", "more",
-    "paperclip", "file"];
+    "paperclip", "file", "user"];
   var KINDS = ["default", "primary", "danger", "danger-solid", "subtle"];
 
   function hasIcon(name) { return ICON_NAMES.indexOf(name) >= 0; }

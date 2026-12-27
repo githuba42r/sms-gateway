@@ -9,6 +9,7 @@ from .sql_mail import SqlAccountTokenRepo, SqlOutboxRepo
 from .sql_attachments import SqlAttachmentRepo, SqlBlobStore
 from .sql_contacts import SqlContactRepo
 from .sql_contactbook import SqlContactBookRepo
+from .sql_google import SqlGoogleLinkRepo
 from .sql_jobs import SqlJobRepo
 from .sql_messages import SqlMessageRepo
 from .sql_numbers import SqlNumberNoticeRepo
@@ -25,4 +26,5 @@ def build_repos(engine: Engine) -> Repos:
         contacts=SqlContactRepo(engine), contact_book=SqlContactBookRepo(engine),
         attachments=SqlAttachmentRepo(engine), blobs=SqlBlobStore(engine), login_requests=SqlLoginRequestRepo(engine),
         number_notices=SqlNumberNoticeRepo(engine), oauth_codes=SqlOAuthCodeRepo(engine),
+        google_links=SqlGoogleLinkRepo(engine),
     )

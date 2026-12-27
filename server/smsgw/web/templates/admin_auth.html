@@ -29,7 +29,7 @@
 {% call wizard_step(1, steps) %}
 <p class="purpose"><strong>What it is for:</strong> username and password accounts. They are always on (status: <strong id="fb-status-local">on</strong>) and <strong>cannot be turned off</strong> from the UI, so the server can never lock everybody out.</p>
 <ul class="compact-list">
-  <li><strong>Forgot an administrator password?</strong> On the host run <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code>. It asks for the new password and clears the lockout.</li>
+  <li><strong>Forgot a password?</strong> When this server can send email (<a href="/admin/email">Email settings</a>), <em>Forgot password?</em> on the sign-in page emails a one-time link (30 minutes) to the account's <strong>verified</strong> email address; administrators too, so give your administrator account a verified address (the name in the header, <em>Email address</em>). Otherwise, or for an account without a verified address, run <code>docker compose exec smsgw python -m smsgw admin reset-password &lt;username&gt;</code> on the host. It asks for the new password and clears the lockout.</li>
   <li><strong>Administrator blocked or disabled?</strong> Run <code>docker compose exec smsgw python -m smsgw admin enable &lt;username&gt;</code> (administrator accounts only; recorded in the audit log).</li>
 </ul>
 {% call more() %}
@@ -37,7 +37,8 @@
   <li><strong>Administrators:</strong> the first administrator is created on the <code>/setup</code> page when the server starts empty. Passwords are at least 8 characters.</li>
   <li><strong>Users:</strong> choose a password on the signup page (step 3 decides whether it is open) or on the invitation link an administrator sends them.</li>
   <li>Add <code>-f docker-compose.example.yml</code> to the commands if you use that compose file. A blocked administrator can happen when, for example, two administrators blocked each other.</li>
-  <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> clears it at once.</li>
+  <li><strong>Locked out after 5 wrong passwords?</strong> The lock lifts after 15 minutes; <code>admin reset-password</code> or an emailed reset link clears it at once.</li>
+  <li><strong>Password reset by email:</strong> the same answer whether or not the account exists; the link works once, dies when the password or email changes, asks for the authenticator code when two-factor is on, and signs out every browser of the account. Google-only accounts have no password and get no link.</li>
 </ul>
 {% endcall %}
 <p class="done-when" id="done-local" role="status" aria-live="polite">You're done when: you can sign out and sign back in with your username and password, and you know the two CLI commands above.</p>
@@ -60,19 +61,31 @@
 {% call wizard_step(3, steps) %}
 <p class="purpose"><strong>What it is for:</strong> who may get an account, and whether you must approve them. It applies to local signups and first-time Google sign-ins alike. Changes apply immediately, no restart.</p>
 <form id="signup-form">
-  <label class="inline"><input type="checkbox" name="signup_enabled"> Anyone may sign up (local or Google)</label>
-  <label class="inline"><input type="checkbox" name="signup_requires_approval"> New accounts need administrator approval</label>
+  <fieldset class="choice">
+    <legend>Who may get an account</legend>
+    <label class="inline"><input type="radio" name="signup_policy" value="anyone"> <strong>Anyone</strong> may sign up (local or Google); the account is active at once</label>
+    <label class="inline"><input type="radio" name="signup_policy" value="approval"> <strong>Admin approval:</strong> anyone may sign up, but new accounts need administrator approval</label>
+    <label class="inline"><input type="radio" name="signup_policy" value="invite"> <strong>Invite only:</strong> no public signup; you create accounts and send invitations</label>
+  </fieldset>
   {{ icon_button("policy-save", "save", "Save signup policy", kind="primary", type="submit", text="Save signup policy") }}
 </form>
 {% call more() %}
 <ul>
-  <li><strong>Signup off:</strong> create accounts yourself with the person-with-a-plus button (<em>Create or invite a user</em>) on <a href="/admin/users">Users</a> (username, email, role) and then the envelope button (<em>Create the invitation</em>). The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses the <strong>Google</strong> button and signs in with <strong>any</strong> Google account.</li>
+  <li><strong>Invite only:</strong> create accounts yourself with the person-with-a-plus button (<em>Create or invite a user</em>) on <a href="/admin/users">Users</a> (username, email, role) and then the envelope button (<em>Create the invitation</em>). The person opens the one-time invitation link and either sets a password or, when step 4 is on, presses the <strong>Google</strong> button and signs in with <strong>any</strong> Google account.</li>
   <li><strong>Closed signup blocks anonymous signups only.</strong> An invitation link authorises exactly <em>one</em> claim, by a password or by any Google account (its email need not match the invited address). Accepted risk: anyone who obtains the unused link before the invitee can claim the account, the same trust as setting a password through the link. Revoke (trash-can) or resend (envelope) on Users to kill a link; the account owner is emailed (masked Google address) when a Google account accepts.</li>
   <li><strong>Without SMTP</strong> (<a href="/admin/email">Email settings</a> not configured) nothing is emailed: after creating the account <strong>copy the one-time link</strong> shown to you and send it yourself. The link works once and expires in 7 days; the envelope <em>Resend</em> button replaces it.</li>
-  <li><strong>Approval on:</strong> a new signup waits as <em>Pending approval</em> on Users until you press the person-with-a-tick <em>Approve</em> button. Until then they cannot sign in.</li>
+  <li><strong>Admin approval:</strong> a new signup waits as <em>Pending approval</em> on Users until you press the person-with-a-tick <em>Approve</em> button. Until then they cannot sign in.</li>
 </ul>
 {% endcall %}
 <p class="done-when" id="done-signup" role="status" aria-live="polite">You're done when: this line states the policy you want.</p>
+{# Google sign-in required (google-account-linking spec §3.4): a separate control, not part of the signup policy above #}
+<h3 id="google-required-title">Require Google sign-in</h3>
+<form id="google-required-form" aria-labelledby="google-required-title">
+  <label class="inline"><input type="checkbox" name="google_required"> Users must sign in with Google (administrators keep their password)</label>
+  {{ icon_button("google-required-save", "save", "Save the Google sign-in requirement", kind="primary", type="submit") }}
+</form>
+<p class="muted">When on, a user with a linked Google account can no longer sign in with the password, local signup is closed and invitations are accepted with Google. A user who has not linked a Google account yet can still use the password until they link one (they are asked to on Account security). Administrators always sign in with their password at <a href="/admin/login">/admin/login</a>; phone sign-in and API tokens are not affected. Needs Google sign-in (step 4) on; while it is on, step 4 cannot be switched off.</p>
+<p class="done-when" id="done-google-required" role="status" aria-live="polite"></p>
 {% endcall %}
 
 {% call wizard_step(4, steps) %}
@@ -209,6 +222,7 @@ curl -sI https://your-host/signup | grep -i content-security   # the strict poli
 <script src="{{ url_for('web.static', filename='admin_wizard.js') }}"></script>
 <script src="{{ url_for('web.static', filename='admin_alts.js') }}"></script>
 <script src="{{ url_for('web.static', filename='authsteps.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlelinksmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='admin_auth.js') }}"></script>
 <script src="{{ url_for('web.static', filename='proxytabs.js') }}"></script>
 <script src="{{ url_for('web.static', filename='copyblock.js') }}"></script>

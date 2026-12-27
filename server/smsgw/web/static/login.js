@@ -4,6 +4,8 @@
   function byId(id) { return document.getElementById(id); }
   function done(res) {
     var role = res && res.data && res.data.account && res.data.account.role;
+    // a local sign-in of an account without a Google link: the next pages suggest linking one (googlenudge.js)
+    if (res && res.data && res.data.link_google && window.SGGoogleNudge) { window.SGGoogleNudge.arm(); }
     window.location.href = window.SGLoginFlow.landing(document.body.dataset.next, role);
   }
 
@@ -79,6 +81,50 @@
     byId("totp-form").hidden = false;
   });
   byId("recovery-continue").addEventListener("click", function () { flow.continueAfterNotice(); });
+
+  // forgotten password: rendered only when the server can send email. The same answer comes back whether or not an account
+  // matches, so the page only ever says "if ... a link has been sent".
+  var forgot = byId("forgot-form");
+  if (forgot) {
+    byId("forgot-link").addEventListener("click", function (ev) {
+      ev.preventDefault();
+      SG.flash("");
+      forgot.identifier.value = byId("login-form").username.value.trim();
+      byId("login-form").hidden = true;
+      byId("forgot-sent").hidden = true;
+      forgot.hidden = false;
+      byId("forgot-title").focus();
+    });
+    byId("forgot-back").addEventListener("click", function () {
+      forgot.hidden = true;
+      byId("login-form").hidden = false;
+      byId("login-form").username.focus();
+    });
+    forgot.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var btn = byId("forgot-send");
+      btn.disabled = true; SG.setBusy(btn, true, "Asking for a password reset link");
+      SG.api("POST", "/api/v1/auth/password-reset/request", { identifier: forgot.identifier.value.trim() }).then(function (r) {
+        btn.disabled = false; SG.setBusy(btn, false);
+        if (!r.ok) {
+          return SG.flash(r.status === 429 ? "Too many requests. Wait a while and try again." : SG.errorText(r));
+        }
+        byId("forgot-sent").textContent = (r.data && r.data.message) || "If the account has a verified email address, a link has been sent.";
+        byId("forgot-sent").hidden = false;
+      });
+    });
+  }
+  // Google sign-in offered: the password form is revealed in place by the subtle "Sign in with a password" link
+  var reveal = byId("password-reveal");
+  if (reveal) {
+    reveal.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      byId("login-form").hidden = false;
+      reveal.setAttribute("aria-expanded", "true");
+      byId("password-reveal-row").hidden = true;
+      byId("login-form").username.focus();
+    });
+  }
 
   // invitation claim banner: "Cancel" drops the signed claim cookie (server side) and the banner
   var cancel = byId("claim-cancel");

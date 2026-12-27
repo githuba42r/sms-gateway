@@ -106,18 +106,29 @@ def test_test_email_is_rate_limited(mailenv):
     assert codes[:5] == [200] * 5 and codes[5:] == [429, 429]
 
 
+def _approve_last(app, c, fm, clock):
+    """Approves the newest emailed confirmation link (a verified-email account's own change waits for it)."""
+    import re
+    deliver(app, clock)
+    tok = re.findall(r"/approve/([A-Za-z0-9_-]+)", "\n".join(m["text"] for m in fm.to("boss@example.com")))[-1]
+    assert c.post("/api/v1/account/approve", json={"token": tok, "decision": "approve"}).status_code == 200
+
+
 def test_security_notifications_sent_for_totp_enabled_and_disabled(mailenv):
     app, c, csrf, clock, fm = mailenv
     app.extensions["smsgw"].repos.accounts.set_email(boss(app).id, "boss@example.com", verified=True)
-    secret, codes = enrol(c, csrf, clock)
-    assert deliver(app, clock) == 1
-    [m] = fm.to("boss@example.com")
-    assert "enabled" in m["subject"].lower() and "authenticator" in m["text"].lower()
-    r = c.post("/api/v1/account/totp/disable", headers=csrf,
-               json={"password": PW, "code": totp.code_at(secret, clock.t)})
-    assert r.status_code == 200
+    secret = c.post("/api/v1/account/totp/begin", headers=csrf).json["secret"]
+    r = c.post("/api/v1/account/totp/confirm", headers=csrf, json={"code": totp.code_at(secret, clock.t)})
+    assert r.status_code == 202                                   # a verified address: the link, not a password or code, confirms it
+    _approve_last(app, c, fm, clock)
     deliver(app, clock)
-    assert len(fm.to("boss@example.com")) == 2 and "disabled" in fm.to("boss@example.com")[1]["subject"].lower()
+    subjects = lambda: [m["subject"].lower() for m in fm.to("boss@example.com")]  # noqa: E731
+    assert any("enabled" in x and "authenticator" in m["text"].lower() for x, m in zip(subjects(), fm.to("boss@example.com")))
+    clock.t += 30
+    assert c.post("/api/v1/account/totp/disable", headers=csrf, json={}).status_code == 202
+    _approve_last(app, c, fm, clock)
+    deliver(app, clock)
+    assert any("disabled" in x for x in subjects())
 
 
 def test_no_notification_for_unverified_or_missing_email(mailenv):

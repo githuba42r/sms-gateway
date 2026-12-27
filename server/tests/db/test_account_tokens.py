@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from e2e_helpers import google_link
 from smsgw.db.repos import Conflict
 from smsgw.mail import normalise_email
 
@@ -45,14 +46,15 @@ def test_set_email_conflict_and_cas_helpers(repos):
 
 def test_activate_invited_is_a_single_winner(repos):
     a = repos.accounts.create("a", status="invited", email="a@example.com")
-    assert repos.accounts.activate_invited(a.id, password_hash="h", external_id=None, email_verified=False) is True
+    assert repos.accounts.activate_invited(a.id, password_hash="h", email_verified=False) is True
     got = repos.accounts.get(a.id)
     assert (got.status, got.password_hash, got.email_verified) == ("active", "h", False)
-    assert repos.accounts.activate_invited(a.id, password_hash="other", external_id=None, email_verified=True) is False
+    assert repos.accounts.activate_invited(a.id, password_hash="other", email_verified=True) is False
     assert repos.accounts.get(a.id).password_hash == "h"
     g = repos.accounts.create("g", status="invited", email="g@example.com")
-    assert repos.accounts.activate_invited(g.id, password_hash=None, external_id="uid-1", email_verified=True) is True
-    assert repos.accounts.by_external_id("uid-1").id == g.id
+    assert repos.accounts.activate_invited(g.id, password_hash=None, email_verified=True,
+                                           google_link=google_link("uid-1", "invitation")) is True
+    assert repos.accounts.by_google_uid("uid-1").id == g.id
 
 
 # ---- account_tokens ----
@@ -170,7 +172,7 @@ def test_activated_ts_is_set_once_when_an_account_first_becomes_active(repos):
     assert repos.accounts.set_status_if(u.id, "unverified", "active")
     assert repos.accounts.get(u.id).activated_ts is not None
     i = repos.accounts.create("i", status="invited", now=5)
-    repos.accounts.activate_invited(i.id, password_hash="h", external_id=None, email_verified=False)
+    repos.accounts.activate_invited(i.id, password_hash="h", email_verified=False)
     assert repos.accounts.get(i.id).activated_ts is not None
 
 

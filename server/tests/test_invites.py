@@ -56,7 +56,7 @@ def test_signup_creates_local_account_and_requires_email_verification_when_smtp_
     assert r.status_code == 201 and r.json["status"] == "unverified" and "id" not in r.json
     a = w.repos.accounts.by_username("dana")
     assert (a.status, a.email, a.email_norm, a.email_verified) == ("unverified", "Dana@Example.com", "dana@example.com", False)
-    assert a.password_hash and a.external_id is None
+    assert a.password_hash and not a.google_linked
     assert login(anon, "dana").status_code == 401                       # cannot sign in unverified
     kind, tok = link_for(w, "Dana@Example.com")
     assert kind == "verify-email"
@@ -336,12 +336,12 @@ def test_google_link_by_verified_email_only(repos):
     for claims in ({"email": "ivy@example.com", "email_verified": False}, {"email": "ivy@example.com"},
                    {"email": "ivy@example.com", "email_verified": "true"}):
         assert _fb(repos, claims, events=events).check({"id_token": "x"}) == (None, "signup_disabled")
-    assert repos.accounts.get(inv.id).status == "invited" and repos.accounts.get(inv.id).external_id is None
+    assert repos.accounts.get(inv.id).status == "invited" and repos.accounts.get(inv.id).google_linked is False
     assert repos.accounts.count() == 1
     acct, reason = _fb(repos, {"email": "IVY@example.com", "email_verified": True}, events=events).check({"id_token": "x"})
     assert reason is None and acct.id == inv.id and acct.status == "active" and acct.role == "admin"
     got = repos.accounts.get(inv.id)
-    assert got.external_id == "g-1" and got.email_verified is True and got.password_hash is None
+    assert repos.accounts.by_google_uid("g-1").id == got.id and got.email_verified is True and got.password_hash is None
     assert events == [("invitation_accepted", inv.id)]
     assert repos.account_tokens.consume("h", ("invite",), now=2) is None           # the emailed link died with the link
     assert _fb(repos, {}).check({"id_token": "x"})[0].id == inv.id                  # later logins match by uid
@@ -365,7 +365,7 @@ def test_google_never_links_an_existing_active_local_account(repos):
     repos.accounts.create("loc", status="active", email="loc@example.com", password_hash="h", now=1)
     acct, reason = _fb(repos, {"email": "loc@example.com", "email_verified": True}).check({"id_token": "x"})
     assert (acct, reason) == (None, "signup_disabled")
-    assert repos.accounts.by_email("loc@example.com").external_id is None
+    assert repos.accounts.by_email("loc@example.com").google_linked is False
 
 
 def test_login_endpoint_answers_403_signup_disabled_for_unknown_google_user(tmp_path):
@@ -391,15 +391,15 @@ def test_google_link_through_the_login_endpoint_activates_the_invitation(tmp_pat
     admin.post("/api/v1/admin/users", headers=csrf, json={"username": "ivy", "email": "ivy@example.com"})
     r = app.test_client().post("/api/v1/auth/login", json={"id_token": "tok"})
     assert r.status_code == 200 and r.json["account"]["username"] == "ivy"
-    assert app.extensions["smsgw"].repos.accounts.by_username("ivy").external_id == "u9"
+    assert app.extensions["smsgw"].repos.accounts.by_google_uid("u9").username == "ivy"
 
 
 def test_is_local_rule_for_google_linked_invited_accounts():
     mk = lambda **kw: Account(id="a", username=kw.pop("username", "ivy"), **kw)  # noqa: E731
     assert TwoFactorService.is_local(mk()) is True
-    assert TwoFactorService.is_local(mk(external_id="g", password_hash=None)) is False        # Google-only
-    assert TwoFactorService.is_local(mk(external_id="g", password_hash="h")) is True          # has a password: local 2FA applies
-    assert TwoFactorService.is_local(mk(username="firebase:g", external_id="g", password_hash="h")) is False
+    assert TwoFactorService.is_local(mk(google_link_count=1, password_hash=None)) is False        # Google-only
+    assert TwoFactorService.is_local(mk(google_link_count=1, password_hash="h")) is True          # has a password: local 2FA applies
+    assert TwoFactorService.is_local(mk(username="firebase:g", google_link_count=1, password_hash="h")) is False
 
 
 def test_invite_page_offers_google_only_when_configured(tmp_path):
@@ -422,6 +422,7 @@ INLINE = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>|<style\b|\sstyle\s*=|\son[a-z
 
 @pytest.mark.parametrize("path,page,public", [("/invite/{t}", "invite", True), ("/verify-email/{t}", "verify-email", True),
                                               ("/totp/recover/{t}", "totp-recover", True),
+                                              ("/password-reset/{t}", "password-reset", True),
                                               ("/signup", "signup", True), ("/admin/users", "admin-users", False)])
 def test_new_pages_are_clean_and_declare_the_right_public_rule(tmp_path, path, page, public):
     w = build(tmp_path, signup_enabled=True)

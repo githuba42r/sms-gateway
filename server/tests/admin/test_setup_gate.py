@@ -5,13 +5,15 @@ from e2e_helpers import make_app
 from jobs.conftest import Clock
 
 PW = "correct horse battery"
-GATED_PAGES = ["/login", "/signup", "/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversation/%2B614",
+GATED_PAGES = ["/login", "/admin/login", "/signup", "/", "/devices", "/devices/pair", "/webhooks", "/tokens", "/conversation/%2B614",
                "/admin", "/admin/users", "/admin/settings", "/admin/fcm", "/admin/auth", "/admin/email",
                "/admin/audit", "/admin/accounts", "/account/security", "/invite/" + "a" * 30,
-               "/verify-email/" + "a" * 30, "/totp/recover/" + "a" * 30]
+               "/verify-email/" + "a" * 30, "/totp/recover/" + "a" * 30, "/password-reset/" + "a" * 30,
+               "/approve/" + "a" * 30]
 GATED_POSTS = ["/api/v1/auth/login", "/api/v1/auth/login/firebase", "/api/v1/auth/login/totp",
                "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup", "/api/v1/auth/invite/accept",
-               "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover"]
+               "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover", "/api/v1/auth/password-reset/request",
+               "/api/v1/auth/password-reset/complete", "/api/v1/account/approve", "/api/v1/account/approve/info"]
 
 
 @pytest.fixture

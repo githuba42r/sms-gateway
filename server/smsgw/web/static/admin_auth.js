@@ -20,7 +20,7 @@
     f.project_id.value = d.project_id || "";
     WEB.forEach(function (k) { f[k].value = wc[k] || ""; });
     var s = byId("signup-form");
-    s.signup_enabled.checked = d.signup_enabled; s.signup_requires_approval.checked = d.signup_requires_approval;
+    s.signup_policy.value = AS.signupPolicy(d);
 
     var v = AS.view(d, { sdkVendored: sdkVendored, smtp: smtp, publicEnabled: publicEnabled });
     setDone("done-signup", v.signup);
@@ -46,6 +46,13 @@
       });
       var dp = byId("done-phone");
       if (d.phone_signin_enabled && ready) { dp.textContent = "Phone sign-in is on: the login page opens on the Phone tab."; dp.className = "done-when ok"; }
+    }
+    var gr = byId("google-required-form");
+    if (gr && window.SGGoogleLinksModel) {           // step 3: "Require Google sign-in" (googlelinksmodel.js decides)
+      var rv = window.SGGoogleLinksModel.requiredView(d, { sdkVendored: sdkVendored });
+      gr.google_required.checked = rv.checked;
+      gr.google_required.disabled = rv.disabled;
+      setDone("done-google-required", rv);
     }
     var all = byId("auth-overall");
     all.textContent = "Current state: " + v.local.text + " " + v.signup.text + " Google sign-in: " + (v.allDone ? "ready" : (d.firebase_enabled ? "not ready yet" : "off (optional)")) + ".";
@@ -81,9 +88,16 @@
   });
   byId("signup-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var f = ev.target;
-    save({ signup_enabled: f.signup_enabled.checked, signup_requires_approval: f.signup_requires_approval.checked });
+    var body = AS.signupBody(ev.target.signup_policy.value);
+    if (body) { save(body); }
   });
+  var grf = byId("google-required-form");
+  if (grf) {
+    grf.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      save({ google_required: grf.google_required.checked });
+    });
+  }
   var psf = byId("phone-signin-form");
   if (psf) {
     psf.addEventListener("submit", function (ev) {

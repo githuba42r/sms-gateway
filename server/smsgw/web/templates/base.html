@@ -40,7 +40,8 @@
   </nav>
   {% endif %}
   <div class="top-tools">
-    {% if account %}<span class="who"><span class="who-name">{{ account.username }}</span> {{ icon_link("/account/security", "shield", "Account security and two-factor authentication", kind="subtle") }} {{ icon_button("logout", "log-out", "Sign out", kind="subtle") }}</span>{% endif %}
+    {# the signed-in name opens the "Your account" dialog; on the full Account security page it is that page's own link #}
+    {% if account %}<span class="who">{% if request.path == "/account/security" %}{{ icon_link("/account/security", "user", "Your account: " ~ account.username, kind="subtle", text=account.username, cls="who-name", id="account-open", extra_attrs={"aria-current": "page"}) }}{% else %}{{ icon_button("account-open", "user", "Your account: " ~ account.username, kind="subtle", text=account.username, cls="who-name", extra_attrs={"aria-haspopup": "dialog", "aria-controls": "settings-dialog"}) }}{% endif %} {{ icon_link("/account/security", "shield", "Account security and two-factor authentication", kind="subtle") }} {{ icon_button("logout", "log-out", "Sign out", kind="subtle") }}</span>{% endif %}
     {{ icon_button("theme-toggle", "monitor", "Theme: system — switch to light", kind="subtle", extra_attrs={"data-theme-mode": "system", "hidden": true}) }}
     <span id="theme-status" class="visually-hidden" role="status" aria-live="polite"></span>
   </div>
@@ -53,15 +54,26 @@
 <div id="sg-live" class="visually-hidden" role="status" aria-live="polite"></div>
 {% block content %}{% endblock %}
 </main>
+{% set account_dialog = account and request.path != "/account/security" %}
+{% if account_dialog %}<dialog id="settings-dialog" class="modal modal-wide" aria-modal="true" aria-labelledby="settings-title">
+  {# "Account settings": the Account security page (/account/security?fragment=1) in a window, opened by the signed-in name in the header
+     (and the gear on your own user-detail page); static/settingsmodal.js loads it each time #}
+  <div class="modal-bar"><h2 id="settings-title" tabindex="-1">Account settings</h2>{{ icon_button("settings-close", "x", "Close the account settings") }}</div>
+  <div class="modal-body" id="settings-body"></div>
+</dialog>{% endif %}
 <script src="{{ url_for('web.static', filename='theme.js') }}"></script>
 <script src="{{ url_for('web.static', filename='icons.js') }}"></script>
 <script src="{{ url_for('web.static', filename='sanitize.js') }}"></script>
 <script src="{{ url_for('web.static', filename='api.js') }}"></script>
 <script src="{{ url_for('web.static', filename='toastmodel.js') }}"></script>
 <script src="{{ url_for('web.static', filename='app.js') }}"></script>
+<script src="{{ url_for('web.static', filename='googlenudge.js') }}"></script>
 {# Task 48: live updates (Server-Sent Events) for signed-in users; the stream opens only when a page subscribes #}
 {% if account and not is_admin %}<script src="{{ url_for('web.static', filename='events.js') }}"></script>
 <script src="{{ url_for('web.static', filename='live.js') }}"></script>{% endif %}
+{% if account_dialog %}<script src="{{ url_for('web.static', filename='pwstrength.js') }}"></script>
+<script src="{{ url_for('web.static', filename='accountmodel.js') }}"></script>
+<script src="{{ url_for('web.static', filename='settingsmodal.js') }}"></script>{% endif %}
 {% if account and is_admin %}<script src="{{ url_for('web.static', filename='setupstatus.js') }}"></script>
 <script src="{{ url_for('web.static', filename='setup_indicators.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}

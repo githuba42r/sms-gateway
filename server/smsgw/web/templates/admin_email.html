@@ -36,7 +36,7 @@
 </form>
 {% call more() %}
 <p>Values saved here override the <code>SMTP_*</code> environment variables. The password is stored encrypted and is never shown again.</p>
-<p>Until it is set up: invitations show a link for you to copy and send yourself, new accounts are not asked to verify their address, and a lost authenticator can only be recovered with a recovery code or by an administrator.</p>
+<p>Until it is set up: invitations show a link for you to copy and send yourself, new accounts are not asked to verify their address, a lost authenticator can only be recovered with a recovery code or by an administrator, and the sign-in page offers no "Forgot password?" link.</p>
 {% endcall %}
 <p class="done-when" id="done-email" role="status" aria-live="polite">You're done when: <strong>Configured: yes</strong> shows above and step 2's test email arrives.</p>
 {% endcall %}

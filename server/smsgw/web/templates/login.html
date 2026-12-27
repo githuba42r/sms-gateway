@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon_button, icon_link %}
-{% block title %}Sign in - SMS Gateway{% endblock %}
+{% block title %}{% if admin_login %}Administrator sign-in{% else %}Sign in{% endif %} - SMS Gateway{% endblock %}
 {% block page %}login{% endblock %}
 {% block bodydata %}{% if google %} data-google="1"{% endif %}{% if phone %} data-phone="1"{% endif %}{% if next_url %} data-next="{{ next_url }}"{% endif %}{% endblock %}
 {% block content %}
 <section class="card narrow">
-<h1>Sign in</h1>
+<h1>{% if admin_login %}Administrator sign-in{% else %}Sign in{% endif %}</h1>
 {% if needs_setup %}
 <p class="notice">This server has not been set up yet. <a href="/setup">Create the first administrator</a> to continue.</p>
 </section>
@@ -54,11 +54,29 @@
 </div>
 <div id="panel-password" class="login-panel">
 {% endif %}
-<form id="login-form" autocomplete="on">
+{% if google %}
+{# Google sign-in offered: it is the main action; the password form waits behind a subtle text link (login.js reveals it in place;
+   without JavaScript the link opens /admin/login, the password-only page). The server enforces who may use which. #}
+<p class="center">{{ icon_button("google-signin", "google", "Sign in with Google", kind="primary", text="Google") }}</p>
+<p class="center muted" id="password-reveal-row"><a href="/admin/login" id="password-reveal" aria-controls="login-form" aria-expanded="false">Sign in with a password</a></p>
+{% endif %}
+{% if admin_login %}<p class="muted">Sign in with your username and password. This page is always available to administrators, also when this server requires Google sign-in.</p>{% endif %}
+<form id="login-form" autocomplete="on"{% if google %} hidden{% endif %}>
   <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   {{ icon_button("login-submit", "log-in", "Sign in", kind="primary", type="submit", text="Sign in") }}
+  {% if forgot %}<p class="muted"><a href="#forgot-form" id="forgot-link">Forgot password?</a></p>{% endif %}
 </form>
+{% if forgot %}
+{# Forgotten password (only offered when this server can send email). The answer is the same whether or not an account matches. #}
+<form id="forgot-form" autocomplete="on" hidden>
+  <h2 id="forgot-title" tabindex="-1">Reset your password</h2>
+  <p>Enter your username or email address. If the account has a verified email address, a link to choose a new password is sent to it. It is valid for 30 minutes.</p>
+  <label>Username or email address <input name="identifier" autocomplete="username" required></label>
+  <div class="actions">{{ icon_button("forgot-send", "mail", "Email me a password reset link", kind="primary", type="submit", text="Email me a password reset link") }} {{ icon_button("forgot-back", "arrow-left", "Back to sign in") }}</div>
+  <p id="forgot-sent" class="notice" role="status" hidden></p>
+</form>
+{% endif %}
 <form id="totp-form" autocomplete="off" hidden>
   <p>Two-factor authentication: enter the 6-digit code from your authenticator app.</p>
   <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
@@ -81,13 +99,10 @@
   <p class="notice">Recovery code accepted. You have <strong id="recovery-left">0</strong> recovery codes left. Generate new ones under Security after signing in.</p>
   {{ icon_button("recovery-continue", "arrow-right", "Continue to the app", kind="primary", text="Continue") }}
 </div>
-{% if google %}
-<p class="sep" id="google-sep">or sign in with Google</p>
-<p class="center">{{ icon_button("google-signin", "google", "Sign in with Google", text="Google", extra_attrs={"aria-describedby": "google-sep"}) }}</p>
-{% endif %}
 {% if phone %}
 </div>
 {% endif %}
+{% if google_required %}<p class="muted">This server requires Google sign-in. Accounts that have not linked a Google account yet can still use their password.</p>{% endif %}
 {% if signup_enabled %}<p><a href="/signup">Create an account</a></p>{% endif %}
 </section>
 {% endif %}

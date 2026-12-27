@@ -25,7 +25,9 @@ _SETUP_OPEN = ("/setup", "/healthz")
 _SETUP_BLOCKED_POSTS = {"/api/v1/auth/login", "/api/v1/auth/login/firebase", "/api/v1/auth/login/totp",
                         "/api/v1/auth/login/totp/email-recovery", "/api/v1/auth/signup",
                         "/api/v1/auth/invite/accept", "/api/v1/auth/invite/claim", "/api/v1/auth/verify-email", "/api/v1/auth/totp/recover",
-                        "/api/v1/auth/phone/start"}
+                        "/api/v1/auth/phone/start", "/api/v1/auth/password-reset/request",
+                        "/api/v1/auth/password-reset/complete", "/api/v1/account/approve",
+                        "/api/v1/account/approve/info"}
 
 
 _NEXT = re.compile(r"^/[\x21-\x7e]{0,2047}$")
@@ -101,6 +103,17 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         state.app.jinja_env.autoescape = True
 
         @state.app.context_processor
+        def _account_facts():
+            # the header's "Your account" dialog (templates/_account_dialog.html); evaluated only for a signed-in page
+            def facts(acct) -> dict:
+                has_password, google = bool(acct.password_hash), acct.google_linked
+                return {"has_password": has_password, "google": google,
+                        "manage": has_password and services.twofactor.is_local(acct),
+                        "methods": ", ".join(m for m, on in (("Password", has_password), ("Google", google)) if on) or "None",
+                        "phone_possible": acct.role == "user" and phoneauth is not None}
+            return {"account_facts": facts}
+
+        @state.app.context_processor
         def _push_banner():
             # evaluated lazily by the template and only for admins: push (FCM) not configured yet
             return {"push_unconfigured": lambda: fcm is not None and fcm.get() is None}
@@ -125,7 +138,14 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
     @bp.get("/login")
     def login_page():
         nxt = safe_next(request.args.get("next"))
-        if _session_account() is not None:
+        acct = _session_account()
+        if acct is not None and request.args.get("link") == "google":
+            # Account security, "Link a Google account": the Firebase popup runs on THIS page (the one page whose policy
+            # admits Google sign-in), then the ID token is posted to /api/v1/account/google
+            if not firebase_login_ready():
+                return redirect("/account/security#google-accounts")
+            return render_template("google_link.html", account=acct, is_admin=acct.role == "admin")
+        if acct is not None:
             return redirect(nxt or "/")
         setup = needs_setup()
         google = (not setup) and firebase_login_ready()
@@ -137,12 +157,25 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             target = services.lifecycle.claim_account(services.claims.verify(cookie))
             claimed = mask_email(target.email) if target is not None else None
         phone = (not setup) and phoneauth is not None and phoneauth.enabled()
-        resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled(),
+        required = services.auth.google_required()
+        resp = make_response(_public_page("login.html", signup_enabled=services.auth.signup_enabled() and not required,
                                           needs_setup=setup, google=google, claimed_email=claimed, phone=phone,
-                                          next_url=nxt))
+                                          next_url=nxt, forgot=(not setup) and services.mail.configured(),
+                                          google_required=required))
         if cookie and claimed is None:
             services.claims.clear(resp)
         return resp
+
+    @bp.get("/admin/login")
+    def admin_login_page():
+        """Local username/password sign-in only (+ the TOTP step), whatever the Google settings: the administrators' way in
+        while Google sign-in is required. Same login API, so every account is under the normal rules here."""
+        nxt = safe_next(request.args.get("next"))
+        acct = _session_account()
+        if acct is not None:
+            return redirect(nxt or ("/admin/users" if acct.role == "admin" else "/"))
+        return _public_page("login.html", admin_login=True, signup_enabled=False, needs_setup=needs_setup(), google=False,
+                            claimed_email=None, phone=False, next_url=nxt, google_required=False)
 
     @bp.get("/setup")
     def setup_page():
@@ -156,12 +189,15 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
             abort(404)
         if _session_account() is not None:
             return redirect("/")
+        if services.auth.google_required():
+            return redirect("/login")                # no local signup: sign up with Google on the login page
         return _public_page("signup.html", requires_approval=services.auth.requires_approval(),
                             verifies_email=services.mail.configured())
 
-    # Link pages (invitation, email verification). A GET has NO side effects and never looks the token up, so a
-    # mail scanner that prefetches the link cannot consume it: the token only travels in a data attribute and is
-    # POSTed to the API when the person presses the button. (Referrer-Policy: no-referrer applies to every page.)
+    # Link pages (invitation, email verification, TOTP recovery, password reset). A GET has NO side effects and never
+    # looks the token up, so a mail scanner that prefetches the link cannot consume it: the token only travels in a data
+    # attribute and is POSTed to the API when the person presses the button. (Referrer-Policy: no-referrer applies to
+    # every page.)
     def _link_page(template: str, token: str, **ctx):
         if not _TOKEN_RE.match(token):
             abort(404)
@@ -169,7 +205,8 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
 
     @bp.get("/invite/<token>")
     def invite_page(token):
-        return _link_page("invite.html", token, google=firebase_login_ready())
+        google = firebase_login_ready()
+        return _link_page("invite.html", token, google=google, google_only=google and services.auth.google_required())
 
     @bp.get("/totp/recover/<token>")
     def totp_recover_page(token):
@@ -178,6 +215,14 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
     @bp.get("/verify-email/<token>")
     def verify_email_page(token):
         return _link_page("verify_email.html", token)
+
+    @bp.get("/password-reset/<token>")
+    def password_reset_page(token):
+        return _link_page("password_reset.html", token)
+
+    @bp.get("/approve/<token>")
+    def approve_page(token):
+        return _link_page("approve.html", token)
 
     @bp.get("/")
     def home():
@@ -229,8 +274,13 @@ def make_web_blueprint(services: Services, fcm=None, phoneauth=None) -> Blueprin
         if acct is None:
             return redirect("/login")
         return render_template("security.html", account=acct, is_admin=acct.role == "admin",
+                               fragment=request.args.get("fragment") == "1",     # the page's content only, for the settings modal
                                applicable=services.twofactor.is_local(acct),
-                               phone_card=acct.role == "user" and services.twofactor.is_local(acct))
+                               phone_card=acct.role == "user" and services.twofactor.is_local(acct),
+                               has_password=bool(acct.password_hash), google_count=acct.google_link_count,
+                               # a change then waits for an emailed link and needs no password / code (the page says so up front);
+                               # without a verified address and outgoing mail the forms keep asking for the current password
+                               by_email=acct.status == "active" and services.lifecycle.can_confirm_by_email(acct))
 
     def _admin_redirect(target: str):
         acct = _session_account()

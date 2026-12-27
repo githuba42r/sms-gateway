@@ -1,20 +1,102 @@
 {% extends "base.html" %}
+{% from "_macros.html" import icon_button %}
 {% set nav = 'users' %}
 {% block title %}User - SMS Gateway{% endblock %}
 {% block page %}admin-user-detail{% endblock %}
-{% block bodydata %} data-account-id="{{ account_id }}"{% endblock %}
+{% block bodydata %} data-account-id="{{ account_id }}"{% if account and account.id == account_id %} data-own="1"{% endif %}{% endblock %}
 {% block content %}
 <p><a href="/admin/users">&larr; All users</a></p>
 <h1 id="u-name">User</h1>
-<section class="card">
+<section class="card" id="user-card">
 <dl id="u-facts" class="facts"></dl>
-<div class="actions" id="u-actions"></div>
+{% if not account or account.id != account_id %}<p class="muted" id="u-actions-caption"><strong>gear</strong> opens this account's settings (name, username, email address, a new password, two-factor, Google accounts): a change applies at once and needs no email confirmation, <strong>ban</strong> blocks it and <strong>trash</strong> deletes it. The last active administrator can be neither blocked nor deleted.</p>
+{% else %}<p class="muted" id="u-actions-caption"><strong>gear</strong> opens your account settings: name, password, email address, two-factor authentication and Google accounts. The last active administrator can be neither blocked nor deleted.</p>{% endif %}
+<div class="actions" aria-describedby="u-actions-caption">
+{% if not account or account.id != account_id %}<span class="row-actions" id="ue-actions">
+    {{ icon_button("ue-open-settings", "settings", "Open the settings of this account: name, username, email address, password, two-factor, Google accounts", extra_attrs={"aria-haspopup": "dialog", "aria-controls": "edit-dialog"}) }}
+</span>{% else %}<span class="row-actions" id="own-actions">
+    {{ icon_button("own-open-settings", "settings", "Open your account settings: password, email address, two-factor, phone sign-in, Google accounts, sessions", extra_attrs={"aria-haspopup": "dialog", "aria-controls": "settings-dialog"}) }}
+</span>{% endif %}<span class="row-actions" id="u-actions"></span>
+</div>
+{% if not account or account.id != account_id %}
+<dialog id="edit-dialog" class="modal modal-wide" aria-modal="true" aria-labelledby="edit-title">
+  {# The same cards as the Account security page (security.html), for another account: an administrator's edits (smsgw/useredits.py;
+     any account but your own). static/admin_user_detail.js wires it from accountmodel.js; every confirmation is in-page (no browser
+     dialog boxes). An administrator's change applies at once, with no confirmation by email (owner ruling 2026-12-27); a new
+     email address still gets its verification link. #}
+  <div class="modal-bar"><h2 id="edit-title" tabindex="-1">Account settings</h2>{{ icon_button("edit-close", "x", "Close the account settings") }}</div>
+  <div class="modal-body">
+  <p class="notice" id="ue-methods" role="status"></p>
+  <form id="ue-profile" autocomplete="off"></form>
+  <section class="card" id="ue-name-card">
+    <h2>Name</h2>
+    <p class="muted">The display name is optional (at most 100 characters). The check button saves both at once; the person is told by email. Every change is logged (which fields, never the values).</p>
+    <label>Display name <input name="display_name" form="ue-profile" maxlength="100" autocomplete="off"></label>
+    <label>Username (the account signs in with it) <input name="username" form="ue-profile" maxlength="150" autocomplete="off" required></label>
+    <p class="form-error" role="alert" id="ue-profile-error"></p>
+    {{ icon_button("ue-profile-save", "save", "Save the display name and username of this account", kind="primary", type="submit", extra_attrs={"form": "ue-profile"}) }}
+    <p class="acct-status ue-status" role="status" aria-live="polite" id="ue-st-name"></p>
+  </section>
+  <section class="card" id="ue-email-card">
+    <h2>Email address</h2>
+    <p class="muted">A new email address gets a verification link (valid 24 hours); the current one stays until it is confirmed. Password recovery emails go to a verified address only.</p>
+    <label>Email address <input name="email" form="ue-profile" type="email" autocomplete="off"></label>
+    <p class="muted" id="ue-email-pending" role="status" hidden></p>
+    {{ icon_button("ue-email-save", "mail", "Send the verification link for the new email address", kind="primary", type="submit", extra_attrs={"form": "ue-profile"}) }}
+    <p class="acct-status ue-status" role="status" aria-live="polite" id="ue-st-email"></p>
+  </section>
+  <section class="card" id="ue-password-card">
+    <h2 id="ue-password-heading">Password</h2>
+    <p id="ue-pw-state" role="status"><strong></strong></p>
+    <p class="muted" id="ue-password-note"></p>
+    <form id="ue-password" autocomplete="off">
+      <label>New password (at least 8 characters) <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="muted pw-meter" id="ue-pw-box"><span class="pw-bars" data-level="0" aria-hidden="true"><i></i><i></i><i></i></span> <span class="pw-label" role="status" aria-live="polite">Enter a password.</span></p>
+      <label>Confirm the new password <input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="form-error" role="alert" id="ue-password-error"></p>
+      <div class="actions">{{ icon_button("ue-password-save", "key", "Set this new password now", kind="primary", type="submit") }}</div>
+    </form>
+    <p class="acct-status ue-status" role="status" aria-live="polite" id="ue-st-password"></p>
+  </section>
+  <section class="card" id="ue-2fa-card">
+    <h2>Two-factor authentication</h2>
+    <p>Status: <strong id="ue-2fa-state">...</strong></p>
+    <p class="muted" id="ue-2fa-note"></p>
+    <div class="actions">{{ icon_button("ue-totp-reset-open", "shield-off", "Turn off two-factor authentication for this account", kind="danger", extra_attrs={"hidden": true}) }}</div>
+    <div class="reset-panel" id="ue-totp-reset-panel" role="group" aria-labelledby="ue-totp-reset-title" tabindex="-1" hidden>
+      <h3 id="ue-totp-reset-title">Turn off two-factor authentication?</h3>
+      <p>The account then signs in with its password alone until a new authenticator is set up, its recovery codes stop working and every browser signed in to it is signed out.</p>
+      <div class="actions">
+        {{ icon_button("ue-totp-reset-confirm", "shield-off", "Yes, turn off two-factor authentication for this account", kind="danger-solid", text="Turn off") }}
+        {{ icon_button("ue-totp-reset-cancel", "x", "Cancel, keep two-factor authentication on") }}
+      </div>
+    </div>
+    <p class="acct-status ue-status" role="status" aria-live="polite" id="ue-st-2fa"></p>
+  </section>
+  <section class="card" id="u-google">
+    <h2>Google accounts</h2>
+    <ul id="ue-google-list" class="plain" tabindex="-1"></ul>
+    <p id="ue-google-none" class="muted" hidden>No Google account is linked.</p>
+    <p id="ue-google-note" class="muted" role="status" hidden></p>
+    <div class="reset-panel" id="ue-google-reset-panel" role="group" aria-labelledby="ue-google-reset-title" tabindex="-1" hidden>
+      <h3 id="ue-google-reset-title">Unlink this Google account?</h3>
+      <p><strong id="ue-google-reset-name">The Google account</strong> can then no longer be used to sign in to this account.</p>
+      <div class="actions">
+        {{ icon_button("ue-google-reset-confirm", "unlink", "Yes, unlink the Google account", kind="danger-solid", text="Unlink") }}
+        {{ icon_button("ue-google-reset-cancel", "x", "Cancel, keep the Google account linked") }}
+      </div>
+    </div>
+    <p class="acct-status ue-status" role="status" aria-live="polite" id="ue-st-google"></p>
+  </section>
+  </div>
+</dialog>
+{% endif %}
 </section>
-<section class="card"><h2>Devices</h2>
+<section class="card" id="devices-card"><h2>Devices</h2>
 <p class="muted">Metadata only. Message content, SIM numbers, webhooks and API keys are never shown to administrators.</p>
 <div class="scroll"><table id="devices"><thead><tr><th>Name</th><th>Status</th><th>Last heartbeat</th><th>App</th><th>Battery</th><th>SIMs</th><th class="actions-col"><span class="visually-hidden">Actions</span></th></tr></thead><tbody></tbody></table></div>
 <p id="devices-empty" class="muted" hidden>This user has no devices.</p>
 </section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>
+{% block scripts %}<script src="{{ url_for('web.static', filename='adminlogic.js') }}"></script>{# accountmodel.js (window.SGAccount) comes with the account dialog from base.html #}
 <script src="{{ url_for('web.static', filename='admin_user_detail.js') }}"></script>{% endblock %}

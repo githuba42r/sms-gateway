@@ -173,3 +173,27 @@ test("safeNext / landing: only same-origin paths survive (open-redirect attempts
   assert.strictEqual(landing(undefined, "admin"), "/admin/users");
   assert.strictEqual(landing("/tokens", "admin"), "/tokens");
 });
+
+test("done receives the sign-in answer (role, link_google), also after the code step and the recovery notice", async () => {
+  const seen = [];
+  const routes = (url) => url === "/api/v1/auth/login" ? ok({ totp_required: true, challenge: "CH" })
+    : ok({ csrf_token: "c", link_google: true, recovery_codes_remaining: 2 });
+  const flow = create({ api: (m, u, b) => Promise.resolve(routes(u, b)), errorText: () => "err",
+                        ui: { done: (r) => seen.push(r), showSecondStep() {}, showFirstStep() {}, flash() {}, showRecoveryNotice() {} } });
+  await flow.submitPassword("a", "b");
+  await flow.submitCode("x", true);
+  flow.continueAfterNotice();
+  assert.strictEqual(seen.length, 1);
+  assert.strictEqual(seen[0].data.link_google, true);
+  const direct = [];
+  const f2 = create({ api: () => Promise.resolve(ok({ account: { role: "admin" } })), errorText: () => "err",
+                      ui: { done: (r) => direct.push(r) } });
+  await f2.submitPassword("a", "b");
+  assert.strictEqual(direct[0].data.account.role, "admin");
+});
+
+test("google_required (a correct password of a Google-linked user) says to use the Google button", async () => {
+  const h = harness(() => bad(403, { error: "google_required" }));
+  await h.flow.submitPassword("a", "b");
+  assert.match(h.ev[0][1], /requires Google sign-in/);
+});

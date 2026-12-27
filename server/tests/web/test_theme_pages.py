@@ -47,7 +47,8 @@ def _check_toggle(html):
 
 def test_toggle_on_public_pages(env):
     c = env[0].test_client()
-    for path in ("/login", "/signup", "/invite/" + "A" * 43, "/totp/recover/" + "A" * 43, "/verify-email/" + "A" * 43):
+    for path in ("/login", "/signup", "/invite/" + "A" * 43, "/totp/recover/" + "A" * 43, "/verify-email/" + "A" * 43,
+                 "/password-reset/" + "A" * 43):
         html = c.get(path).get_data(as_text=True)
         _check_head(html); _check_toggle(html)
 

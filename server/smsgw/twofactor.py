@@ -67,7 +67,7 @@ class TwoFactorService:
         password-less (Google-only) or Firebase-created accounts are not local: Google handles their 2FA."""
         if acct.username.lower().startswith("firebase:"):
             return False
-        return acct.external_id is None or acct.password_hash is not None
+        return not acct.google_linked or acct.password_hash is not None
 
     # ---- encryption ----
     @staticmethod
@@ -106,16 +106,23 @@ class TwoFactorService:
         self._accounts.begin_totp(acct.id, self._crypto.encrypt(secret.encode(), self._aad(acct)))
         return secret, totp.provisioning_uri(acct.username, secret, ISSUER)
 
-    def confirm(self, acct: Account, code: str) -> Optional[list[str]]:
-        """Activates on a valid code; returns the recovery codes (shown once), None for a bad code.
-        Raises EnrolmentConflict if the pending secret changed or was activated meanwhile (compare-and-set
-        on the exact secret that was verified, secret and recovery hashes stored in one UPDATE)."""
+    def verify_pending(self, acct: Account, code: str) -> Optional[int]:
+        """The TOTP step of ``code`` against the pending enrolment secret, None for a bad code. Activates nothing.
+        Raises EnrolmentConflict when there is no pending secret or two-factor is already on."""
         secret = self._secret(acct)
         if acct.totp_enabled or secret is None:
             raise EnrolmentConflict()
-        step = totp.verify(secret, code, self._now())
-        if step is None:
-            return None
+        return totp.verify(secret, code, self._now())
+
+    @staticmethod
+    def enrolment_tag(acct: Account) -> str:
+        """Short hash of the pending enrolment secret: an emailed activation link dies when the setup is restarted."""
+        return hashlib.sha256(acct.totp_secret_enc or b"").hexdigest()[:16]
+
+    def activate(self, acct: Account, step: int) -> list[str]:
+        """Switches two-factor on for the pending secret (``step`` = the verified code's step); returns the recovery
+        codes (shown once). Raises EnrolmentConflict if the pending secret changed or was activated meanwhile
+        (compare-and-set on the exact secret that was verified, secret and recovery hashes stored in one UPDATE)."""
         codes, blob = self._new_codes()
         if not self._accounts.enable_totp(acct.id, expected_secret_enc=acct.totp_secret_enc,
                                           last_step=step, recovery_hashes=blob):
@@ -123,6 +130,12 @@ class TwoFactorService:
         self._accounts.bump_session_epoch(acct.id)     # Task 71 (L3): every other browser signs in again, with the code
         self._on_event("totp_enabled", acct)
         return codes
+
+    def confirm(self, acct: Account, code: str) -> Optional[list[str]]:
+        """Activates on a valid code; returns the recovery codes (shown once), None for a bad code.
+        Raises EnrolmentConflict (see ``verify_pending`` / ``activate``)."""
+        step = self.verify_pending(acct, code)
+        return None if step is None else self.activate(acct, step)
 
     def regenerate_recovery_codes(self, acct: Account) -> list[str]:
         """Never returns codes that were not stored: bounded CAS retry, else EnrolmentConflict."""

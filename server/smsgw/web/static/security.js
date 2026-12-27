@@ -35,35 +35,69 @@
     });
   }
 
+  var M = window.SGAccount, tfStatus = byId("tf-status"), manageStatus = byId("manage-status"), emailStatus = byId("email-status");
+  function endEnrolment() {
+    byId("confirm-form").reset();
+    byId("totp-secret").textContent = "";
+    SG.clear(byId("qr"));
+    byId("enrol-box").hidden = true;
+  }
+
   function showCodes(codes) {
     byId("codes").textContent = codes.join("\n");
     byId("codes-box").hidden = false;
   }
 
-  byId("enrol-begin").addEventListener("click", function () {
-    SG.api("POST", "/api/v1/account/totp/begin", {}).then(function (r) {
-      if (!r.ok) { return SG.flash(SG.errorText(r)); }
-      byId("totp-secret").textContent = r.data.secret;
-      try { window.SGQr.draw(byId("qr"), r.data.otpauth_uri); }
-      catch (e) { SG.flash("QR rendering failed; type the secret into your app."); }
-      byId("enrol-start").hidden = true;
-      byId("enrol-box").hidden = false;
-    });
+  // begin / confirm / disable / regenerate: the shared flow (totpflow.js, also used by the account dialog)
+  var flow = window.SGTotpFlow.create({
+    api: SG.api,
+    ui: {
+      enrolStarted: function (secret, uri) {
+        byId("totp-secret").textContent = secret;
+        try { window.SGQr.draw(byId("qr"), uri); }
+        catch (e) { SG.flash("QR rendering failed; type the secret into your app."); }
+        byId("enrol-start").hidden = true;
+        byId("enrol-box").hidden = false;
+      },
+      activated: function (codes) {
+        endEnrolment();
+        M.report(tfStatus, M.outcome("two-factor-on", { status: 200, data: {} }), SG.flash);
+        showCodes(codes);
+        load();
+      },
+      pending: function (d, op) {             // a confirmation link was emailed: nothing changed yet
+        if (op === "disable") {
+          M.report(manageStatus, M.outcome("two-factor-off", { status: 202, data: d }), SG.flash);
+          return;
+        }
+        endEnrolment();                       // turning on: the enrolment secret is gone from the page
+        byId("enrol-start").hidden = false;
+        M.report(tfStatus, M.outcome("two-factor-on", { status: 202, data: d }), SG.flash);
+      },
+      disabled: function () {
+        byId("manage-form").reset();
+        M.report(manageStatus, M.outcome("two-factor-off", { status: 200, data: {} }), SG.flash);
+        load();
+      },
+      regenerated: function (codes) {
+        byId("manage-form").reset();
+        M.report(manageStatus, M.outcome("recovery-codes", { status: 200, data: {} }), SG.flash);
+        showCodes(codes);
+        load();
+      },
+      failed: function (op, r) {
+        if (op === "confirm") { return SG.flash("That code was not accepted: " + SG.errorText(r)); }
+        SG.flash(op === "begin" ? SG.errorText(r) : "Not done: " + SG.errorText(r));
+      }
+    }
   });
+
+  byId("enrol-begin").addEventListener("click", function () { M.report(tfStatus, null); flow.begin(); });
 
   byId("confirm-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var f = ev.target;
-    SG.api("POST", "/api/v1/account/totp/confirm", { code: f.code.value }).then(function (r) {
-      if (!r.ok) { return SG.flash("That code was not accepted: " + SG.errorText(r)); }
-      f.reset();
-      byId("totp-secret").textContent = "";
-      SG.clear(byId("qr"));
-      byId("enrol-box").hidden = true;
-      SG.flash("Two-factor authentication is on.", "ok");
-      showCodes(r.data.recovery_codes);
-      load();
-    });
+    M.report(tfStatus, null);
+    flow.confirm(ev.target.code.value);
   });
 
   byId("codes-copy").addEventListener("click", function (ev) { SG.copyText(byId("codes").textContent, ev.currentTarget); });
@@ -77,23 +111,24 @@
     var a = ev.target && ev.target.getAttribute && ev.target.getAttribute("data-action");
     if (a) { action = a; }
   });
+  var off = byId("disable-2fa");
+  if (off && !byId("manage-form").contains(off)) {      // confirmed by an emailed link: no password or code
+    off.addEventListener("click", function () {
+      if (!window.confirm("Turn off two-factor authentication for this account? A confirmation link is emailed to you.")) { return; }
+      M.report(manageStatus, null);
+      flow.disable();
+    });
+  }
   byId("manage-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var f = ev.target, which = action;
     action = null;
     if (!which) { return; }
+    M.report(manageStatus, null);
     if (which === "disable" && !window.confirm("Turn off two-factor authentication for this account?")) { return; }
-    var body = { password: f.password.value };
     // explicit toggle, like the login page: never guess from the shape of the input
-    if (f.recovery.checked) { body.recovery_code = f.code.value; } else { body.code = f.code.value.replace(/\s+/g, ""); }
-    var path = which === "disable" ? "/api/v1/account/totp/disable" : "/api/v1/account/totp/recovery-codes";
-    SG.api("POST", path, body).then(function (r) {
-      if (!r.ok) { return SG.flash("Not done: " + SG.errorText(r)); }
-      f.reset();
-      if (which === "disable") { SG.flash("Two-factor authentication is off.", "ok"); }
-      else { SG.flash("New recovery codes generated; the old ones no longer work.", "ok"); showCodes(r.data.recovery_codes); }
-      load();
-    });
+    if (which === "disable") { flow.disable(f.password.value, f.code.value, f.recovery.checked); }
+    else { flow.regenerate(f.password.value, f.code.value, f.recovery.checked); }
   });
 
   // ---- account email ----
@@ -110,17 +145,21 @@
     });
     SG.api("GET", "/api/v1/account/security").then(function (r) {
       codeNeeded = !!(r.ok && r.data.totp_enabled);
-      byId("email-code-label").hidden = !codeNeeded;
+      if (byId("email-code-label")) { byId("email-code-label").hidden = !codeNeeded; }
     });
   }
   byId("email-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
-    var f = ev.target, body = { new_email: f.new_email.value.trim(), password: f.password.value };
-    if (codeNeeded) { body.code = f.code.value.replace(/\s+/g, ""); }
-    SG.api("POST", "/api/v1/account/email", body).then(function (r) {
+    var f = ev.target, byEmail = f.getAttribute("data-by-email") === "1";
+    var v = window.SGAccount.emailChange({ email: f.new_email.value, password: f.password ? f.password.value : "",
+                                           code: f.code ? f.code.value : "", recovery: false, totpOn: codeNeeded, byEmail: byEmail });
+    if (v.error) { return SG.flash(window.SGAccount.localMessage(v.error)); }
+    M.report(emailStatus, null);
+    SG.api("POST", "/api/v1/account/email", v.body).then(function (r) {
       if (!r.ok) { return SG.flash("Not sent: " + SG.errorText(r)); }
       f.reset();
-      SG.flash((r.data && r.data.message) || "Verification link sent.", "ok");
+      // always a 202: the current address stays until the link sent to the NEW one is used (it lives 8 hours)
+      M.report(emailStatus, M.outcome("email", r), SG.flash);
     });
   });
   loadEmail();
